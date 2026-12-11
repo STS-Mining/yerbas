@@ -96,14 +96,14 @@ Retain the inherited ChainLocks, InstantSend and asset-creation capabilities in 
 
 ## Confirmed asset creation and reissuance charges
 
-Confirmed 12 December 2026: reduce the proposed fixed asset charges by a factor of ten. All amounts are denominated in native Austrabyte coins.
+Revised 12 December 2026: reduce the previously confirmed fixed asset creation and reissuance charges by a further 50%. This supersedes the earlier 10,000 / 2,500 / 500 / 1,000 schedule. All amounts are denominated in native Austrabyte coins. This revision is interpreted as applying to asset charges only; the separate proposed ordinary transaction fee and maturity settings remain undecided.
 
 | Asset operation | Native coins burned |
 | --- | ---: |
-| Create a main asset | 10,000 |
-| Create a sub-asset | 2,500 |
-| Create a unique asset (NFT) | 500 |
-| Reissue an eligible existing asset | 1,000 |
+| Create a main asset | 5,000 |
+| Create a sub-asset | 1,250 |
+| Create a unique asset (NFT) | 250 |
+| Reissue an eligible existing asset | 500 |
 | Ordinary asset transfer | No additional asset burn; standard transaction fee applies |
 
 These fixed charges are separate from ordinary transaction fees and from the 5% block-subsidy burn. All creation and reissuance charges above must be permanently and provably unspendable, not paid to a developer, smartnode or miner, and must not reopen native issuance capacity. Transfer fees remain subject to the ordinary transaction-fee policy. Validate these charges in consensus, transaction construction and wallet UI, including missing/incorrect burn outputs and reissuance eligibility. Audit any other inherited asset operations and charge types separately; no additional fee rates or asset activation height are implied by these decisions.
@@ -116,7 +116,7 @@ These fixed charges are separate from ordinary transaction fees and from the 5% 
 | Mining | Retain GhostRider and confirmed 90% launch-phase / 60% post-activation miner subsidy shares; 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
 | Smartnodes | Retain smartnode rewards (30% of subsidy confirmed) with confirmed collateral tiers of 200,000, 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and a permanent maximum of 3,000,000 coins; reward activation at block 100,000 with pre-activation smartnode share going to miners; registration heights, post-activation no-eligible-node payouts, migration rules, eligibility and initial quorum setup remain undecided |
 | ChainLocks / InstantSend | Both retained; safe quorum sizes, thresholds, activation and failure behavior remain undecided |
-| Assets | Creation/reissuance burn charges confirmed at 10,000 / 2,500 / 500 / 1,000 coins; standard transaction fee for transfers; activation, other inherited asset operations and burn script implementation remain undecided |
+| Assets | Creation/reissuance burn charges revised to 5,000 / 1,250 / 250 / 500 coins; standard transaction fee for transfers; activation, other inherited asset operations and burn script implementation remain undecided |
 | Issuance | Initial subsidy of 3,000 coins, 8.4-billion gross ceiling, 20% reduction every 555,555 blocks and zero premine confirmed; final integer schedule, cap accounting, genesis construction and long-term incentives remain to be finalized |
 | Burn | 5% of subsidy confirmed; provably unspendable output proposed, exact mechanism and consensus tests pending |
 | Developer allocation | 5% of subsidy confirmed; fund allocation begins with ordinary public mining; fund address or script and governance remain undecided |
