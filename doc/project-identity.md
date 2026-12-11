@@ -9,12 +9,16 @@
 | Naming flexibility | The working name can change during development |
 | Ticker | Undecided |
 | Mining algorithm | **GhostRider proof of work — confirmed 12 December 2026** |
+| Initial block subsidy | **3,000 coins** |
+| Miner share | **70% (2,100 coins initially)** |
+| Smartnode share | **25% (750 coins initially)** |
+| Development fund share | **5% (150 coins initially)** |
 | Proposed software label | Austrabyte Core; a display-name proposal, not an implemented binary name |
 | Current source repository | [STS-Mining/yerbas](https://github.com/STS-Mining/yerbas) |
 | Development branch | `new-coin` |
 | Final repository name and public branding | Undecided |
 
-The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider is confirmed; smartnodes and asset creation have not yet been confirmed.
+The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the initial block subsidy and its allocation. Asset creation remains undecided.
 
 ## Upstream baseline
 
@@ -32,16 +36,20 @@ The original upstream README is preserved at [README.yerbas.md](../README.yerbas
 
 These are repository and documentation steps. The source still has Yerbas's executable names, network identity, seed nodes, consensus settings and payment destinations. There is no implemented or tested Austrabyte network or release yet.
 
+## Confirmed initial block reward
+
+Confirmed 12 December 2026: the initial ordinary block subsidy is 3,000 Austrabyte coins, allocated 70% to the miner, 25% to the eligible smartnode reward allocation, and 5% to the development fund. At the initial subsidy, the amounts are 2,100, 750 and 150 coins respectively, totaling 3,000 coins. The percentages apply to the block subsidy; allocation of transaction fees has not been decided. The emission schedule, reward activation heights, behavior when no smartnode qualifies, fund destination, rounding at future subsidy levels and any genesis or premine allocation still require explicit design decisions. Do not inherit upstream payment destinations or silently redirect unallocated smartnode rewards. The payout rules must be enforced by consensus and tested using valid and invalid coinbase transactions before release.
+
 ## Open design choices
 
 | Area | Decisions still needed |
 | --- | --- |
 | Identity | Ticker, logo, final software naming and public repository arrangement |
-| Mining | Retain GhostRider (confirmed); target block interval, initial difficulty and retarget parameters remain undecided |
-| Smartnodes | Whether to retain them; collateral, reward allocation and initial quorum setup |
+| Mining | Retain GhostRider and 70% miner subsidy share (confirmed); target block interval, initial difficulty, retarget parameters and transaction fee treatment remain undecided |
+| Smartnodes | Retain smartnode rewards (25% of subsidy confirmed); collateral, activation, eligibility, initial quorum setup and no-eligible-node payout behavior remain undecided |
 | Assets | Whether to retain asset creation and which features to enable initially |
-| Issuance | Emission schedule, total-supply policy, block rewards and any premine |
-| Developer allocation | Whether any allocation exists, its amount and its destination |
+| Issuance | Initial subsidy of 3,000 coins confirmed; emission schedule, total-supply policy, rounding and any premine remain undecided |
+| Developer allocation | 5% of subsidy confirmed; fund address or script, activation and governance remain undecided |
 | Network operation | Initial nodes, discovery addresses and ownership of any administrative signing keys |
 | Launch | Test-network rollout, release platforms and conditions for a later public network |
 
