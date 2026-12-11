@@ -10,6 +10,8 @@
 | Ticker | Undecided |
 | Mining algorithm | **GhostRider proof of work — confirmed 12 December 2026** |
 | Target block interval | **60 seconds — confirmed 12 December 2026** |
+| Mining reward (coinbase) maturity | **50 blocks** |
+| Smartnode collateral confirmations | **50 blocks** |
 | Initial block subsidy | **3,000 coins** |
 | Miner share | **90% (2,700 coins) before height 100,000; 60% (1,800 coins initially) thereafter** |
 | Smartnode share | **0% before height 100,000; 30% (900 coins initially) thereafter, subject to eligibility** |
@@ -62,7 +64,7 @@ Confirmed 12 December 2026: the maximum supply is 8,400,000,000 coins, a gross l
 
 ## Confirmed launch and smartnode activation
 
-Confirmed 12 December 2026: launch publicly with zero premine, no private mining period and no spendable genesis allocation. Publish the source, verified binaries, genesis/network parameters, disclosed development allocation and launch timing in advance, and provide equal public access to mining at launch. The ordinary 5% development fund allocation is retained, not a separate initial allocation. Smartnode rewards activate at height 100,000 (approximately 69.44 target days). The user's confirmation of 90% miner rewards for the first 100,000 blocks is interpreted consistently with the previously proposed activation height: heights 0 through 99,999 are the pre-activation period, with height 0 the non-spendable genesis; ordinary rewards begin at height 1. Height 100,000 is the first height subject to the standard allocation. If the user instead intends exactly 100,000 reward-bearing blocks, the transition must move to height 100,001. Registration and collateral confirmation rules must be finalized and tested so eligible nodes can be ready; do not require smartnode quorum signatures before enough independent nodes exist. ChainLocks and InstantSend are confirmed features, but their activation conditions remain separate from the smartnode reward start height.
+Confirmed 12 December 2026: launch publicly with zero premine, no private mining period and no spendable genesis allocation. Publish the source, verified binaries, genesis/network parameters, disclosed development allocation and launch timing in advance, and provide equal public access to mining at launch. The ordinary 5% development fund allocation is retained, not a separate initial allocation. Smartnode rewards activate at height 100,000 (approximately 69.44 target days). The user's confirmation of 90% miner rewards for the first 100,000 blocks is interpreted consistently with the previously proposed activation height: heights 0 through 99,999 are the pre-activation period, with height 0 the non-spendable genesis; ordinary rewards begin at height 1. Height 100,000 is the first height subject to the standard allocation. If the user instead intends exactly 100,000 reward-bearing blocks, the transition must move to height 100,001. Registration rules and the confirmed 50-block collateral confirmation requirement must be implemented and tested so eligible nodes can be ready; do not require smartnode quorum signatures before enough independent nodes exist. ChainLocks and InstantSend are confirmed features, but their activation conditions remain separate from the smartnode reward start height.
 
 | Allocation | Before height 100,000 (per ordinary reward block) | From height 100,000 (initial subsidy, eligible node available) |
 | --- | ---: | ---: |
@@ -88,7 +90,7 @@ Revised 12 December 2026: the starting collateral is 200,000 Austrabyte coins pe
 | 5 years | 2,628,000 | 2,100,000 |
 | 6 years onward | 3,153,600 | 3,000,000 |
 
-The collateral ceiling is permanent under the confirmed design; the uncapped doubling schedule and 2.4-million proposal are superseded. The grace period remains undecided. Collateral is a qualifying locked/unspent holding, not a fee or a coin burn. Spending the qualifying collateral must remove eligibility under the smartnode rules. Smartnode reward activation at height 100,000 is set; exact registration requirements, confirmation depth, collateral migration and grace-period rules, quorum bootstrapping and payout behavior when no smartnode is eligible remain undecided. Replace inherited Yerbas collateral values and height schedules and test transitions at each threshold when implementing the Austrabyte consensus rules. At the initial subsidy, 900 coins per block are allocated to eligible smartnode rewards, or a theoretical 1,296,000 coins per day across all eligible nodes at target block frequency, before any reward reductions. Individual payouts depend on eligibility, selection rules, network size and actual block arrivals.
+The collateral ceiling is permanent under the confirmed design; the uncapped doubling schedule and 2.4-million proposal are superseded. The grace period remains undecided. Collateral is a qualifying locked/unspent holding, not a fee or a coin burn. Spending the qualifying collateral must remove eligibility under the smartnode rules. Smartnode reward activation at height 100,000 is set; 50-block collateral confirmation requirement confirmed; exact registration requirements, collateral migration and grace-period rules, quorum bootstrapping and payout behavior when no smartnode is eligible remain undecided. Replace inherited Yerbas collateral values and height schedules and test transitions at each threshold when implementing the Austrabyte consensus rules. At the initial subsidy, 900 coins per block are allocated to eligible smartnode rewards, or a theoretical 1,296,000 coins per day across all eligible nodes at target block frequency, before any reward reductions. Individual payouts depend on eligibility, selection rules, network size and actual block arrivals.
 
 ## Confirmed additional features
 
@@ -96,27 +98,31 @@ Retain the inherited ChainLocks, InstantSend and asset-creation capabilities in 
 
 ## Confirmed asset creation and reissuance charges
 
-Revised 12 December 2026: reduce the previously confirmed fixed asset creation and reissuance charges by a further 50%. This supersedes the earlier 10,000 / 2,500 / 500 / 1,000 schedule. All amounts are denominated in native Austrabyte coins. This revision is interpreted as applying to asset charges only; the separate proposed ordinary transaction fee and maturity settings remain undecided.
+Confirmed 12 December 2026: the user's correction clarifies that the requested 50% reduction applies to confirmation requirements, not asset charges. Restore the previously confirmed 10,000 / 2,500 / 500 / 1,000 asset charge schedule. All amounts are denominated in native Austrabyte coins.
 
 | Asset operation | Native coins burned |
 | --- | ---: |
-| Create a main asset | 5,000 |
-| Create a sub-asset | 1,250 |
-| Create a unique asset (NFT) | 250 |
-| Reissue an eligible existing asset | 500 |
+| Create a main asset | 10,000 |
+| Create a sub-asset | 2,500 |
+| Create a unique asset (NFT) | 500 |
+| Reissue an eligible existing asset | 1,000 |
 | Ordinary asset transfer | No additional asset burn; standard transaction fee applies |
 
 These fixed charges are separate from ordinary transaction fees and from the 5% block-subsidy burn. All creation and reissuance charges above must be permanently and provably unspendable, not paid to a developer, smartnode or miner, and must not reopen native issuance capacity. Transfer fees remain subject to the ordinary transaction-fee policy. Validate these charges in consensus, transaction construction and wallet UI, including missing/incorrect burn outputs and reissuance eligibility. Audit any other inherited asset operations and charge types separately; no additional fee rates or asset activation height are implied by these decisions.
+
+## Confirmed maturity and collateral confirmations
+
+The user's clarification on 12 December 2026 indicates that the requested 50% reduction applies to the proposed 100-block confirmation requirements rather than asset creation charges. Interpret this as applying to both 100-block settings: mining reward (coinbase) maturity is 50 blocks, and smartnode collateral requires 50 confirmations. At the 60-second block target this is approximately 50 minutes, not a guaranteed wall-clock waiting time. Ordinary transaction confirmation requirements are separate and are not modified by this decision. Implement and test spend maturity and registration/eligibility at the precise boundaries, including reorganizations; verify the security implications for the early proof-of-work network before public release. The proposed ordinary transaction fee rate, fee recipients, decimal places and collateral upgrade grace period are not approved by this correction.
 
 ## Open design choices
 
 | Area | Decisions still needed |
 | --- | --- |
 | Identity | Ticker, logo, final software naming and public repository arrangement |
-| Mining | Retain GhostRider and confirmed 90% launch-phase / 60% post-activation miner subsidy shares; 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
-| Smartnodes | Retain smartnode rewards (30% of subsidy confirmed) with confirmed collateral tiers of 200,000, 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and a permanent maximum of 3,000,000 coins; reward activation at block 100,000 with pre-activation smartnode share going to miners; registration heights, post-activation no-eligible-node payouts, migration rules, eligibility and initial quorum setup remain undecided |
+| Mining | Retain GhostRider and confirmed 90% launch-phase / 60% post-activation miner subsidy shares; 60-second target block interval confirmed; 50-block coinbase maturity confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
+| Smartnodes | Retain smartnode rewards (30% of subsidy confirmed) with confirmed collateral tiers of 200,000, 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and a permanent maximum of 3,000,000 coins; reward activation at block 100,000 with pre-activation smartnode share going to miners; 50 collateral confirmations confirmed; registration heights, post-activation no-eligible-node payouts, migration rules, other eligibility rules and initial quorum setup remain undecided |
 | ChainLocks / InstantSend | Both retained; safe quorum sizes, thresholds, activation and failure behavior remain undecided |
-| Assets | Creation/reissuance burn charges revised to 5,000 / 1,250 / 250 / 500 coins; standard transaction fee for transfers; activation, other inherited asset operations and burn script implementation remain undecided |
+| Assets | Creation/reissuance burn charges confirmed at 10,000 / 2,500 / 500 / 1,000 coins; standard transaction fee for transfers; activation, other inherited asset operations and burn script implementation remain undecided |
 | Issuance | Initial subsidy of 3,000 coins, 8.4-billion gross ceiling, 20% reduction every 555,555 blocks and zero premine confirmed; final integer schedule, cap accounting, genesis construction and long-term incentives remain to be finalized |
 | Burn | 5% of subsidy confirmed; provably unspendable output proposed, exact mechanism and consensus tests pending |
 | Developer allocation | 5% of subsidy confirmed; fund allocation begins with ordinary public mining; fund address or script and governance remain undecided |
