@@ -9,6 +9,7 @@
 | Naming flexibility | The working name can change during development |
 | Ticker | Undecided |
 | Mining algorithm | **GhostRider proof of work — confirmed 12 December 2026** |
+| Target block interval | **60 seconds — confirmed 12 December 2026** |
 | Initial block subsidy | **3,000 coins** |
 | Miner share | **70% (2,100 coins initially)** |
 | Smartnode share | **25% (750 coins initially)** |
@@ -18,7 +19,7 @@
 | Development branch | `new-coin` |
 | Final repository name and public branding | Undecided |
 
-The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the initial block subsidy and its allocation. Asset creation remains undecided.
+The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy and its allocation. Asset creation remains undecided.
 
 ## Upstream baseline
 
@@ -40,12 +41,16 @@ These are repository and documentation steps. The source still has Yerbas's exec
 
 Confirmed 12 December 2026: the initial ordinary block subsidy is 3,000 Austrabyte coins, allocated 70% to the miner, 25% to the eligible smartnode reward allocation, and 5% to the development fund. At the initial subsidy, the amounts are 2,100, 750 and 150 coins respectively, totaling 3,000 coins. The percentages apply to the block subsidy; allocation of transaction fees has not been decided. The emission schedule, reward activation heights, behavior when no smartnode qualifies, fund destination, rounding at future subsidy levels and any genesis or premine allocation still require explicit design decisions. Do not inherit upstream payment destinations or silently redirect unallocated smartnode rewards. The payout rules must be enforced by consensus and tested using valid and invalid coinbase transactions before release.
 
+## Confirmed block interval
+
+Confirmed 12 December 2026: Austrabyte targets one block per 60 seconds, replacing the upstream 120-second target. At the initial 3,000-coin subsidy, theoretical issuance is 1,440 blocks and 4,320,000 coins per day, or 525,600 blocks and 1,576,800,000 coins per 365-day year if the subsidy remains unchanged and all reward shares are issued. Actual block arrivals vary. The difficulty adjustment, target timespans, confirmation and maturity periods, activation heights, quorum timing and other inherited block-height or time-based parameters must be reviewed for the shorter interval. No final emission schedule or supply cap is implied.
+
 ## Open design choices
 
 | Area | Decisions still needed |
 | --- | --- |
 | Identity | Ticker, logo, final software naming and public repository arrangement |
-| Mining | Retain GhostRider and 70% miner subsidy share (confirmed); target block interval, initial difficulty, retarget parameters and transaction fee treatment remain undecided |
+| Mining | Retain GhostRider and 70% miner subsidy share (confirmed); 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
 | Smartnodes | Retain smartnode rewards (25% of subsidy confirmed); collateral, activation, eligibility, initial quorum setup and no-eligible-node payout behavior remain undecided |
 | Assets | Whether to retain asset creation and which features to enable initially |
 | Issuance | Initial subsidy of 3,000 coins confirmed; emission schedule, total-supply policy, rounding and any premine remain undecided |
