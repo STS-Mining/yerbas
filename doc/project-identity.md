@@ -11,15 +11,18 @@
 | Mining algorithm | **GhostRider proof of work — confirmed 12 December 2026** |
 | Target block interval | **60 seconds — confirmed 12 December 2026** |
 | Initial block subsidy | **3,000 coins** |
-| Miner share | **70% (2,100 coins initially)** |
-| Smartnode share | **25% (750 coins initially)** |
+| Miner share | **60% (1,800 coins initially)** |
+| Smartnode share | **30% (900 coins initially)** |
+| Burn share | **5% (150 coins initially)** |
 | Development fund share | **5% (150 coins initially)** |
+| Maximum supply | **8,000,000,000 coins (gross lifetime issuance ceiling, before burns)** |
+| Reward reduction | Working schedule: 20% every 525,600 blocks (carried forward from the preceding proposal; not separately confirmed) |
 | Proposed software label | Austrabyte Core; a display-name proposal, not an implemented binary name |
 | Current source repository | [STS-Mining/yerbas](https://github.com/STS-Mining/yerbas) |
 | Development branch | `new-coin` |
 | Final repository name and public branding | Undecided |
 
-The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy and its allocation. Asset creation remains undecided.
+The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy, its revised allocation including a burn, and the 8-billion-coin maximum supply. Asset creation remains undecided.
 
 ## Upstream baseline
 
@@ -39,21 +42,26 @@ These are repository and documentation steps. The source still has Yerbas's exec
 
 ## Confirmed initial block reward
 
-Confirmed 12 December 2026: the initial ordinary block subsidy is 3,000 Austrabyte coins, allocated 70% to the miner, 25% to the eligible smartnode reward allocation, and 5% to the development fund. At the initial subsidy, the amounts are 2,100, 750 and 150 coins respectively, totaling 3,000 coins. The percentages apply to the block subsidy; allocation of transaction fees has not been decided. The emission schedule, reward activation heights, behavior when no smartnode qualifies, fund destination, rounding at future subsidy levels and any genesis or premine allocation still require explicit design decisions. Do not inherit upstream payment destinations or silently redirect unallocated smartnode rewards. The payout rules must be enforced by consensus and tested using valid and invalid coinbase transactions before release.
+Revised 12 December 2026: the initial ordinary block subsidy is 3,000 Austrabyte coins, allocated 60% to the miner, 30% to the eligible smartnode reward allocation, 5% to permanent burning, and 5% to the development fund. Initial amounts are 1,800, 900, 150 and 150 coins respectively. This supersedes the earlier 70/25/5 split. The initial amount available as spendable rewards is 2,850 coins per block before any other unissued or unspendable allocations. The percentages apply to the block subsidy; allocation of transaction fees has not been decided. A consensus-enforced, provably unspendable coinbase output is the proposed burn mechanism; finalize its script and tests before implementation. No burn output may be spendable or recoverable by any party. Reward activation heights, behavior when no smartnode qualifies, fund destination, rounding at future subsidy levels and any genesis or premine allocation still require explicit design decisions. Do not inherit upstream payment destinations or silently redirect unallocated smartnode rewards. Enforce the payout rules and burn in consensus and test valid and invalid coinbase transactions before release.
 
 ## Confirmed block interval
 
-Confirmed 12 December 2026: Austrabyte targets one block per 60 seconds, replacing the upstream 120-second target. At the initial 3,000-coin subsidy, theoretical issuance is 1,440 blocks and 4,320,000 coins per day, or 525,600 blocks and 1,576,800,000 coins per 365-day year if the subsidy remains unchanged and all reward shares are issued. Actual block arrivals vary. The difficulty adjustment, target timespans, confirmation and maturity periods, activation heights, quorum timing and other inherited block-height or time-based parameters must be reviewed for the shorter interval. No final emission schedule or supply cap is implied.
+Confirmed 12 December 2026: Austrabyte targets one block per 60 seconds, replacing the upstream 120-second target. At the initial 3,000-coin subsidy, theoretical issuance is 1,440 blocks and 4,320,000 coins per day, or 525,600 blocks and 1,576,800,000 coins per 365-day year if the subsidy remains unchanged and all reward shares are issued. Actual block arrivals vary. The difficulty adjustment, target timespans, confirmation and maturity periods, activation heights, quorum timing and other inherited block-height or time-based parameters must be reviewed for the shorter interval. The gross issuance figures include the 5% burn allocation; at the initial subsidy, 4,104,000 coins per day and 1,497,960,000 coins per 365-day year remain after that burn, assuming all other shares are issued.
+
+## Supply ceiling and working emission schedule
+
+The confirmed maximum supply is 8,000,000,000 coins, interpreted consistently with the preceding proposal as a gross lifetime issuance ceiling including burned coins and any special issuance. Burned amounts must not reopen issuance capacity. The working emission schedule carries forward the previously proposed 20% subsidy reduction every 525,600 blocks (approximately one year at the target interval); the user accepted the 8-billion ceiling but did not separately restate the reduction rate. Starting at 3,000 coins, the idealized geometric schedule yields 7,884,000,000 coins gross, of which 394,200,000 are burned and 7,489,800,000 remain potentially spendable. Miner, smartnode and development allocations total 4,730,400,000, 2,365,200,000 and 394,200,000 coins respectively, before integer rounding, any unissued rewards and special issuance. The schedule does not guarantee that the ceiling will be reached. Exact integer arithmetic, cap accounting (including genesis and any premine), and final subsidy termination need specification and tests. Burned coins are excluded from spendable supply; actual circulating supply may differ because of collateral, lost coins and other locks.
 
 ## Open design choices
 
 | Area | Decisions still needed |
 | --- | --- |
 | Identity | Ticker, logo, final software naming and public repository arrangement |
-| Mining | Retain GhostRider and 70% miner subsidy share (confirmed); 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
-| Smartnodes | Retain smartnode rewards (25% of subsidy confirmed); collateral, activation, eligibility, initial quorum setup and no-eligible-node payout behavior remain undecided |
+| Mining | Retain GhostRider and 60% miner subsidy share (confirmed); 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
+| Smartnodes | Retain smartnode rewards (30% of subsidy confirmed); collateral, activation, eligibility, initial quorum setup and no-eligible-node payout behavior remain undecided |
 | Assets | Whether to retain asset creation and which features to enable initially |
-| Issuance | Initial subsidy of 3,000 coins confirmed; emission schedule, total-supply policy, rounding and any premine remain undecided |
+| Issuance | Initial subsidy of 3,000 coins and 8-billion gross ceiling confirmed; working 20% reduction every 525,600 blocks, final integer schedule, cap accounting and any premine remain to be finalized |
+| Burn | 5% of subsidy confirmed; provably unspendable output proposed, exact mechanism and consensus tests pending |
 | Developer allocation | 5% of subsidy confirmed; fund address or script, activation and governance remain undecided |
 | Network operation | Initial nodes, discovery addresses and ownership of any administrative signing keys |
 | Launch | Test-network rollout, release platforms and conditions for a later public network |
