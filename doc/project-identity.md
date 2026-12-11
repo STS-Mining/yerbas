@@ -24,13 +24,13 @@
 | Reward reduction | **20% every 555,555 blocks** |
 | ChainLocks | **Retain**; activate only after safe quorum formation |
 | InstantSend | **Retain**; activate only after safe quorum formation |
-| Asset creation | **Retain**; activation and fees remain undecided |
+| Asset creation | **Retain**; creation and reissuance burn charges confirmed; activation pending |
 | Proposed software label | Austrabyte Core; a display-name proposal, not an implemented binary name |
 | Current source repository | [STS-Mining/yerbas](https://github.com/STS-Mining/yerbas) |
 | Development branch | `new-coin` |
 | Final repository name and public branding | Undecided |
 
-The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy, its revised allocation including a burn, and the 8.4-billion-coin maximum supply and zero-premine public launch. The smartnode collateral schedule starts at 200,000 coins and rises to 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and finally a permanent ceiling of 3,000,000 coins at the sixth annual threshold. The subsidy reduction interval is 555,555 blocks, with a 20% reduction each interval. The revised 8.4-billion gross ceiling accommodates this emission schedule without an early cutoff. Smartnode reward activation is set at block 100,000, with 90% miner subsidy before activation and 60% thereafter. ChainLocks, InstantSend and asset creation are confirmed features; their activation conditions and asset economics remain to be specified.
+The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy, its revised allocation including a burn, and the 8.4-billion-coin maximum supply and zero-premine public launch. The smartnode collateral schedule starts at 200,000 coins and rises to 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and finally a permanent ceiling of 3,000,000 coins at the sixth annual threshold. The subsidy reduction interval is 555,555 blocks, with a 20% reduction each interval. The revised 8.4-billion gross ceiling accommodates this emission schedule without an early cutoff. Smartnode reward activation is set at block 100,000, with 90% miner subsidy before activation and 60% thereafter. ChainLocks, InstantSend and asset creation are confirmed features; their activation conditions remain to be specified; initial asset creation and reissuance burn charges are confirmed.
 
 ## Upstream baseline
 
@@ -92,7 +92,21 @@ The collateral ceiling is permanent under the confirmed design; the uncapped dou
 
 ## Confirmed additional features
 
-Retain the inherited ChainLocks, InstantSend and asset-creation capabilities in Austrabyte. These are feature requirements, not a decision to reuse upstream activation heights, administrative keys or network-specific exceptions. ChainLocks and InstantSend must not activate until the new deterministic smartnode network has sufficient eligible, synchronized, independently operated nodes and functioning quorums. Define and test quorum sizes, signing thresholds, activation and safe behavior during insufficient participation, network partitions and collateral migrations. Height 100,000 is the smartnode reward activation threshold, not an automatic activation threshold for these two services. For assets, retain creation, ownership and transfer functionality, review issuance/reissuance rules, naming, burn or fee destinations, activation heights, supply accounting and wallet support, and test all inherited consensus paths on the isolated network. Asset issuance must not bypass the native coin supply ceiling. Exact activation heights, fee amounts and authority model are not yet approved. Do not reuse upstream authority keys or payment destinations. No assumption is made that hardware wallet support, encrypted-wallet changes or miner transaction-fee allocation have been separately approved.
+Retain the inherited ChainLocks, InstantSend and asset-creation capabilities in Austrabyte. These are feature requirements, not a decision to reuse upstream activation heights, administrative keys or network-specific exceptions. ChainLocks and InstantSend must not activate until the new deterministic smartnode network has sufficient eligible, synchronized, independently operated nodes and functioning quorums. Define and test quorum sizes, signing thresholds, activation and safe behavior during insufficient participation, network partitions and collateral migrations. Height 100,000 is the smartnode reward activation threshold, not an automatic activation threshold for these two services. For assets, retain creation, ownership and transfer functionality, review issuance/reissuance rules, naming, burn or fee destinations, activation heights, supply accounting and wallet support, and test all inherited consensus paths on the isolated network. Asset issuance must not bypass the native coin supply ceiling. Exact activation heights and authority model are not yet approved. Initial asset burn charges are specified below. Do not reuse upstream authority keys or payment destinations. No assumption is made that hardware wallet support, encrypted-wallet changes or miner transaction-fee allocation have been separately approved.
+
+## Confirmed asset creation and reissuance charges
+
+Confirmed 12 December 2026: reduce the proposed fixed asset charges by a factor of ten. All amounts are denominated in native Austrabyte coins.
+
+| Asset operation | Native coins burned |
+| --- | ---: |
+| Create a main asset | 10,000 |
+| Create a sub-asset | 2,500 |
+| Create a unique asset (NFT) | 500 |
+| Reissue an eligible existing asset | 1,000 |
+| Ordinary asset transfer | No additional asset burn; standard transaction fee applies |
+
+These fixed charges are separate from ordinary transaction fees and from the 5% block-subsidy burn. All creation and reissuance charges above must be permanently and provably unspendable, not paid to a developer, smartnode or miner, and must not reopen native issuance capacity. Transfer fees remain subject to the ordinary transaction-fee policy. Validate these charges in consensus, transaction construction and wallet UI, including missing/incorrect burn outputs and reissuance eligibility. Audit any other inherited asset operations and charge types separately; no additional fee rates or asset activation height are implied by these decisions.
 
 ## Open design choices
 
@@ -102,7 +116,7 @@ Retain the inherited ChainLocks, InstantSend and asset-creation capabilities in 
 | Mining | Retain GhostRider and confirmed 90% launch-phase / 60% post-activation miner subsidy shares; 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
 | Smartnodes | Retain smartnode rewards (30% of subsidy confirmed) with confirmed collateral tiers of 200,000, 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and a permanent maximum of 3,000,000 coins; reward activation at block 100,000 with pre-activation smartnode share going to miners; registration heights, post-activation no-eligible-node payouts, migration rules, eligibility and initial quorum setup remain undecided |
 | ChainLocks / InstantSend | Both retained; safe quorum sizes, thresholds, activation and failure behavior remain undecided |
-| Assets | Asset creation retained; activation, detailed asset features, fee/burn schedule and destinations remain undecided |
+| Assets | Creation/reissuance burn charges confirmed at 10,000 / 2,500 / 500 / 1,000 coins; standard transaction fee for transfers; activation, other inherited asset operations and burn script implementation remain undecided |
 | Issuance | Initial subsidy of 3,000 coins, 8.4-billion gross ceiling, 20% reduction every 555,555 blocks and zero premine confirmed; final integer schedule, cap accounting, genesis construction and long-term incentives remain to be finalized |
 | Burn | 5% of subsidy confirmed; provably unspendable output proposed, exact mechanism and consensus tests pending |
 | Developer allocation | 5% of subsidy confirmed; fund allocation begins with ordinary public mining; fund address or script and governance remain undecided |
