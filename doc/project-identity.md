@@ -14,17 +14,18 @@
 | Miner share | **60% (1,800 coins initially)** |
 | Smartnode share | **30% (900 coins initially)** |
 | Initial smartnode collateral | **200,000 coins** |
-| Smartnode collateral schedule | **300,000 at year 1; 500,000 at year 2; 800,000 at year 3** |
+| Smartnode collateral schedule | **300,000 at year 1; 500,000 at year 2; 800,000 at year 3; 1,300,000 at year 4; 2,100,000 at year 5; 3,000,000 from year 6** |
+| Maximum smartnode collateral | **3,000,000 coins** |
 | Burn share | **5% (150 coins initially)** |
 | Development fund share | **5% (150 coins initially)** |
 | Maximum supply | **8,000,000,000 coins (gross lifetime issuance ceiling, before burns)** |
-| Reward reduction | Working schedule: 20% every 525,600 blocks (carried forward from the preceding proposal; not separately confirmed) |
+| Reward reduction | **20% every 1,000,000 blocks** (subject to the existing gross supply ceiling; cap transition unresolved) |
 | Proposed software label | Austrabyte Core; a display-name proposal, not an implemented binary name |
 | Current source repository | [STS-Mining/yerbas](https://github.com/STS-Mining/yerbas) |
 | Development branch | `new-coin` |
 | Final repository name and public branding | Undecided |
 
-The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy, its revised allocation including a burn, and the 8-billion-coin maximum supply. The revised smartnode collateral schedule starts at 200,000 coins and rises to 300,000, 500,000 and 800,000 at the first three annual thresholds. Asset creation remains undecided.
+The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider and smartnode rewards are confirmed, along with the 60-second target block interval, initial block subsidy, its revised allocation including a burn, and the 8-billion-coin maximum supply. The smartnode collateral schedule starts at 200,000 coins and rises to 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and finally a permanent ceiling of 3,000,000 coins at the sixth annual threshold. The subsidy reduction interval is confirmed at 1,000,000 blocks, with a 20% reduction each interval. The previously confirmed 8-billion gross ceiling remains unchanged; the new schedule requires a cap transition decision. Asset creation remains undecided.
 
 ## Upstream baseline
 
@@ -50,13 +51,13 @@ Revised 12 December 2026: the initial ordinary block subsidy is 3,000 Austrabyte
 
 Confirmed 12 December 2026: Austrabyte targets one block per 60 seconds, replacing the upstream 120-second target. At the initial 3,000-coin subsidy, theoretical issuance is 1,440 blocks and 4,320,000 coins per day, or 525,600 blocks and 1,576,800,000 coins per 365-day year if the subsidy remains unchanged and all reward shares are issued. Actual block arrivals vary. The difficulty adjustment, target timespans, confirmation and maturity periods, activation heights, quorum timing and other inherited block-height or time-based parameters must be reviewed for the shorter interval. The gross issuance figures include the 5% burn allocation; at the initial subsidy, 4,104,000 coins per day and 1,497,960,000 coins per 365-day year remain after that burn, assuming all other shares are issued.
 
-## Supply ceiling and working emission schedule
+## Supply ceiling and confirmed emission interval
 
-The confirmed maximum supply is 8,000,000,000 coins, interpreted consistently with the preceding proposal as a gross lifetime issuance ceiling including burned coins and any special issuance. Burned amounts must not reopen issuance capacity. The working emission schedule carries forward the previously proposed 20% subsidy reduction every 525,600 blocks (approximately one year at the target interval); the user accepted the 8-billion ceiling but did not separately restate the reduction rate. Starting at 3,000 coins, the idealized geometric schedule yields 7,884,000,000 coins gross, of which 394,200,000 are burned and 7,489,800,000 remain potentially spendable. Miner, smartnode and development allocations total 4,730,400,000, 2,365,200,000 and 394,200,000 coins respectively, before integer rounding, any unissued rewards and special issuance. The schedule does not guarantee that the ceiling will be reached. Exact integer arithmetic, cap accounting (including genesis and any premine), and final subsidy termination need specification and tests. Burned coins are excluded from spendable supply; actual circulating supply may differ because of collateral, lost coins and other locks.
+The confirmed maximum supply remains 8,000,000,000 coins, a gross lifetime issuance ceiling including burned coins and special issuance. Burned amounts must not reopen issuance capacity. Revised 12 December 2026: reduce the ordinary block subsidy by 20% every 1,000,000 blocks (approximately 1.90 years at the 60-second target), superseding the proposed 525,600-block reduction interval. The unbounded geometric schedule, beginning at 3,000 coins, would issue approximately 15 billion gross coins, with 750 million burned and 14.25 billion potentially spendable. This exceeds the existing cap. At the end of three complete million-block reward periods, gross scheduled issuance is 7.32 billion; the next period's reward is 1,536 coins. Assuming no special issuance and full scheduled issuance, the 8-billion cap would be reached at approximately block 3,442,709 (6.55 target years), with a partial final subsidy if an exact hard stop is selected. Exact height indexing and integer rounding remain to be specified. If the 8-billion ceiling is exhausted, approximately 400 million coins would have been burned and 7.6 billion would remain potentially spendable, assuming all ordinary allocations and no other burns or special allocations. The user has not selected a final-cap transition or authorized a higher maximum supply. Do not silently increase the cap or allow the unbounded schedule; an abrupt cessation of subsidy would remove subsidy-funded mining, smartnode and development incentives, requiring a fee-incentive/security plan. Exact integer arithmetic, cap accounting (including genesis and any premine), final subsidy termination, and security review remain blockers to implementation. Burned coins are excluded from spendable supply; actual circulating supply may differ because of collateral, lost coins and other locks.
 
 ## Confirmed smartnode collateral schedule
 
-Revised 12 December 2026: the starting collateral is 200,000 Austrabyte coins per smartnode, superseding the previously confirmed 250,000. The following tiers are confirmed. The proposed height mapping uses 525,600 blocks per target year at the 60-second target interval; elapsed calendar time will vary.
+Revised 12 December 2026: the starting collateral is 200,000 Austrabyte coins per smartnode, superseding the previously confirmed 250,000. The following tiers are confirmed, interpreting the user's acceptance of the proposed annual continuation with the revised 3-million ceiling as confirmation of the year-four and year-five tiers and a final capped increase at year six. The proposed height mapping uses 525,600 blocks per target year at the 60-second target interval; elapsed calendar time will vary.
 
 | Network age | Proposed starting height (inclusive) | Collateral (coins) |
 | --- | ---: | ---: |
@@ -64,8 +65,11 @@ Revised 12 December 2026: the starting collateral is 200,000 Austrabyte coins pe
 | 1 year | 525,600 | 300,000 |
 | 2 years | 1,051,200 | 500,000 |
 | 3 years | 1,576,800 | 800,000 |
+| 4 years | 2,102,400 | 1,300,000 |
+| 5 years | 2,628,000 | 2,100,000 |
+| 6 years onward | 3,153,600 | 3,000,000 |
 
-No additional tiers beyond year three are confirmed. The previously discussed 2.4-million ceiling, doubling schedule, and grace period remain proposals, not final rules. Collateral is a qualifying locked/unspent holding, not a fee or a coin burn. Spending the qualifying collateral must remove eligibility under the smartnode rules. Activation height, registration requirements, confirmation depth, collateral migration and grace-period rules, quorum bootstrapping and payout behavior when no smartnode is eligible remain undecided. Replace inherited Yerbas collateral values and height schedules and test transitions at each threshold when implementing the Austrabyte consensus rules. At the initial subsidy, 900 coins per block are allocated to eligible smartnode rewards, or a theoretical 1,296,000 coins per day across all eligible nodes at target block frequency, before any reward reductions. Individual payouts depend on eligibility, selection rules, network size and actual block arrivals.
+The collateral ceiling is permanent under the confirmed design; the uncapped doubling schedule and 2.4-million proposal are superseded. The grace period remains undecided. Collateral is a qualifying locked/unspent holding, not a fee or a coin burn. Spending the qualifying collateral must remove eligibility under the smartnode rules. Activation height, registration requirements, confirmation depth, collateral migration and grace-period rules, quorum bootstrapping and payout behavior when no smartnode is eligible remain undecided. Replace inherited Yerbas collateral values and height schedules and test transitions at each threshold when implementing the Austrabyte consensus rules. At the initial subsidy, 900 coins per block are allocated to eligible smartnode rewards, or a theoretical 1,296,000 coins per day across all eligible nodes at target block frequency, before any reward reductions. Individual payouts depend on eligibility, selection rules, network size and actual block arrivals.
 
 ## Open design choices
 
@@ -73,9 +77,9 @@ No additional tiers beyond year three are confirmed. The previously discussed 2.
 | --- | --- |
 | Identity | Ticker, logo, final software naming and public repository arrangement |
 | Mining | Retain GhostRider and 60% miner subsidy share (confirmed); 60-second target block interval confirmed; initial difficulty, retarget parameters and transaction fee treatment remain undecided |
-| Smartnodes | Retain smartnode rewards (30% of subsidy confirmed) with confirmed collateral tiers of 200,000, 300,000, 500,000 and 800,000 coins; future tiers after year three, maximum collateral, exact activation heights, migration rules, eligibility, initial quorum setup and no-eligible-node payout behavior remain undecided |
+| Smartnodes | Retain smartnode rewards (30% of subsidy confirmed) with confirmed collateral tiers of 200,000, 300,000, 500,000, 800,000, 1,300,000, 2,100,000 and a permanent maximum of 3,000,000 coins; exact activation heights, migration rules, eligibility, initial quorum setup and no-eligible-node payout behavior remain undecided |
 | Assets | Whether to retain asset creation and which features to enable initially |
-| Issuance | Initial subsidy of 3,000 coins and 8-billion gross ceiling confirmed; working 20% reduction every 525,600 blocks, final integer schedule, cap accounting and any premine remain to be finalized |
+| Issuance | Initial subsidy of 3,000 coins and 8-billion gross ceiling confirmed; 20% reduction every 1,000,000 blocks confirmed; uncapped schedule exceeds 8-billion ceiling, so cap transition, final integer schedule, cap accounting, long-term incentives and any premine remain to be finalized |
 | Burn | 5% of subsidy confirmed; provably unspendable output proposed, exact mechanism and consensus tests pending |
 | Developer allocation | 5% of subsidy confirmed; fund address or script, activation and governance remain undecided |
 | Network operation | Initial nodes, discovery addresses and ownership of any administrative signing keys |
