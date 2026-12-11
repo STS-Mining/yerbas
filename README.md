@@ -1,61 +1,28 @@
-Welcome to Yerbas 
-===========================
+# Austrabyte
 
- 
-Introduction
-------------
+**Austrabyte is the working name for a new cryptocurrency project derived from Yerbas Core.** The name may change during development.
 
-WARNING! Yerbas is a work in progress...Use at your own risk!
+## Development status
 
-Yerbas is a community driven, developmental, grassroots, digital currency that enables instant payments to anyone, anywhere in the world. The Yerbas Coin uses peer-to-peer technology to operate with no central authority. Managing transactions and issuing money are carried out collectively by the network. Yerbas is a code fork of Bitcoin/Dash/Ravencoin/Raptoreum and inherits current and optionally future features such as chain locks, oracles etc. The inspiration for the name Yerbas is derived from the Latin(herba) and Español(hierba) words for herb, grass, or weeds.
+This branch contains the upstream source and the initial project documentation. An independent Austrabyte blockchain has not yet been implemented, built or tested.
 
+The runtime still uses Yerbas names, network settings and consensus rules. Building this source currently produces Yerbas software; the project name in this README does not change which network it connects to.
 
-Documentation for 4.0.1.3
--------------------------
+See the [project identity and decisions](doc/project-identity.md) for the confirmed working name, current status and implementation steps.
 
-See the [release and upgrade guide](doc/release-notes.md),
-[recorded recovery operator guide](doc/signed-spork-release-checklist.txt), and
-[Asset Manager guide](doc/asset-manager.md).
+## Source baseline
 
-License
--------
+- Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).
+- Baseline release: [Yerbas Core v4.0.1.7](https://github.com/The-Yerbas-Endeavor/yerbas/releases/tag/v4.0.1.7).
+- Starting source commit: [08110fb8d0757bac4661fe240485b93f2c7a1646](https://github.com/The-Yerbas-Endeavor/yerbas/commit/08110fb8d0757bac4661fe240485b93f2c7a1646).
+- Development branch: `new-coin`.
 
-Yerbas Core is released under the terms of the MIT license. See [COPYING](COPYING) for more
-information or see https://opensource.org/licenses/MIT.
+The [original Yerbas README](README.yerbas.md) is preserved for upstream context. Its links, product descriptions and instructions describe Yerbas.
 
-Development Process
--------------------
+## Next milestone
 
-The `master` branch is meant to be stable. Development is done in separate branches.
-[Tags](https://github.com/The-Yerbas-Endeavor/yerbas/tags) are created to indicate new official,
-stable release versions of Yerbas Core.
+Implement an isolated development network and demonstrate node synchronization, mining and wallet transfers. The ticker, feature set, monetary rules and launch arrangements remain open decisions.
 
-The contribution workflow is described in [CONTRIBUTING.md](CONTRIBUTING.md).
+## Licensing and attribution
 
-Testing
--------
-
-Testing and code review is the bottleneck for development; we get more pull
-requests than we can review and test on short notice. Please be patient and help out by testing
-other people's pull requests, and remember this is a security-critical project where any mistake might cost people
-lots of money.
-
-### Automated Testing
-
-Developers are strongly encouraged to write [unit tests](src/test/README.md) for new code, and to
-submit new unit tests for old code. Unit tests can be compiled and run
-(assuming they weren't disabled in configure) with: `make check`. Further details on running
-and extending unit tests can be found in [/src/test/README.md](/src/test/README.md).
-
-There are also [regression and integration tests](/test), written
-in Python, that are run automatically on the build server.
-These tests can be run (if the [test dependencies](/test) are installed) with: `test/functional/test_runner.py`
-
-The Travis CI system makes sure that every pull request is built for Windows, Linux, and OS X, and that unit/sanity tests are run automatically.
-
-### Manual Quality Assurance (QA) Testing.
-
-Changes should be tested by somebody other than the developer who wrote the
-code. This is especially important for large or high-risk changes. It is useful
-to add a test plan to the pull request description if testing the changes is
-not straightforward.
+The inherited source is distributed under the MIT licence; see [COPYING](COPYING). Existing copyright notices and third-party licence notices remain applicable. The source history and upstream attribution are retained.
