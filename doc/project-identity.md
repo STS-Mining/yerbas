@@ -8,12 +8,13 @@
 | Naming direction | Australia and digital technology |
 | Naming flexibility | The working name can change during development |
 | Ticker | Undecided |
+| Mining algorithm | **GhostRider proof of work — confirmed 12 December 2026** |
 | Proposed software label | Austrabyte Core; a display-name proposal, not an implemented binary name |
 | Current source repository | [STS-Mining/yerbas](https://github.com/STS-Mining/yerbas) |
 | Development branch | `new-coin` |
 | Final repository name and public branding | Undecided |
 
-The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date.
+The current working name supersedes the earlier naming candidates. Name acceptance does not select monetary rules, a ticker or a public launch date. GhostRider is confirmed; smartnodes and asset creation have not yet been confirmed.
 
 ## Upstream baseline
 
@@ -26,6 +27,7 @@ The original upstream README is preserved at [README.yerbas.md](../README.yerbas
 - Confirmed the existing repository is a fork of the official Yerbas source.
 - Prepared the `new-coin` branch at the baseline source commit.
 - Recorded Austrabyte as the provisional project name.
+- Confirmed retention of GhostRider proof of work; preserve its hashing implementation and verify miner and pool compatibility against the independent network.
 - Added a branch overview that distinguishes project preparation from a running independent network.
 
 These are repository and documentation steps. The source still has Yerbas's executable names, network identity, seed nodes, consensus settings and payment destinations. There is no implemented or tested Austrabyte network or release yet.
@@ -35,7 +37,7 @@ These are repository and documentation steps. The source still has Yerbas's exec
 | Area | Decisions still needed |
 | --- | --- |
 | Identity | Ticker, logo, final software naming and public repository arrangement |
-| Mining | Whether to retain GhostRider and the intended block interval |
+| Mining | Retain GhostRider (confirmed); target block interval, initial difficulty and retarget parameters remain undecided |
 | Smartnodes | Whether to retain them; collateral, reward allocation and initial quorum setup |
 | Assets | Whether to retain asset creation and which features to enable initially |
 | Issuance | Emission schedule, total-supply policy, block rewards and any premine |
