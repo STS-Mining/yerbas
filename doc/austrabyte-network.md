@@ -66,6 +66,10 @@ The native suite is registered but the full node has not been built. Real candid
 
 The shared coinbase output builder and validator are now implemented and tested offline, with exact destination scripts and amounts, fee separation, overflow checks and fail-closed reward-start inputs. A native transaction adapter and additional native regression tests are registered but not yet compiled. See [coinbase validation](austrabyte-coinbase.md).
 
+## Smartnode implementation progress
+
+The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 147 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
+
 ## Next implementation gate
 
 Integrate the shared deterministic coinbase builder/validator with authenticated candidate-chain smartnode selection, durable reward-start history, explicit test-only fund script, native amount checks, 50-block maturity, and approved fee separation. Verify malformed and reorg boundary cases, prevent inherited extra issuance, and ensure every live chain entry point uses independent data/config/network settings. Only then register an explicitly opt-in isolated development network and build/test two nodes. Do not introduce public signing keys or publish a runnable release before review.

@@ -14,6 +14,8 @@ The approved ticker is **ABYTE**. The offline [development network profile](doc/
 
 The shared [coinbase output builder and validator](doc/austrabyte-coinbase.md) now has passing standalone security-oriented regression tests. Its native transaction adapter is written but the full node and native tests remain unbuilt. No live validation path is changed.
 
+The [Smartnode eligibility and branch-history module](doc/austrabyte-smartnodes.md) now implements collateral confirmation, grace-period, deterministic selection and branch-specific reward-start rules. Standalone tests pass; native adapters and full runtime integration remain unbuilt.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

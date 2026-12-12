@@ -141,6 +141,10 @@ The shared [coinbase builder and validator](austrabyte-coinbase.md) is implement
 
 The user approved a 2-of-3 multisignature development fund for the existing 5% subsidy share. The offline public-key script constructor and native helper are prepared; see [fund design and verification](austrabyte-fund.md). The three actual independent public keys, custody and immutable destination remain pending. Do not use fixture keys or store secrets in the repository. The proposed compressed, lexicographically ordered P2SH form is an implementation choice. No real signing keys or fund address have been created or enabled.
 
+## Smartnode eligibility and reward-history implementation
+
+The offline [Smartnode rules and history module](austrabyte-smartnodes.md) is implemented and passed 6 standalone cases / 147 assertions under UBSan. Development implementation decisions: a single eligible node can receive the first reward at or after height 100,000; eligibility uses the candidate parent's authenticated list and UTXO state; 50 inclusive confirmations are checked at that parent; current-tier collateral is required for new registrations, with only previously registered immediately preceding-tier collateral payable for the first 43,200 blocks of a new tier. Select the oldest effective paid/registered/revived height, then native registration hash order. Reward-start history is keyed by block hash and is not a process-global flag. Native list/UTXO and EvoDB adapters and tests are prepared but not compiled, authenticated list reconstruction and full runtime wiring remain outstanding. Operator splits, registration/migration enforcement, quorum behavior and actual fund scripts must be resolved before enabling a live chain.
+
 ## Open design choices
 
 | Area | Decisions still needed |
