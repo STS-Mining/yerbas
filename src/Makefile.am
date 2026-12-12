@@ -156,6 +156,7 @@ BITCOIN_CORE_H = \
   consensus/austrabyte_network.h \
   consensus/austrabyte_coinbase.h \
   consensus/austrabyte_coinbase_native.h \
+  consensus/austrabyte_fund.h \
   chainparams_austrabyte.h \
   consensus/tx_verify.h \
   core_io.h \

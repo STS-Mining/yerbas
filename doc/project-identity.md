@@ -37,7 +37,7 @@
 | Decimal places | 8 |
 | Collateral upgrade grace period | 43,200 blocks (30 target days) |
 | No eligible smartnode | 30% goes to miners until rewards first start; thereafter a missing payee leaves 30% unissued |
-| Development fund | Dedicated multisignature wallet; actual script and threshold pending |
+| Development fund | **2-of-3 multisignature wallet**; actual public keys, signers and pinned script pending |
 | Governance superblock issuance | Disabled |
 | Current source repository | [STS-Mining/yerbas](https://github.com/STS-Mining/yerbas) |
 | Development branch | `new-coin` |
@@ -131,11 +131,15 @@ The user clarified that miners should continue receiving the smartnode share unt
 
 ## Approved network identity and final policy defaults
 
-ABYTE is the approved ticker. The approved names, ports, 8 decimals, minimum relay fee, miner fee allocation, 30-day collateral grace period, unissued absent-smartnode share after reward start, dedicated multisignature development fund and disabled governance subsidy are recorded above. The offline development profile is implemented in [chainparams_austrabyte.h](../src/chainparams_austrabyte.h) and [austrabyte_network.h](../src/consensus/austrabyte_network.h); see [network implementation record](austrabyte-network.md). Its development magic and address/key version bytes are implementation defaults, not approved public-chain identifiers. Asset activation remains deferred until validation. The network is not selectable from the daemon or CLI. No actual fund keys or addresses have been created, no ports opened, and no repository renamed.
+ABYTE is the approved ticker. The approved names, ports, 8 decimals, minimum relay fee, miner fee allocation, 30-day collateral grace period, unissued absent-smartnode share after reward start, dedicated 2-of-3 multisignature development fund and disabled governance subsidy are recorded above. The offline development profile is implemented in [chainparams_austrabyte.h](../src/chainparams_austrabyte.h) and [austrabyte_network.h](../src/consensus/austrabyte_network.h); see [network implementation record](austrabyte-network.md). Its development magic and address/key version bytes are implementation defaults, not approved public-chain identifiers. Asset activation remains deferred until validation. The network is not selectable from the daemon or CLI. No actual fund keys or addresses have been created, no ports opened, and no repository renamed.
 
 ## Coinbase output enforcement implementation
 
 The shared [coinbase builder and validator](austrabyte-coinbase.md) is implemented offline. Five standalone test cases and 3,949 assertions passed with UBSan. The proposed development format uses one miner output followed by exact positive burn (OP_RETURN), development P2SH and smartnode outputs. It preserves launch rewards until the first positive eligible smartnode payout and leaves a later absent share unissued. The real fund script, operator payout handling, native build, candidate-chain history/eligibility and runtime integration are still outstanding. The existing Yerbas runtime is unchanged.
+
+## Confirmed development fund threshold
+
+The user approved a 2-of-3 multisignature development fund for the existing 5% subsidy share. The offline public-key script constructor and native helper are prepared; see [fund design and verification](austrabyte-fund.md). The three actual independent public keys, custody and immutable destination remain pending. Do not use fixture keys or store secrets in the repository. The proposed compressed, lexicographically ordered P2SH form is an implementation choice. No real signing keys or fund address have been created or enabled.
 
 ## Open design choices
 
@@ -148,7 +152,7 @@ The shared [coinbase builder and validator](austrabyte-coinbase.md) is implement
 | Assets | Creation/reissuance burn charges confirmed at 10,000 / 2,500 / 500 / 1,000 coins; standard transaction fee for transfers; activation, other inherited asset operations and burn script implementation remain undecided |
 | Issuance | Initial subsidy of 3,000 coins, 8.4-billion gross ceiling, 20% reduction every 555,555 blocks and zero premine confirmed; final integer schedule, cap accounting, genesis construction and long-term incentives remain to be finalized |
 | Burn | 5% of subsidy confirmed; provably unspendable output proposed, exact mechanism and consensus tests pending |
-| Developer allocation | 5% of subsidy confirmed; fund allocation begins with ordinary public mining; dedicated multisignature wallet confirmed; actual address/script, signers, threshold and governance remain undecided |
+| Developer allocation | 5% of subsidy confirmed; fund allocation begins with ordinary public mining; 2-of-3 multisignature wallet confirmed; actual address/script, signers, custody and governance remain undecided |
 | Network operation | Offline development profile prepared; live chain wiring, public network magic, seeds, host port checks and administrative signing authority remain outstanding |
 | Launch | Public fair launch with zero premine confirmed; test-network rollout, release platforms, advance notice and public launch timing remain undecided |
 

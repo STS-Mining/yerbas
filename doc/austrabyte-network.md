@@ -32,7 +32,7 @@ The chosen magic, P2SH/WIF/extended key prefixes, development coin type, retarge
 - Ordinary transaction fees go entirely to miners, separate from the subsidy split.
 - Smartnode payouts cannot start before height 100,000. If no eligible node has ever qualified for a payout on the candidate chain, miners continue receiving 90%, even beyond that height. At the first eligible payout, the split becomes 60/30/5/5. If no eligible node remains after rewards have started, leave the 30% share unissued (retained post-start policy, subject to review). Eligibility and prior reward-start state must be derived from candidate ancestry. An unresolved state fails closed.
 - 43,200-block collateral upgrade grace period. Actual registration, previous-tier qualification, cutoff, reorg and migration rules need design and enforcement.
-- Dedicated multisig development fund; signers, threshold, scripts and key custody still need to be established.
+- Dedicated 2-of-3 multisig development fund confirmed; public-key derivation helper prepared ([fund design](austrabyte-fund.md)); actual signers, scripts and key custody remain pending.
 - No governance superblock issuance. Asset creation remains deferred until validated. ChainLocks and InstantSend remain disabled in this fixture until adequate quorums and integration.
 
 At block 100,000, if no eligible payee has appeared yet, the miner receives 2,700, 150 are burned and 150 are allocated to the fund. After the first eligible payout, if none qualifies on a later block, the miner receives 1,800, 150 are burned, 150 go to development and 900 remain unissued at the initial subsidy. Ordinary fees go to miners separately. The scheduled gross supply ceiling is unchanged.

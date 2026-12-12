@@ -43,7 +43,7 @@ After configuring/building the full upstream node, the new suite should be avail
 | Maturity | Connect both 50-block requirements to spend validation and collateral UTXO checks. The existing deterministic registration confirmation counter is a separate quantity and must not be silently treated as collateral UTXO depth. |
 | Assets | Integrate exact burn amounts in issuance/reissuance validators and wallet builders. Audit inherited other asset operations, fee categories and burn address/script, including unspendability and bypass paths. |
 | Quorums | Require adequate functioning independent smartnodes and safe quorums before ChainLocks/InstantSend activation. Re-evaluate upstream spork governance and dynamic quorum exceptions. |
-| Fee and fund policy | Approved fee policy: 100% ordinary fees to miners, 0.01 ABYTE/kB minimum relay fee. Dedicated multisig fund, the corrected first-eligible reward transition (unissued only for subsequent missing payees), and 43,200-block grace period are recorded; implement fund script, fee handling, migration details and activation settings. |
+| Fee and fund policy | Approved fee policy: 100% ordinary fees to miners, 0.01 ABYTE/kB minimum relay fee. Dedicated 2-of-3 multisig fund, the corrected first-eligible reward transition (unissued only for subsequent missing payees), and 43,200-block grace period are recorded; the offline fund derivation utility passed seven Python tests and the original native multisig suite passed 123 assertions. See [fund design](austrabyte-fund.md). Actual keys, pinned fund script, new native tests, fee handling, migration and activation integration remain outstanding. |
 
 ## Required security tests before release
 

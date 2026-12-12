@@ -56,7 +56,7 @@ Native cases construct and serialize an actual coinbase, check its OP_RETURN uns
 
 ## Required integration before enabling the network
 
-1. Pin a valid development-only fund redeem script/hash, and later separately approve the public multisig custody and threshold. Do not use the synthetic test destinations.
+1. The 2-of-3 threshold is approved and offline script derivation is implemented ([fund design](austrabyte-fund.md)). Obtain three independently controlled development public keys, verify their spending and recovery, then pin the actual fund script; separately approve public-chain custody and keys. Do not use synthetic test destinations.
 2. Implement authenticated deterministic smartnode selection, operator reward handling and candidate-parent history persistence with disconnect/reindex/pruning tests. Enforce 50-block collateral confirmation, migration and current-tier rules. Unknown state must fail closed, not grant the launch split.
 3. Wire the same builder into miner.cpp and validation into all relevant block-validation paths in validation.cpp. Integrate current-height subsidy, native amount ranges, 50-block coinbase maturity, exact ordinary fees and no extra governance issuance; retain contextual coinbase-height, script, proof-of-work and special-transaction checks. Do not rely on the inherited founder payment or IsBlockPayeeValid rules for AustraByte.
 4. Update mining RPC/template output and Miningcore so all mandatory outputs and fees are represented correctly. Verify the proposed exact output order and underclaim behavior are compatible with pools; consider operator payouts and special commitment requirements before finalizing.
