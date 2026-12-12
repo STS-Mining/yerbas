@@ -2184,6 +2184,12 @@ BOOST_AUTO_TEST_CASE(committed_replay_recovers_coin_database)
         // Same tip, but one missing coin, one extra coin and a changed
         // amount: a marker-only check would incorrectly accept this DB.
         CCoinsViewCache coins(&diskCoins);
+        // Flush uses the cache's hashBlock directly, and does not lazily
+        // load it from the backing DB. Keep the verified tip unchanged
+        // while deliberately corrupting only the test fixture's coin set.
+        BOOST_REQUIRE(diskCoins.GetBestBlock() == secondHash);
+        coins.SetBestBlock(diskCoins.GetBestBlock());
+        BOOST_REQUIRE(coins.GetBestBlock() == secondHash);
         BOOST_REQUIRE(coins.SpendCoin(firstReward));
         BOOST_REQUIRE(coins.SpendCoin(secondFund));
         coins.AddCoin(secondFund, Coin(CTxOut(149 * A::COIN,
@@ -2191,6 +2197,12 @@ BOOST_AUTO_TEST_CASE(committed_replay_recovers_coin_database)
         coins.AddCoin(fabricated, Coin(CTxOut(17, CScript() << OP_TRUE), 1, false), false);
         BOOST_REQUIRE(coins.Flush());
         BOOST_CHECK(diskCoins.GetBestBlock() == secondHash);
+        BOOST_CHECK(diskCoins.GetHeadBlocks().empty());
+        BOOST_CHECK(!diskCoins.HaveCoin(firstReward));
+        BOOST_CHECK(diskCoins.HaveCoin(fabricated));
+        Coin damagedFund;
+        BOOST_REQUIRE(diskCoins.GetCoin(secondFund, damagedFund));
+        BOOST_CHECK_EQUAL(damagedFund.out.nValue, 149 * A::COIN);
         X::PreparedRecovery recovered;
         prepare(db, diskCoins, recovered, true);
         BOOST_CHECK(!diskCoins.HaveCoin(firstReward));
