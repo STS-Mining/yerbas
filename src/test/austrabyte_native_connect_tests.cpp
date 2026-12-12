@@ -2567,4 +2567,134 @@ BOOST_AUTO_TEST_CASE(development_mempool_admission_and_revalidation)
     BOOST_CHECK_EQUAL(capped.Entries().size(), X::DEVELOPMENT_MEMPOOL_MAX_TXS);
     std::cout << "AUSTRABYTE_MEMPOOL_ADMISSION_REVALIDATION=1" << std::endl;
 }
+BOOST_AUTO_TEST_CASE(development_mempool_relay_import)
+{
+    // Independent synthetic confirmed views: positive signed relay
+    // tests without bypassing maturity or PoW in a running node.
+    BodyFixture a, b, c;
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript lock = GetScriptForRawPubKey(key.GetPubKey());
+    const COutPoint original(uint256S("fa01"), 0), ordinary(uint256S("fa02"), 0);
+    for (auto* fixture : {&a, &b, &c}) {
+        fixture->coins.AddCoin(original, Coin(CTxOut(100, lock), 1, true), false);
+        fixture->coins.AddCoin(ordinary, Coin(CTxOut(50, CScript() << OP_TRUE), 20, false), false);
+    }
+    auto sign = [&](CAmount amount) {
+        auto tx = Spend(original, amount);
+        std::vector<unsigned char> sig;
+        BOOST_REQUIRE(key.Sign(SignatureHash(lock, CTransaction(tx), 0,
+            SIGHASH_ALL, 100, SIGVERSION_BASE), sig));
+        sig.push_back(SIGHASH_ALL);
+        tx.vin[0].scriptSig = CScript() << sig;
+        return tx;
+    };
+    const auto first = sign(90), conflict = sign(89);
+    const auto child = Spend(COutPoint(first.GetHash(), 0), 83);
+    const auto independent = Spend(ordinary, 48);
+    X::DevelopmentMempool source, receiver, competing;
+    std::set<uint256> confirmed;
+    auto init = [&](X::DevelopmentMempool& pool, BodyFixture& f) {
+        CValidationState state;
+        BOOST_REQUIRE(pool.Revalidate(f.params, f.parent, f.coins, confirmed, state));
+    };
+    auto admit = [&](X::DevelopmentMempool& pool, BodyFixture& f, const CMutableTransaction& tx) {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(pool.Admit(f.params, f.parent, f.coins, confirmed,
+            MakeTransactionRef(tx), state), state.GetRejectReason());
+    };
+    auto import = [&](X::DevelopmentMempool& pool, BodyFixture& f,
+                      const std::vector<std::string>& packet, size_t accepted,
+                      size_t known, size_t rejected) {
+        const auto decoded = X::DecodeRelayTransactions(packet);
+        X::RelayImport counts;
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(pool.Import(f.params, f.parent, f.coins, confirmed,
+            decoded, counts, state), state.GetRejectReason());
+        BOOST_CHECK_EQUAL(counts.accepted, accepted);
+        BOOST_CHECK_EQUAL(counts.known, known);
+        BOOST_CHECK_EQUAL(counts.rejected, rejected);
+        BOOST_CHECK(f.coins.HaveCoin(original));
+        BOOST_CHECK(f.coins.HaveCoin(ordinary));
+        BOOST_CHECK(!f.coins.HaveCoin(COutPoint(first.GetHash(), 0)));
+    };
+    init(source, a);
+    init(receiver, b);
+    init(competing, c);
+    admit(source, a, first);
+    admit(source, a, child);
+    admit(source, a, independent);
+    const auto exported = source.ExportTransactions();
+    BOOST_REQUIRE_EQUAL(exported.size(), 3U);
+    import(receiver, b, exported, 3, 0, 0);
+    BOOST_CHECK(receiver.ExportTransactions() == exported);
+    BOOST_CHECK_EQUAL(receiver.Fees(), 19);
+    BOOST_CHECK_EQUAL(receiver.Bytes(), source.Bytes());
+    import(receiver, b, exported, 0, 3, 0);
+
+    // Malformed batches fail before touching the pool. A valid but
+    // conflicting transaction does not displace the first accepted spend.
+    auto malformed = exported;
+    malformed.back() += "00";
+    BOOST_CHECK_THROW(X::DecodeRelayTransactions(malformed), std::exception);
+    malformed = exported;
+    malformed.push_back(exported.front());
+    BOOST_CHECK_THROW(X::DecodeRelayTransactions(malformed), std::exception);
+    BOOST_CHECK_THROW(X::DecodeRelayTransactions(std::vector<std::string>(
+        X::DEVELOPMENT_MEMPOOL_MAX_TXS + 1, exported.front())), std::exception);
+    BOOST_CHECK_THROW(X::DecodeRelayTransactions({std::string(
+        2 * X::DEVELOPMENT_MEMPOOL_MAX_TX_BYTES + 2, '0')}), std::exception);
+    BOOST_CHECK(receiver.ExportTransactions() == exported);
+    admit(competing, c, conflict);
+    import(competing, c, exported, 1, 0, 2);
+    BOOST_REQUIRE_EQUAL(competing.Entries().size(), 2U);
+    BOOST_CHECK(competing.Entries()[0].tx->GetHash() == conflict.GetHash());
+    BOOST_CHECK(competing.Entries()[1].tx->GetHash() == independent.GetHash());
+    BOOST_CHECK_EQUAL(competing.Fees(), 13);
+
+    // Child-first order rejects the orphan, but a subsequent ordered
+    // snapshot can supply it once its parent is available.
+    X::DevelopmentMempool ordered;
+    init(ordered, b);
+    import(ordered, b, {exported[1], exported[0]}, 1, 0, 1);
+    import(ordered, b, exported, 2, 1, 0);
+    BOOST_CHECK(ordered.ExportTransactions() == exported);
+    // Even an already checked transaction cannot enter the same pool
+    // twice via a malformed low-level batch.
+    const auto parsed = X::DecodeRelayTransactions(exported);
+    auto repeated = parsed;
+    repeated.push_back(parsed.front());
+    X::RelayImport counts;
+    CValidationState invalid;
+    BOOST_CHECK(!receiver.Import(b.params, b.parent, b.coins, confirmed,
+        repeated, counts, invalid));
+    BOOST_CHECK_EQUAL(counts.accepted, 0U);
+    BOOST_CHECK(receiver.ExportTransactions() == exported);
+    const auto mined = BodyCandidate(b.params, b.parent, {first, child}, 17);
+    const auto minedHash = mined.GetHash();
+    CBlockIndex minedIndex;
+    Index(minedIndex, mined, minedHash, 51, &b.parent);
+    X::PreparedBody prepared;
+    CValidationState blockState;
+    BOOST_REQUIRE(b.Prepare(mined, prepared, blockState));
+    confirmed.insert(first.GetHash());
+    confirmed.insert(child.GetHash());
+    CValidationState stale;
+    BOOST_CHECK(!receiver.Import(b.params, minedIndex, *prepared.coins, confirmed,
+        parsed, counts, stale));
+    CValidationState revalidated;
+    BOOST_REQUIRE(receiver.Revalidate(b.params, minedIndex, *prepared.coins,
+        confirmed, revalidated));
+    CValidationState current;
+    BOOST_REQUIRE(receiver.Import(b.params, minedIndex, *prepared.coins,
+        confirmed, parsed, counts, current));
+    BOOST_CHECK_EQUAL(counts.known, 3U);
+    BOOST_CHECK_EQUAL(counts.accepted, 0U);
+    BOOST_CHECK_EQUAL(counts.rejected, 0U);
+    BOOST_REQUIRE_EQUAL(receiver.Entries().size(), 1U);
+    BOOST_CHECK(receiver.Entries()[0].tx->GetHash() == independent.GetHash());
+    BOOST_CHECK_EQUAL(receiver.Fees(), 2);
+    BOOST_CHECK(source.ExportTransactions() == exported);
+    std::cout << "AUSTRABYTE_MEMPOOL_RELAY_IMPORT=1" << std::endl;
+}
 BOOST_AUTO_TEST_SUITE_END()

@@ -331,22 +331,7 @@ std::set<uint256> ConfirmedTransactions(const X::OpenedChainstate& opened)
     return ids;
 }
 
-CTransactionRef DecodePendingTransaction(const std::string& hex)
-{
-    if (hex.empty() || hex.size() > 2 * X::DEVELOPMENT_MEMPOOL_MAX_TX_BYTES ||
-        hex.size() % 2 || !IsHex(hex))
-        throw std::runtime_error("Invalid or oversized development transaction encoding");
-    CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
-    CMutableTransaction tx;
-    stream >> tx;
-    CDataStream encoded(SER_NETWORK, PROTOCOL_VERSION);
-    encoded << tx;
-    if (!stream.empty() || HexStr(encoded.begin(), encoded.end()) != hex)
-        throw std::runtime_error("Noncanonical development transaction encoding");
-    return MakeTransactionRef(tx);
-}
-
-UniValue MempoolInfo(const X::DevelopmentMempool& pool)
+UniValue MempoolInfo(const X::DevelopmentMempool& pool, bool relay)
 {
     UniValue result(UniValue::VOBJ);
     result.push_back(Pair("size", static_cast<uint64_t>(pool.Entries().size())));
@@ -356,18 +341,28 @@ UniValue MempoolInfo(const X::DevelopmentMempool& pool)
     result.push_back(Pair("max_transactions", static_cast<uint64_t>(X::DEVELOPMENT_MEMPOOL_MAX_TXS)));
     result.push_back(Pair("max_bytes", static_cast<uint64_t>(X::DEVELOPMENT_MEMPOOL_MAX_BYTES)));
     result.push_back(Pair("persistent", false));
-    result.push_back(Pair("relay_enabled", false));
+    result.push_back(Pair("relay_enabled", relay));
     return result;
 }
 
 P::Snapshot PeerSnapshot(const X::OpenedChainstate& opened, const std::string& instance,
-                         bool discovery, const std::vector<int>& hints)
+                         bool discovery, const std::vector<int>& hints,
+                         bool relay, const X::DevelopmentMempool& mempool)
 {
+    static_assert(P::MAX_RELAY_TXS == X::DEVELOPMENT_MEMPOOL_MAX_TXS, "Relay count mismatch");
+    static_assert(P::MAX_RELAY_TX_HEX == 2 * X::DEVELOPMENT_MEMPOOL_MAX_TX_BYTES, "Relay tx size mismatch");
+    static_assert(P::MAX_RELAY_HEX == 2 * X::DEVELOPMENT_MEMPOOL_MAX_BYTES, "Relay byte budget mismatch");
     P::Snapshot snapshot;
     snapshot.chain = A::Network::DEVELOPMENT_ID;
     snapshot.instance = instance;
     snapshot.discovery = discovery;
     snapshot.hints = hints;
+    snapshot.relay = relay;
+    if (relay) {
+        if (mempool.Tip() != opened.history.back()->hash)
+            throw std::runtime_error("Development relay snapshot tip mismatch");
+        snapshot.transactions = mempool.ExportTransactions();
+    }
     size_t total = 0;
     for (size_t i = 0; i < opened.history.size(); ++i) {
         snapshot.hashes.push_back(opened.history[i]->hash.GetHex());
@@ -465,6 +460,27 @@ PeerHello NegotiatePeer(int port, const std::string& self, const X::OpenedChains
         result.hints.push_back(hint);
     }
     return result;
+}
+
+std::vector<CTransactionRef> DecodePeerTransactions(const UniValue& packet,
+    const X::OpenedChainstate& opened, const std::string& instance)
+{
+    CheckPeerIdentity(packet, opened, instance);
+    const auto tip = opened.history.back()->hash.GetHex();
+    if (packet["tip"].get_str() != tip || packet["ancestor"].get_str() != tip ||
+        packet.exists("headers") || packet.exists("blocks") ||
+        !packet["transactions"].isArray() || packet["transactions"].size() > P::MAX_RELAY_TXS)
+        throw std::runtime_error("Development relay tip or transaction packet invalid");
+    std::vector<std::string> encoded;
+    size_t total = 0;
+    for (const auto& item : packet["transactions"].getValues()) {
+        if (!item.isStr() || item.get_str().size() > P::MAX_RELAY_TX_HEX ||
+            item.get_str().size() > P::MAX_RELAY_HEX - total)
+            throw std::runtime_error("Development relay transaction encoding exceeds budget");
+        total += item.get_str().size();
+        encoded.push_back(item.get_str());
+    }
+    return X::DecodeRelayTransactions(encoded);
 }
 
 std::string HeaderHex(const CBlockHeader& header)
@@ -580,6 +596,13 @@ struct PeerAttempt {
     uint64_t bodyRequests{0};
     uint64_t lastHeaders{0};
     uint64_t handshakes{0};
+    uint64_t relayPolls{0};
+    uint64_t relayFailures{0};
+    uint64_t relayReceived{0};
+    uint64_t relayAccepted{0};
+    uint64_t relayKnown{0};
+    uint64_t relayRejected{0};
+    std::string relayError;
     std::string instance;
     std::vector<std::string> capabilities;
     std::string ancestor;
@@ -601,6 +624,13 @@ struct PeerAttempt {
         result.push_back(Pair("block_requests", bodyRequests));
         result.push_back(Pair("last_verified_headers", lastHeaders));
         result.push_back(Pair("handshake_successes", handshakes));
+        result.push_back(Pair("relay_polls", relayPolls));
+        result.push_back(Pair("relay_failures", relayFailures));
+        result.push_back(Pair("relay_received", relayReceived));
+        result.push_back(Pair("relay_accepted", relayAccepted));
+        result.push_back(Pair("relay_known", relayKnown));
+        result.push_back(Pair("relay_rejected", relayRejected));
+        result.push_back(Pair("relay_last_error", relayError));
         result.push_back(Pair("peer_instance", instance.empty() ? NullUniValue : UniValue(instance)));
         UniValue caps(UniValue::VARR);
         for (const auto& cap : capabilities) caps.push_back(cap);
@@ -649,6 +679,7 @@ struct PeerStatus {
     int listenPort{-1};
     bool persistent{false};
     bool discovery{false};
+    bool relay{false};
     std::vector<PeerAttempt> outbound;
     // Hints are unverified and volatile, not automatically dialed or saved.
     std::map<int, int> hints;
@@ -694,6 +725,7 @@ struct PeerStatus {
         result.push_back(Pair("protocol", P::PROTOCOL));
         result.push_back(Pair("persistent_peers", persistent));
         result.push_back(Pair("discovery_enabled", discovery));
+        result.push_back(Pair("relay_enabled", relay));
         UniValue candidates(UniValue::VARR);
         for (const auto& hint : hints) {
             UniValue entry(UniValue::VOBJ);
@@ -719,7 +751,7 @@ struct PeerStatus {
 
 void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
            X::OpenedChainstate& opened, int listenPort, std::vector<int> syncPorts, bool persistent,
-           bool discovery)
+           bool discovery, bool relay)
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
@@ -742,6 +774,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
     PeerStatus peers;
     peers.persistent = persistent;
     peers.discovery = discovery;
+    peers.relay = relay;
     const auto instance = GetRandHash().GetHex();
     // -persistpeers explicitly opts in. With no explicit peer ports it
     // reloads the saved list; ordinary startup never activates saved peers.
@@ -752,13 +785,13 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
     std::unique_ptr<P::Server> server;
     if (listenPort >= 0) {
         server = std::make_unique<P::Server>(listenPort,
-            PeerSnapshot(opened, instance, discovery, peers.Advertised()));
+            PeerSnapshot(opened, instance, discovery, peers.Advertised(), relay, mempool));
         peers.listenPort = server->Port();
         if (std::find(syncPorts.begin(), syncPorts.end(), peers.listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
     }
     auto refreshSnapshot = [&]() {
-        if (server) server->Publish(PeerSnapshot(opened, instance, discovery, peers.Advertised()));
+        if (server) server->Publish(PeerSnapshot(opened, instance, discovery, peers.Advertised(), relay, mempool));
     };
     Listener listener(root);
     if (replaceSaved) SavePeers(db, syncPorts, peers.listenPort);
@@ -806,6 +839,31 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 ++peer.successes;
                 peer.lastError.clear();
                 peers.Learn(hello, peer.port);
+                // Optional, same-tip pull only. A relay failure is not a
+                // chain-sync failure and cannot undo a committed block.
+                if (relay && !stopping && verified.tip == opened.history.back()->hash.GetHex() &&
+                    std::find(hello.capabilities.begin(), hello.capabilities.end(), P::RELAY_CAP) != hello.capabilities.end()) {
+                    ++peer.relayPolls;
+                    try {
+                        const auto packet = ReadPeerPacket(P::Fetch(peer.port,
+                            P::MakeRelayRequest(hello.instance, verified.tip), P::MAX_RELAY_RESPONSE));
+                        const auto txs = DecodePeerTransactions(packet, opened, hello.instance);
+                        X::RelayImport counts;
+                        CValidationState state;
+                        if (!mempool.Import(mempoolParams, opened.history.back()->index,
+                            *opened.coins, ConfirmedTransactions(opened), txs, counts, state))
+                            throw std::runtime_error("Development relay import failed: " + state.GetRejectReason());
+                        peer.relayReceived += txs.size();
+                        peer.relayAccepted += counts.accepted;
+                        peer.relayKnown += counts.known;
+                        peer.relayRejected += counts.rejected;
+                        peer.relayError.clear();
+                        if (counts.accepted) refreshSnapshot();
+                    } catch (const std::exception& e) {
+                        ++peer.relayFailures;
+                        peer.relayError = std::string(e.what()).substr(0, 512);
+                    }
+                }
             } catch (const std::exception& e) {
                 ++peer.failures;
                 peer.lastError = std::string(e.what()).substr(0, 512);
@@ -842,18 +900,19 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 const auto command = L::ReadLine(client.Get(), L::MAX_REQUEST);
                 const auto prior = opened.history.back()->hash;
                 if (command == "getmempoolinfo") {
-                    response.push_back(Pair("result", MempoolInfo(mempool)));
+                    response.push_back(Pair("result", MempoolInfo(mempool, relay)));
                 } else if (command == "getrawmempool") {
                     UniValue ids(UniValue::VARR);
                     for (const auto& entry : mempool.Entries())
                         ids.push_back(entry.tx->GetHash().GetHex());
                     response.push_back(Pair("result", ids));
                 } else if (command.compare(0, 19, "sendrawtransaction ") == 0) {
-                    const auto tx = DecodePendingTransaction(command.substr(19));
+                    const auto tx = X::DecodePendingTransaction(command.substr(19));
                     CValidationState state;
                     if (!mempool.Admit(mempoolParams, opened.history.back()->index,
                         *opened.coins, ConfirmedTransactions(opened), tx, state))
                         throw std::runtime_error("Development transaction rejected: " + state.GetRejectReason());
+                    if (relay) refreshSnapshot();
                     response.push_back(Pair("result", tx->GetHash().GetHex()));
                 } else if (command == "getpeerinfo") {
                     response.push_back(Pair("result", peers.Info()));
@@ -918,7 +977,8 @@ int main(int argc, char* argv[])
                   << "-peerlisten=PORT enables read-only TCP export on 127.0.0.1 (0 selects a port).\n"
                   << "-peerport=PORT automatically pulls verified missing blocks from a 127.0.0.1 peer (repeat up to 4).\n"
                   << "-persistpeers opts in to saving/loading the peer list and local addpeer/removepeer commands.\n"
-                  << "-discoverpeers opts in to sharing checked local ports and listing unverified peer hints.\n";
+                  << "-discoverpeers opts in to sharing checked local ports and listing unverified peer hints.\n"
+                  << "-relaytx opts in to bounded same-tip transaction pulls and read-only pending export.\n";
         return 0;
     }
     try {
@@ -926,7 +986,7 @@ int main(int argc, char* argv[])
         std::string mode;
         int listenPort = -1;
         std::vector<int> syncPorts;
-        bool persistent = false, discovery = false;
+        bool persistent = false, discovery = false, relay = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg(argv[i]);
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
@@ -939,6 +999,8 @@ int main(int argc, char* argv[])
                 persistent = true;
             else if (arg == "-discoverpeers" && !discovery)
                 discovery = true;
+            else if (arg == "-relaytx" && !relay)
+                relay = true;
             else if (arg.compare(0, 10, "-peerport=") == 0) {
                 const int port = P::ParsePort(arg.substr(10), false);
                 if (syncPorts.size() >= P::MAX_PEERS ||
@@ -947,7 +1009,7 @@ int main(int argc, char* argv[])
                 syncPorts.push_back(port);
             } else throw std::runtime_error("Unsupported or duplicate development option: " + arg);
         }
-        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent || discovery))
+        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent || discovery || relay))
             throw std::runtime_error("Peer options require foreground development operation");
         if (std::find(syncPorts.begin(), syncPorts.end(), listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
@@ -992,7 +1054,7 @@ int main(int argc, char* argv[])
         if (mode == "-init" || mode == "-check") {
             std::cout << Info(opened).write(2) << std::endl;
         } else {
-            Serve(root, db, fund, opened, listenPort, syncPorts, persistent, discovery);
+            Serve(root, db, fund, opened, listenPort, syncPorts, persistent, discovery, relay);
         }
         return 0;
     } catch (const std::exception& e) {

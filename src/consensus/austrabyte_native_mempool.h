@@ -3,6 +3,7 @@
 #define AUSTRABYTE_NATIVE_MEMPOOL_H
 
 #include "consensus/austrabyte_native_connect.h"
+#include "utilstrencodings.h"
 
 namespace AustrabyteConsensus {
 namespace Development {
@@ -12,6 +13,56 @@ namespace Development {
 constexpr size_t DEVELOPMENT_MEMPOOL_MAX_TXS = 64;
 constexpr size_t DEVELOPMENT_MEMPOOL_MAX_TX_BYTES = 16 * 1024;
 constexpr size_t DEVELOPMENT_MEMPOOL_MAX_BYTES = 128 * 1024;
+
+// The same canonical transaction codec is used by local admission and
+// peer relay. No network or database access occurs during decoding.
+inline std::string EncodePendingTransaction(const CTransaction& tx)
+{
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << tx;
+    return HexStr(stream.begin(), stream.end());
+}
+
+inline CTransactionRef DecodePendingTransaction(const std::string& hex)
+{
+    if (hex.empty() || hex.size() > 2 * DEVELOPMENT_MEMPOOL_MAX_TX_BYTES ||
+        hex.size() % 2 || !IsHex(hex))
+        throw std::runtime_error("Invalid or oversized development transaction encoding");
+    CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+    CMutableTransaction tx;
+    stream >> tx;
+    const auto result = MakeTransactionRef(tx);
+    if (!stream.empty() || EncodePendingTransaction(*result) != hex)
+        throw std::runtime_error("Noncanonical development transaction encoding");
+    return result;
+}
+
+// Decode the entire bounded packet before admitting anything. Malformed
+// encodings, repeated IDs and resource overruns reject the entire packet.
+inline std::vector<CTransactionRef> DecodeRelayTransactions(const std::vector<std::string>& encoded)
+{
+    if (encoded.size() > DEVELOPMENT_MEMPOOL_MAX_TXS)
+        throw std::runtime_error("Development relay transaction count exceeds limit");
+    size_t total = 0;
+    std::set<uint256> ids;
+    std::vector<CTransactionRef> result;
+    for (const auto& hex : encoded) {
+        if (hex.size() > 2 * DEVELOPMENT_MEMPOOL_MAX_BYTES - total)
+            throw std::runtime_error("Development relay transaction bytes exceed limit");
+        total += hex.size();
+        auto tx = DecodePendingTransaction(hex);
+        if (!ids.insert(tx->GetHash()).second)
+            throw std::runtime_error("Development relay duplicate transaction");
+        result.push_back(std::move(tx));
+    }
+    return result;
+}
+
+struct RelayImport {
+    size_t accepted{0};
+    size_t known{0};
+    size_t rejected{0};
+};
 
 struct PendingTransaction {
     CTransactionRef tx;
@@ -130,6 +181,77 @@ public:
         fees = sum;
         tip = parent.GetBlockHash();
         // Deliberately never flush view or base into the confirmed chain.
+        return true;
+    }
+
+    std::vector<std::string> ExportTransactions() const
+    {
+        std::vector<std::string> result;
+        for (const auto& entry : entries)
+            result.push_back(EncodePendingTransaction(*entry.tx));
+        return result;
+    }
+
+    // Process a decoded, ordered relay batch in one private reconstruction.
+    // Keep already accepted local spends. Known or confirmed IDs are
+    // skipped; invalid transactions do not block valid independent ones.
+    // A child before its parent is not retained as an orphan. A later
+    // correctly ordered poll may retry it. No pool or coin changes on
+    // context, structural-batch or internal failures.
+    bool Import(const Consensus::Params& params, CBlockIndex& parent,
+                CCoinsView& chain, const std::set<uint256>& confirmed,
+                const std::vector<CTransactionRef>& incoming, RelayImport& result,
+                CValidationState& state)
+    {
+        result = {};
+        if (!Context(params, parent, chain, state) || tip != parent.GetBlockHash())
+            return state.Error("AustraByte relay requires active-tip revalidation");
+        if (incoming.size() > DEVELOPMENT_MEMPOOL_MAX_TXS)
+            return state.Invalid(false, REJECT_INVALID, "bad-abyte-relay-limit");
+        size_t packetBytes = 0;
+        std::set<uint256> incomingIds;
+        for (const auto& tx : incoming) {
+            if (!tx || !incomingIds.insert(tx->GetHash()).second)
+                return state.Invalid(false, REJECT_INVALID, "bad-abyte-relay-duplicate-or-null");
+            const auto size = ::GetSerializeSize(*tx, SER_NETWORK, PROTOCOL_VERSION);
+            if (size > DEVELOPMENT_MEMPOOL_MAX_TX_BYTES ||
+                size > DEVELOPMENT_MEMPOOL_MAX_BYTES - packetBytes)
+                return state.Invalid(false, REJECT_INVALID, "bad-abyte-relay-limit");
+            packetBytes += size;
+        }
+        CCoinsViewCache base(&chain);
+        CCoinsViewCache view(static_cast<CCoinsView*>(&base));
+        view.SetBestBlock(parent.GetBlockHash());
+        std::vector<PendingTransaction> next;
+        size_t size = 0;
+        CAmount sum = 0;
+        std::set<uint256> known = confirmed;
+        for (const auto& entry : entries) {
+            CValidationState check;
+            if (!Stage(params, parent, base, view, confirmed, entry.tx, next, size, sum, check))
+                return state.Error("AustraByte pending transaction changed without revalidation: " + check.GetRejectReason());
+            known.insert(entry.tx->GetHash());
+        }
+        RelayImport counts;
+        for (const auto& tx : incoming) {
+            if (known.count(tx->GetHash())) {
+                ++counts.known;
+                continue;
+            }
+            CValidationState check;
+            if (!Stage(params, parent, base, view, confirmed, tx, next, size, sum, check)) {
+                if (check.IsError())
+                    return state.Error("AustraByte relay internal error: " + check.GetRejectReason());
+                ++counts.rejected;
+                continue;
+            }
+            known.insert(tx->GetHash());
+            ++counts.accepted;
+        }
+        entries = std::move(next);
+        bytes = size;
+        fees = sum;
+        result = counts;
         return true;
     }
 

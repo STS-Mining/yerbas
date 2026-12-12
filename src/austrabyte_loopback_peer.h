@@ -28,6 +28,14 @@ constexpr char BLOCK_REQUEST_PREFIX[] = "abyte-dev-v4 getblocks ";
 constexpr char HEADERS_CAP[] = "headers-v1";
 constexpr char BLOCKS_CAP[] = "blocks-v1";
 constexpr char HINTS_CAP[] = "peer-hints-v1";
+// Optional backwards-compatible capability; protocol v4 chain sync
+// remains available when either node does not enable transaction relay.
+constexpr char RELAY_CAP[] = "tx-pull-v1";
+constexpr char RELAY_PREFIX[] = "abyte-dev-v4 gettransactions ";
+constexpr size_t MAX_RELAY_TXS = 64;
+constexpr size_t MAX_RELAY_TX_HEX = 2 * 16 * 1024;
+constexpr size_t MAX_RELAY_HEX = 2 * 128 * 1024;
+constexpr size_t MAX_RELAY_RESPONSE = MAX_RELAY_HEX + 8192;
 constexpr size_t MAX_HELLO_RESPONSE = 4096;
 constexpr size_t MAX_HINTS = 16;
 constexpr size_t HEADER_HEX_SIZE = 160;
@@ -92,6 +100,13 @@ inline std::string MakeBlockRequest(const std::string& instance, const std::stri
     return std::string(BLOCK_REQUEST_PREFIX) + instance + " " + ancestor + " " + tip + "\n";
 }
 
+inline std::string MakeRelayRequest(const std::string& instance, const std::string& tip)
+{
+    if (!CanonicalHash(instance) || !CanonicalHash(tip))
+        throw std::runtime_error("Development relay request identity invalid");
+    return std::string(RELAY_PREFIX) + instance + " " + tip + "\n";
+}
+
 // Immutable active-path snapshot. Hashes include genesis; serialized
 // headers and blocks exclude genesis. Only the main thread constructs it.
 struct Snapshot {
@@ -99,6 +114,8 @@ struct Snapshot {
     std::string instance;
     int listenPort{-1};
     bool discovery{false};
+    bool relay{false};
+    std::vector<std::string> transactions;
     std::vector<int> hints;
     std::vector<std::string> hashes;
     std::vector<std::string> headers;
@@ -120,6 +137,7 @@ struct Snapshot {
             UniValue result(UniValue::VOBJ), caps(UniValue::VARR), ports(UniValue::VARR);
             caps.push_back(HEADERS_CAP);
             caps.push_back(BLOCKS_CAP);
+            if (relay) caps.push_back(RELAY_CAP);
             if (discovery) {
                 caps.push_back(HINTS_CAP);
                 for (const int hint : hints) ports.push_back(UniValue(hint));
@@ -135,6 +153,36 @@ struct Snapshot {
             UniValue reply(UniValue::VOBJ);
             reply.push_back(Pair("result", result));
             return reply.write() + "\n";
+        }
+        if (request.compare(0, sizeof(RELAY_PREFIX) - 1, RELAY_PREFIX) == 0) {
+            // Export a read-only pending snapshot, never accept remote
+            // submissions or advertise transactions across different tips.
+            if (!relay || request != MakeRelayRequest(instance, hashes.back()))
+                throw std::runtime_error("Development relay disabled or tip/instance changed");
+            if (transactions.size() > MAX_RELAY_TXS)
+                throw std::runtime_error("Development relay snapshot count invalid");
+            UniValue result(UniValue::VOBJ), txs(UniValue::VARR);
+            size_t total = 0;
+            for (const auto& hex : transactions) {
+                if (hex.empty() || hex.size() % 2 || hex.size() > MAX_RELAY_TX_HEX ||
+                    hex.size() > MAX_RELAY_HEX - total)
+                    throw std::runtime_error("Development relay snapshot budget invalid");
+                total += hex.size();
+                txs.push_back(hex);
+            }
+            result.push_back(Pair("protocol", PROTOCOL));
+            result.push_back(Pair("instance", instance));
+            result.push_back(Pair("chain", chain));
+            result.push_back(Pair("genesis", hashes.front()));
+            result.push_back(Pair("ancestor", hashes.back()));
+            result.push_back(Pair("tip", hashes.back()));
+            result.push_back(Pair("transactions", txs));
+            UniValue reply(UniValue::VOBJ);
+            reply.push_back(Pair("result", result));
+            auto encoded = reply.write() + "\n";
+            if (encoded.size() > MAX_RELAY_RESPONSE)
+                throw std::runtime_error("Development relay response exceeds limit");
+            return encoded;
         }
         size_t common;
         const bool bodies = request.compare(0, sizeof(BLOCK_REQUEST_PREFIX) - 1, BLOCK_REQUEST_PREFIX) == 0;

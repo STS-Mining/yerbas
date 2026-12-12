@@ -396,3 +396,47 @@ first-block reward, missing inputs, and pool status after chain changes
 and restart. Positive mature transaction admission through the running
 daemon and multi-node transaction relay require a later verified longer
 development chain fixture.
+
+
+## Optional loopback transaction relay
+
+The existing protocol v4 now has an optional tx-pull-v1 capability
+enabled by -relaytx. With both nodes opting in, a configured peer is
+polled for a bounded, ordered pending transaction snapshot only after
+successful header/block synchronization and an exact match with the
+local committed tip. The request binds to the negotiated server instance
+and tip; a changed tip or restarted peer fails that request. The TCP
+listener remains read-only and can never submit transactions or execute
+CLI commands. A node republishes its own admitted pending transactions,
+including those accepted from peers. Without -relaytx, no pending
+transactions are advertised or pulled. Older v4 peers without this
+capability still synchronize blocks.
+
+Each snapshot is capped at 64 transactions, 16 KiB per transaction
+and 128 KiB total decoded bytes. The receiver decodes the complete
+canonical packet before importing. Duplicate IDs within a packet,
+bad encodings, wrong identity/tip and excessive sizes reject the whole
+packet. The local pool independently revalidates the ordered entries:
+known/confirmed IDs are skipped, conflicting or invalid spends are
+rejected, and valid independent transactions can still be admitted.
+First accepted spend wins; unresolvable children are not retained as
+orphans. Repeated polls may retry them. The import reconstructs a private
+view and does not modify confirmed coins or reward state.
+getpeerinfo reports relay polls, failures, accepted/known/rejected counts
+and the last relay error separately from block synchronization; these
+counters are in-memory only. Counts are successful decoded/imported
+packets, not total bytes on the wire. getmempoolinfo reports the local
+opt-in setting. No new protocol version is required.
+
+Native regressions test independent synthetic UTXO views, signed
+transactions and dependencies, first-spend conflict handling, repeat
+imports, malformed batches and confirmation. Process regressions test
+actual empty pool pulls between two nodes at the same valid height,
+opt-out and capability absence, malformed and invalid-spend responses,
+and rejection at a different peer tip. A successful mature spend
+between two running processes still needs a longer verified development
+chain fixture. There is no injected funding or lowered maturity rule.
+This is a bounded local polling relay, not inventory-based public
+gossip, transaction storage, wallet signing or production P2P.
+Networking stays loopback-only and all agreed consensus parameters and
+the public runtime guard are unchanged.

@@ -111,6 +111,7 @@ def main():
     header_rejection_test()
     discovery_test()
     mempool_test()
+    transaction_relay_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -690,6 +691,163 @@ def mempool_test():
         with running_node(arg):
             pool(FIRST_ID)
     print("AUSTRABYTE_LOCAL_MEMPOOL_RPC=1")
+
+
+def transaction_relay_test():
+    """Real local processes and bounded adversarial relay responses."""
+    def request(port, message):
+        with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+            sock.sendall(message.encode())
+            sock.shutdown(socket.SHUT_WR)
+            with sock.makefile("rb") as response:
+                return json.loads(response.read())
+
+    def spend(txid):
+        return (struct.pack("<I", 2) + b"\x01" + txid + struct.pack("<I", 0) +
+                b"\x00" + b"\xff" * 4 + b"\x01" + struct.pack("<Q", 100) +
+                b"\x01\x51" + struct.pack("<I", 0)).hex()
+
+    missing = spend(b"\xaa" * 32)
+    immature = spend(hash256(FIRST[81:]))
+
+    class FakeRelay(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.settimeout(2)
+            data = bytearray()
+            while True:
+                chunk = self.request.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+                assert len(data) <= 65 * 256 + 256
+            fields = bytes(data).decode().split()
+            assert fields[0] == "abyte-dev-v4"
+            self.server.requests.append(fields[1])
+            instance = "ab" * 32
+            result = {"protocol": 4, "chain": "austrabyte-dev", "genesis": GENESIS,
+                      "instance": instance}
+            if fields[1] == "hello":
+                assert fields[2] == GENESIS
+                result.update(challenge=fields[3], listen_port=self.server.server_address[1],
+                              capabilities=["headers-v1", "blocks-v1", "tx-pull-v1"],
+                              peer_hints=[])
+                if self.server.mode == "no-capability":
+                    result["capabilities"].remove("tx-pull-v1")
+            elif fields[1] == "getheaders":
+                assert fields[2:] == [instance, FIRST_ID, GENESIS]
+                tip = GENESIS if self.server.mode == "behind" else FIRST_ID
+                result.update(ancestor=tip, tip=tip, headers=[])
+            else:
+                assert fields == ["abyte-dev-v4", "gettransactions", instance, FIRST_ID]
+                result.update(ancestor=FIRST_ID, tip=FIRST_ID,
+                              transactions=[missing, immature])
+                if self.server.mode == "wrong-tip":
+                    result.update(ancestor=GENESIS, tip=GENESIS)
+                elif self.server.mode == "wrong-instance":
+                    result["instance"] = "ac" * 32
+                elif self.server.mode == "malformed":
+                    result["transactions"].append("not-hex")
+                elif self.server.mode == "duplicate":
+                    result["transactions"].append(missing)
+                elif self.server.mode == "oversized":
+                    result["transactions"] = ["00" * (16 * 1024 + 1)]
+                elif self.server.mode == "too-many":
+                    result["transactions"] = [missing] * 65
+            self.request.sendall(json.dumps({"result": result}).encode() + b"\n")
+            self.request.shutdown(socket.SHUT_WR)
+
+    with tempfile.TemporaryDirectory(prefix="abyte-relay-", dir="/tmp") as name:
+        root = pathlib.Path(name).resolve()
+        args = []
+        for label in ("a", "b"):
+            node = root / label
+            node.mkdir(mode=0o700)
+            arg = "-datadir=" + str(node)
+            call(DAEMON, arg, "-init")
+            with running_node(arg):
+                call(CLI, arg, "submitblock", FIRST.hex())
+            args.append(arg)
+        a, b = args
+        call(DAEMON, a, "-check", "-relaytx", ok=False)
+
+        def peers(arg):
+            return json.loads(call(CLI, arg, "getpeerinfo").stdout)
+
+        def wait_for(arg, predicate, message):
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                status = peers(arg)["peers"][0]
+                if predicate(status):
+                    return status
+                time.sleep(0.1)
+            raise AssertionError("Timed out: " + message)
+
+        def empty(arg):
+            pool = json.loads(call(CLI, arg, "getmempoolinfo").stdout)
+            assert pool["size"] == 0 and pool["bestblockhash"] == FIRST_ID
+            assert json.loads(call(CLI, arg, "getrawmempool").stdout) == []
+            assert call(CLI, arg, "getbestblockhash").stdout.strip() == FIRST_ID
+
+        # Genuine process to process capability negotiation and empty pull.
+        with running_node(b, "-peerlisten=0", "-relaytx"):
+            port = peers(b)["listen_port"]
+            hello = request(port, f"abyte-dev-v4 hello {GENESIS} {'cd' * 32}\n")["result"]
+            instance = hello["instance"]
+            assert "tx-pull-v1" in hello["capabilities"]
+            reply = request(port, f"abyte-dev-v4 gettransactions {instance} {FIRST_ID}\n")["result"]
+            assert reply["transactions"] == [] and reply["tip"] == FIRST_ID
+            assert "error" in request(port, f"abyte-dev-v4 gettransactions {instance} {GENESIS}\n")
+            assert "error" in request(port, f"abyte-dev-v4 gettransactions {'00' * 32} {FIRST_ID}\n")
+            assert "error" in request(port, f"sendrawtransaction {missing}\n")
+            with running_node(a, f"-peerport={port}"):
+                status = wait_for(a, lambda p: p["sync_successes"] > 0, "disabled relay sync")
+                assert status["relay_polls"] == 0
+                assert not peers(a)["relay_enabled"]
+                empty(a)
+            with running_node(a, "-relaytx", f"-peerport={port}"):
+                status = wait_for(a, lambda p: p["relay_polls"] > 0, "empty relay")
+                assert status["relay_failures"] == 0 and status["relay_received"] == 0
+                assert peers(a)["relay_enabled"]
+                empty(a)
+
+        with running_node(b, "-peerlisten=0"):
+            port = peers(b)["listen_port"]
+            hello = request(port, f"abyte-dev-v4 hello {GENESIS} {'cd' * 32}\n")["result"]
+            assert "tx-pull-v1" not in hello["capabilities"]
+            assert "error" in request(port, f"abyte-dev-v4 gettransactions {hello['instance']} {FIRST_ID}\n")
+            with running_node(a, "-relaytx", f"-peerport={port}"):
+                status = wait_for(a, lambda p: p["sync_successes"] > 0, "peer without relay")
+                assert status["relay_polls"] == 0
+                empty(a)
+
+        for mode in ("invalid-spends", "wrong-tip", "wrong-instance", "malformed",
+                     "duplicate", "oversized", "too-many", "no-capability", "behind"):
+            with socketserver.TCPServer(("127.0.0.1", 0), FakeRelay) as fake:
+                fake.mode = mode
+                fake.requests = []
+                worker = threading.Thread(target=fake.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    with running_node(a, "-relaytx", f"-peerport={fake.server_address[1]}"):
+                        status = wait_for(a, lambda p: p["sync_successes"] > 0, mode)
+                        assert status["sync_failures"] == 0, (mode, status)
+                        assert status["relay_accepted"] == 0
+                        if mode in ("no-capability", "behind"):
+                            assert status["relay_polls"] == 0
+                        elif mode == "invalid-spends":
+                            assert status["relay_polls"] >= 1 and status["relay_failures"] == 0
+                            assert status["relay_received"] >= 2 and status["relay_rejected"] >= 2
+                        else:
+                            assert status["relay_failures"] > 0 and status["relay_last_error"], (mode, status)
+                            assert status["relay_received"] == status["relay_rejected"] == 0
+                        empty(a)
+                    assert ("gettransactions" in fake.requests) == (mode not in ("no-capability", "behind"))
+                finally:
+                    fake.shutdown()
+                    worker.join()
+        checked = json.loads(call(DAEMON, a, "-check").stdout)
+        assert checked["bestblockhash"] == FIRST_ID and not checked["recovered"]
+    print("AUSTRABYTE_LOOPBACK_TRANSACTION_RELAY=1")
 
 
 if __name__ == "__main__":
