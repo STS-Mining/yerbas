@@ -29,14 +29,14 @@ BOOST_AUTO_TEST_CASE(genesis_and_reduction_boundaries)
 
 BOOST_AUTO_TEST_CASE(launch_and_smartnode_allocations)
 {
-    for (int64_t height : {1, 99999}) {
+    for (int64_t height : {1, 8799}) {
         const auto r = A::ScheduledAllocation(height);
         BOOST_CHECK_EQUAL(r.miner, 270000000000LL);
         BOOST_CHECK_EQUAL(r.smartnode, 0);
         BOOST_CHECK_EQUAL(r.burn, 15000000000LL);
         BOOST_CHECK_EQUAL(r.development, 15000000000LL);
     }
-    for (int64_t height : {100000, 100001, 555554}) {
+    for (int64_t height : {8800, 8801, 555554}) {
         const auto r = A::ScheduledAllocation(height);
         BOOST_CHECK_EQUAL(r.miner, 180000000000LL);
         BOOST_CHECK_EQUAL(r.smartnode, 90000000000LL);
@@ -52,7 +52,7 @@ BOOST_AUTO_TEST_CASE(launch_and_smartnode_allocations)
 
 BOOST_AUTO_TEST_CASE(reject_incorrect_classified_subsidy_amounts)
 {
-    const int64_t height = 100000;
+    const int64_t height = 8800;
     const auto correct = A::ScheduledAllocation(height);
     BOOST_CHECK(A::MatchesScheduledAllocation(height, correct));
     auto bad = correct;
@@ -73,13 +73,14 @@ BOOST_AUTO_TEST_CASE(reject_incorrect_classified_subsidy_amounts)
     bad = correct;
     bad.miner = std::numeric_limits<A::Amount>::max();
     BOOST_CHECK(!A::MatchesScheduledAllocation(height, bad));
-    BOOST_CHECK(!A::MatchesScheduledAllocation(99999, correct));
+    BOOST_CHECK(!A::MatchesScheduledAllocation(8799, correct));
     BOOST_CHECK(!A::MatchesScheduledAllocation(0, A::ScheduledAllocation(0)));
 }
 
 BOOST_AUTO_TEST_CASE(lifetime_issuance_and_rounding)
 {
     BOOST_CHECK_EQUAL(A::ScheduledGrossThroughHeight(0), 0);
+    BOOST_CHECK_EQUAL(A::ScheduledGrossThroughHeight(8799), 2639700000000000LL);
     BOOST_CHECK_EQUAL(A::ScheduledGrossThroughHeight(99999), 29999700000000000LL);
     BOOST_CHECK_EQUAL(A::ScheduledGrossThroughHeight(555554), 166666200000000000LL);
     BOOST_CHECK_EQUAL(A::ScheduledGrossThroughHeight(555555), 166666440000000000LL);
@@ -112,8 +113,9 @@ BOOST_AUTO_TEST_CASE(collateral_tier_boundaries)
 {
     const A::Amount coins[] = {200000, 300000, 500000, 800000, 1300000, 2100000, 3000000};
     BOOST_CHECK_EQUAL(A::RequiredCollateral(-1), 0);
+    const int64_t starts[] = {0, 25600, 43600, 64600, 91600, 125600, 166600};
     for (int64_t year = 0; year <= 6; ++year) {
-        const int64_t h = year * 525600;
+        const int64_t h = starts[year];
         BOOST_CHECK_EQUAL(A::RequiredCollateral(h), coins[year] * 100000000LL);
         if (year > 0) BOOST_CHECK_EQUAL(A::RequiredCollateral(h - 1), coins[year - 1] * 100000000LL);
         BOOST_CHECK_EQUAL(A::RequiredCollateral(h + 1), coins[year] * 100000000LL);

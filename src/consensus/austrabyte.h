@@ -14,8 +14,26 @@ constexpr Amount MAX_GROSS_ISSUANCE = 8400000000LL * COIN;
 constexpr Amount INITIAL_SUBSIDY = 3000 * COIN;
 constexpr int64_t TARGET_SPACING = 60;
 constexpr int64_t REDUCTION_INTERVAL = 555555;
-constexpr int64_t SMARTNODE_START = 100000;
-constexpr int64_t COLLATERAL_INTERVAL = 525600;
+constexpr int64_t SMARTNODE_START = 8800;
+constexpr int64_t COLLATERAL_GRACE_BLOCKS = 43200;
+// Deadlines are exclusive: the outgoing tier stops qualifying at this height.
+constexpr int64_t COLLATERAL_UPGRADE_DEADLINES[] = {68800, 86800, 107800, 134800, 168800, 209800};
+constexpr Amount COLLATERAL_TIERS[] = {200000, 300000, 500000, 800000, 1300000, 2100000, 3000000};
+constexpr int COLLATERAL_UPGRADES = 6;
+
+inline int64_t CollateralUpgradeStart(int upgrade)
+{
+    return upgrade >= 0 && upgrade < COLLATERAL_UPGRADES ?
+        COLLATERAL_UPGRADE_DEADLINES[upgrade] - COLLATERAL_GRACE_BLOCKS : -1;
+}
+
+inline int CollateralTier(int64_t height)
+{
+    if (height < 0) return -1;
+    int tier = 0;
+    while (tier < COLLATERAL_UPGRADES && height >= CollateralUpgradeStart(tier)) ++tier;
+    return tier;
+}
 constexpr int64_t COINBASE_MATURITY = 50;
 constexpr int64_t COLLATERAL_CONFIRMATIONS = 50;
 static_assert(INITIAL_SUBSIDY <= std::numeric_limits<Amount>::max() / 100,
@@ -91,10 +109,8 @@ inline bool MatchesScheduledAllocation(int64_t height, const SubsidyAllocation& 
 
 inline Amount RequiredCollateral(int64_t height)
 {
-    if (height < 0) return 0;
-    constexpr Amount tiers[] = {200000, 300000, 500000, 800000, 1300000, 2100000, 3000000};
-    const int64_t year = height / COLLATERAL_INTERVAL;
-    return tiers[year < 6 ? year : 6] * COIN;
+    const int tier = CollateralTier(height);
+    return tier < 0 ? 0 : COLLATERAL_TIERS[tier] * COIN;
 }
 
 // Spend height minus creation height, consistent with Bitcoin-style maturity.

@@ -27,18 +27,18 @@ BOOST_AUTO_TEST_CASE(approved_defaults_and_reward_transition)
     BOOST_CHECK(!N::GOVERNANCE_SUBSIDY_ENABLED);
     A::SubsidyAllocation out{};
     using State = N::SmartnodeRewardState;
-    BOOST_REQUIRE(N::PayableAllocation(99999, State::BeforeActivation, out));
+    BOOST_REQUIRE(N::PayableAllocation(8799, State::BeforeActivation, out));
     BOOST_CHECK_EQUAL(out.miner, 2700 * A::COIN);
-    BOOST_REQUIRE(N::PayableAllocation(100000, State::WaitingForFirstEligible, out));
+    BOOST_REQUIRE(N::PayableAllocation(8800, State::WaitingForFirstEligible, out));
     BOOST_CHECK_EQUAL(out.miner, 2700 * A::COIN);
     BOOST_CHECK_EQUAL(out.smartnode, 0);
-    BOOST_REQUIRE(N::PayableAllocation(100000, State::Eligible, out));
+    BOOST_REQUIRE(N::PayableAllocation(8800, State::Eligible, out));
     BOOST_CHECK_EQUAL(out.miner, 1800 * A::COIN);
     BOOST_CHECK_EQUAL(out.smartnode, 900 * A::COIN);
-    BOOST_REQUIRE(N::PayableAllocation(100001, State::StartedWithoutEligible, out));
+    BOOST_REQUIRE(N::PayableAllocation(8801, State::StartedWithoutEligible, out));
     BOOST_CHECK_EQUAL(out.miner, 1800 * A::COIN);
     BOOST_CHECK_EQUAL(out.smartnode, 0);
-    BOOST_CHECK(!N::PayableAllocation(100000, State::Unresolved, out));
+    BOOST_CHECK(!N::PayableAllocation(8800, State::Unresolved, out));
 }
 
 BOOST_AUTO_TEST_CASE(offline_profile_and_no_inherited_authority)
@@ -64,7 +64,7 @@ BOOST_AUTO_TEST_CASE(offline_profile_and_no_inherited_authority)
     BOOST_CHECK_EQUAL(consensus.nSuperblockStartBlock, INT_MAX);
     BOOST_CHECK_EQUAL(consensus.nAssetsForkBlock, INT_MAX);
     BOOST_CHECK_EQUAL(consensus.nPowTargetSpacing, 60);
-    BOOST_CHECK_EQUAL(consensus.nSmartnodePaymentsStartBlock, 100000);
+    BOOST_CHECK_EQUAL(consensus.nSmartnodePaymentsStartBlock, 8800);
     BOOST_CHECK(!N::RUNTIME_ENABLED);
     BOOST_CHECK_THROW(CreateChainParams(N::DEVELOPMENT_ID), std::runtime_error);
     BOOST_CHECK_THROW(CreateBaseChainParams(N::DEVELOPMENT_ID), std::runtime_error);

@@ -27,7 +27,7 @@ BOOST_AUTO_TEST_CASE(snapshot_binding_and_authentication)
 {
     const uint256 hash = uint256S("01");
     CBlockIndex parent;
-    SetupIndex(parent, hash, 99999, nullptr);
+    SetupIndex(parent, hash, 8799, nullptr);
     CDeterministicMNList list(hash, parent.nHeight, 0);
     ParentView view(hash);
     S::Snapshot snapshot{};
@@ -36,12 +36,12 @@ BOOST_AUTO_TEST_CASE(snapshot_binding_and_authentication)
     BOOST_REQUIRE(S::MakeParentSnapshot(parent, list, view, true, true, snapshot));
     BOOST_CHECK(snapshot.complete && snapshot.nodes.empty());
     BOOST_CHECK(snapshot.parent == S::HashBytes(hash));
-    BOOST_CHECK_EQUAL(snapshot.height, 99999);
+    BOOST_CHECK_EQUAL(snapshot.height, 8799);
     view.parentHash = uint256S("02");
     BOOST_CHECK(!S::MakeParentSnapshot(parent, list, view, true, true, snapshot));
     BOOST_CHECK(!snapshot.complete);
     view.parentHash = hash;
-    list.SetHeight(99998);
+    list.SetHeight(8798);
     BOOST_CHECK(!S::MakeParentSnapshot(parent, list, view, true, true, snapshot));
 }
 

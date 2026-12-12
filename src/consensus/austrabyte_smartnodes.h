@@ -79,12 +79,10 @@ inline bool CollateralPayable(int64_t height, int64_t registered, Amount amount)
 {
     if (height <= 0 || registered <= 0 || registered >= height ||
         !RegistrationAmount(registered, amount)) return false;
-    if (amount == RequiredCollateral(height)) return true;
-    const int64_t year = height / COLLATERAL_INTERVAL;
-    if (year < 1 || year > 6) return false;
-    const int64_t transition = year * COLLATERAL_INTERVAL;
-    return height - transition < Network::COLLATERAL_GRACE_BLOCKS &&
-           registered < transition && amount == RequiredCollateral(transition - 1);
+    // Shorter intervals can overlap grace windows. Each old registration
+    // retains only its own tier's original deadline, never a renewed grace.
+    const int tier = CollateralTier(registered);
+    return tier == COLLATERAL_UPGRADES || height < COLLATERAL_UPGRADE_DEADLINES[tier];
 }
 
 inline Error Select(const Record& parent, const Snapshot& snap, Selection& result)

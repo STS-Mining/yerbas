@@ -16,7 +16,7 @@ constexpr char DATA_DIR[] = ".austrabyte";
 constexpr char CONFIG_FILE[] = "austrabyte.conf";
 constexpr int P2P_PORT = 17420;
 constexpr int RPC_PORT = 17419;
-constexpr int64_t COLLATERAL_GRACE_BLOCKS = 43200;
+constexpr int64_t COLLATERAL_GRACE_BLOCKS = AustrabyteConsensus::COLLATERAL_GRACE_BLOCKS;
 constexpr Amount MIN_RELAY_FEE_PER_KB = COIN / 100;
 constexpr int DECIMAL_PLACES = 8;
 constexpr bool GOVERNANCE_SUBSIDY_ENABLED = false;
@@ -44,7 +44,7 @@ enum class SmartnodeRewardState {
     StartedWithoutEligible
 };
 
-// Height 100,000 is the earliest possible smartnode payout, not an automatic
+// Height 8,800 is the earliest possible smartnode payout, not an automatic
 // end to launch rewards. Once rewards have actually started on this chain,
 // subsequent missing payees leave the smartnode share unissued.
 // Ordinary fees are separate; an unknown/inconsistent state fails closed.

@@ -47,7 +47,7 @@ void Bad(const C::Context& c, const std::vector<C::Output>& outputs) {
 BOOST_AUTO_TEST_SUITE(austrabyte_coinbase_tests)
 BOOST_AUTO_TEST_CASE(launch_and_first_payee) {
     const C::Script miner = P2PKH(0x33);
-    for (int64_t h : {1, 99999, 100000, 120000, 555554}) {
+    for (int64_t h : {1, 8799, 8800, 120000, 555554}) {
         auto c = ContextAt(h, History::NotStarted, h < A::SMARTNODE_START ? Payee::NotApplicable : Payee::Absent, 2 * A::COIN);
         C::Plan p{};
         BOOST_REQUIRE(C::Build(c, miner, p) == Error::Ok);
@@ -94,7 +94,7 @@ BOOST_AUTO_TEST_CASE(outage_and_competing_parent_histories) {
 }
 
 BOOST_AUTO_TEST_CASE(malformed_outputs_and_redirects) {
-    const auto c = ContextAt(100000, History::NotStarted, Payee::Eligible, 5 * A::COIN);
+    const auto c = ContextAt(8800, History::NotStarted, Payee::Eligible, 5 * A::COIN);
     C::Plan p{};
     BOOST_REQUIRE(C::Build(c, P2PKH(0x33), p) == Error::Ok);
     Good(c, p);
@@ -116,13 +116,13 @@ BOOST_AUTO_TEST_CASE(malformed_outputs_and_redirects) {
     x = p.outputs; x[0].amount += c.fees; Bad(c, x);
     x = p.outputs; x[0].script.resize(C::MAX_MINER_SCRIPT + 1); Bad(c, x);
     Bad(c, {});
-    auto absent = ContextAt(100000, History::Started, Payee::Absent, c.fees);
+    auto absent = ContextAt(8800, History::Started, Payee::Absent, c.fees);
     Bad(absent, p.outputs);
 }
 
 BOOST_AUTO_TEST_CASE(context_and_fee_bounds) {
     const auto miner = P2PKH(0x33);
-    auto c = ContextAt(100000, History::NotStarted, Payee::Absent);
+    auto c = ContextAt(8800, History::NotStarted, Payee::Absent);
     C::Plan p{};
     BOOST_REQUIRE(C::Build(c, miner, p) == Error::Ok);
     const auto valid = p.outputs;
@@ -144,14 +144,14 @@ BOOST_AUTO_TEST_CASE(context_and_fee_bounds) {
     x = c; x.smartnode = P2PKH(0x22); Bad(x, valid);
     x = c; x.payee = Payee::Eligible; Bad(x, valid);
     x.smartnode = C::BurnScript(); Bad(x, valid);
-    for (int64_t h : {-1, 0, 99999}) { x = c; x.height = h; Bad(x, valid); }
+    for (int64_t h : {-1, 0, 8799}) { x = c; x.height = h; Bad(x, valid); }
     x = ContextAt(1, History::Started, Payee::NotApplicable); Bad(x, valid);
 }
 
 BOOST_AUTO_TEST_CASE(all_subsidy_eras_and_terminal_history) {
     const auto miner = P2PKH(0x33);
     for (int64_t era = 0; era <= 116; ++era) {
-        const int64_t h = era == 0 ? 100000 : era * A::REDUCTION_INTERVAL;
+        const int64_t h = era == 0 ? 8800 : era * A::REDUCTION_INTERVAL;
         for (History prior : {History::NotStarted, History::Started}) {
             for (Payee payee : {Payee::Absent, Payee::Eligible}) {
                 const auto c = ContextAt(h, prior, payee, 7);
