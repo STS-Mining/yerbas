@@ -9,7 +9,7 @@ rm -f doc/man/Makefile
 rm -f doc/man/Makefile.in
 
 rm -f src/config/stamp-h1
-rm -f src/config/yerbas-config.h
+rm -f src/config/austrabyte-config.h
 rm -f src/obj/build.h
 rm -f src/leveldb/build_config.mk
 
@@ -81,7 +81,7 @@ clean_exe src/leveldb/leveldbutil
 rm -f src/leveldb/*_test src/leveldb/*_test.exe
 rm -f src/leveldb/*.so src/leveldb/*.so.*
 
-clean_dep . src/config/yerbas-config.h.in
+clean_dep . src/config/austrabyte-config.h.in
 
 clean_dep src/secp256k1 src/libsecp256k1-config.h.in
 rm -f src/secp256k1/src/ecmult_static_context.h

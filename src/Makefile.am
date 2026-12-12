@@ -786,18 +786,13 @@ EXTRA_DIST = $(CTAES_DIST)
 EXTRA_DIST += $(IMMER_DIST)
 
 
-# Both generated headers come from the canonical AustraByte template.
+# Generated configuration header and Autoheader template.
 config/austrabyte-config.h: config/stamp-h1
 	@$(MAKE) -C $(top_builddir) $(subdir)/$(@)
 config/stamp-h1: $(top_srcdir)/$(subdir)/config/austrabyte-config.h.in $(top_builddir)/config.status
 	$(AM_V_at)$(MAKE) -C $(top_builddir) $(subdir)/$(@)
 $(top_srcdir)/$(subdir)/config/austrabyte-config.h.in: $(am__configure_deps)
 	$(AM_V_at)$(MAKE) -C $(top_srcdir) $(subdir)/config/austrabyte-config.h.in
-# Temporary legacy include compatibility; no separate configuration template.
-config/yerbas-config.h: config/stamp-h2
-	@$(MAKE) -C $(top_builddir) $(subdir)/$(@)
-config/stamp-h2: $(top_srcdir)/$(subdir)/config/austrabyte-config.h.in $(top_builddir)/config.status
-	$(AM_V_at)$(MAKE) -C $(top_builddir) $(subdir)/$(@)
 
 
 clean-local:

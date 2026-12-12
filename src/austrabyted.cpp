@@ -2,7 +2,7 @@
 // Independent, private, development-only process. Never starts Yerbas
 // AppInit, HTTP RPC, public peer networking, inherited wallets or the public chain.
 #if defined(HAVE_CONFIG_H)
-#include "config/yerbas-config.h"
+#include "config/austrabyte-config.h"
 #endif
 #include "austrabyte_local_control.h"
 #include "austrabyte_loopback_peer.h"

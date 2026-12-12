@@ -1,7 +1,7 @@
 // Distributed under the MIT software license, see COPYING.
 // Linux-only private development CLI, never connects to inherited RPC.
 #if defined(HAVE_CONFIG_H)
-#include "config/yerbas-config.h"
+#include "config/austrabyte-config.h"
 #endif
 #include "austrabyte_local_control.h"
 #include <univalue.h>

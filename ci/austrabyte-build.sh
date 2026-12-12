@@ -46,20 +46,34 @@ export PYTHONDONTWRITEBYTECODE=1
 # assets requiring manual review. This is not a claim of complete rebranding.
 run branding-inventory python3 ci/audit_austrabyte_branding.py
 grep -Fq 'AUSTRABYTE_BRANDING_INVENTORY=1' "$logs/branding-inventory.log"
-# Exact remaining header references, including build rules, comments and
-# optional platform sources. This inventory is deliberately nonzero during
-# the compatibility transition; a failed git grep must not look like zero.
-if git grep -I -n -i -E 'yerbas-config\.h|YERBAS_CONFIG_H' -- . ':(exclude)ci/austrabyte-build.sh' > "$logs/branding-config-references.log"; then
+# Reject remaining active legacy header names and guard references.
+# Only the historical migration record and this check are excluded.
+if git grep -I -n -i -E 'yerbas-config\.h|YERBAS_CONFIG_H' -- . ':(exclude)ci/austrabyte-build.sh' ':(exclude)doc/austrabyte-rebranding.md' > "$logs/branding-config-references.log"; then
     cat "$logs/branding-config-references.log"
+    echo 'Old configuration header reference remains' >&2
+    exit 1
 else
     rc=$?
     if [[ "$rc" -ne 1 ]]; then
-        echo 'Configuration header reference inventory failed' >&2
+        echo 'Configuration header reference audit failed' >&2
         exit "$rc"
     fi
 fi
-printf 'AUSTRABYTE_CONFIG_REFERENCE_LINES=%s\n' "$(wc -l < "$logs/branding-config-references.log")"
+printf 'AUSTRABYTE_CONFIG_REFERENCE_LINES=0\n' | tee -a "$logs/branding-config-references.log"
 printf 'AUSTRABYTE_CONFIG_REFERENCE_INVENTORY=1\n' | tee -a "$logs/branding-config-references.log"
+# Inventory package identifier consumers for the next stage; do not rename
+# inherited executable/package identity or shared consensus ABI implicitly.
+if git grep -I -n -i -E 'yerbascore|PACKAGE_(NAME|TARNAME|STRING|BUGREPORT|URL)|AC_INIT\(' -- . ':(exclude)ci/austrabyte-build.sh' > "$logs/branding-package-references.log"; then
+    cat "$logs/branding-package-references.log"
+else
+    rc=$?
+    if [[ "$rc" -ne 1 ]]; then
+        echo 'Package identifier reference inventory failed' >&2
+        exit "$rc"
+    fi
+fi
+printf 'AUSTRABYTE_PACKAGE_REFERENCE_LINES=%s\n' "$(wc -l < "$logs/branding-package-references.log")"
+printf 'AUSTRABYTE_PACKAGE_REFERENCE_INVENTORY=1\n' | tee -a "$logs/branding-package-references.log"
 # CI requires ccache; local builds still use configure's automatic detection.
 ccache_args=()
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
@@ -75,16 +89,21 @@ test -f "$site"
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
     --with-gui=no --without-miniupnpc --disable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
-# The canonical and compatibility configuration headers must contain exactly
-# the same definitions; config.status adds a filename-specific first comment.
+# Require the canonical generated configuration and reject stale compatibility
+# output; use a fresh checkout when migrating from the previous build stage.
 test -s src/config/austrabyte-config.h
 test -s src/config/austrabyte-config.h.in
-test -s src/config/yerbas-config.h
 grep -Fxq '#define AUSTRABYTE_CONFIG_H' src/config/austrabyte-config.h
-cmp -s <(tail -n +2 src/config/austrabyte-config.h) <(tail -n +2 src/config/yerbas-config.h) || {
-    echo 'Generated configuration headers disagree' >&2
+if [[ -e src/config/yerbas-config.h || -L src/config/yerbas-config.h ||
+      -e src/config/yerbas-config.h.in || -L src/config/yerbas-config.h.in ||
+      -e src/config/stamp-h2 || -L src/config/stamp-h2 ]]; then
+    echo 'Stale legacy configuration output; use a fresh build checkout' >&2
     exit 1
-}
+fi
+if grep -Eq 'YERBAS_CONFIG_H' src/config/austrabyte-config.h src/config/austrabyte-config.h.in; then
+    echo 'Old guard remains in generated configuration' >&2
+    exit 1
+fi
 printf 'AUSTRABYTE_CONFIG_HEADER=1\n' | tee "$logs/branding-config-header.log"
 run build make -j"$jobs"
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then

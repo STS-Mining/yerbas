@@ -66,9 +66,26 @@ inventory is separate from the general branding inventory; a nonzero
 count is expected during migration. The existing strict test-name,
 archive and header-definition checks remain in place.
 
+## Stage 3c — remove generated header compatibility
+
+Build #45 provided the exact legacy header-reference inventory. Migrate
+the remaining 28 direct source includes (including Qt, optional test,
+daemon and CLI sources), remove the compatibility header and guard from
+Autoconf, remove its extra stamp rule and update cleanup/ignore rules.
+The headless gate requires zero legacy header references in tracked text
+outside this historical record and the gate itself, and checks that the
+canonical generated header exists without legacy outputs. Use a fresh
+checkout for this migration: old generated headers/templates and the
+second stamp may remain in earlier local build directories.
+
+The next package-identifier inventory records consumers of the inherited
+package tarname and Autoconf metadata macros. It is evidence for a
+separate scoped package migration, not a claim that package branding or
+optional Qt and benchmark builds are complete.
+
 ## Remaining stages
 
-1. Complete the include migration and remove the generated compatibility header only after a complete tracked-reference audit and build verification. Migrate the remaining package/build identifiers with the inherited executable/package identity separation. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
+1. Verify the final configuration-header migration and optional build targets. Migrate remaining package/build identifiers with inherited executable/package identity separation. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
 2. Separate or retire the inherited network entry points before assigning production AustraByte binary names. The existing private `austrabyted` and `austrabyte-cli` are not aliases for inherited executables. Keep public runtime disabled.
 3. Migrate configuration/data-directory names, user-facing logs/RPC strings, translation resources, UI assets, icons, installer and package metadata. Verify actual binary images separately. Do not silently access or migrate existing upstream wallets/configuration.
 4. Review every remaining tracked match and path against a narrow explicit list of copyright, provenance/history and immutable consensus-data exceptions. Add a final zero-unapproved-reference gate and separately verify generated output and GUI/package builds.

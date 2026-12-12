@@ -9,9 +9,8 @@ define(_COPYRIGHT_HOLDERS,[The %s developers])
 define(_COPYRIGHT_HOLDERS_SUBSTITUTION,[[Yerbas Core]])
 AC_INIT([Yerbas Core],[_CLIENT_VERSION_MAJOR._CLIENT_VERSION_MINOR._CLIENT_VERSION_REVISION._CLIENT_VERSION_BUILD],[https://github.com/The-Yerbas-Endeavor/yerbas/issues],[yerbascore],[https://yerbas.org/])
 AC_CONFIG_SRCDIR([src/validation.cpp])
-dnl Generate the canonical build header and an identical legacy compatibility
-dnl header from one autoheader template while inherited includes are migrated.
-AC_CONFIG_HEADERS([src/config/austrabyte-config.h src/config/yerbas-config.h:src/config/austrabyte-config.h.in])
+dnl Generate the canonical build configuration header.
+AC_CONFIG_HEADERS([src/config/austrabyte-config.h])
 AC_CONFIG_AUX_DIR([build-aux])
 AC_CONFIG_MACRO_DIR([build-aux/m4])
 
@@ -29,8 +28,7 @@ fi
 AC_CANONICAL_HOST
 
 AH_TOP([#ifndef AUSTRABYTE_CONFIG_H
-#define AUSTRABYTE_CONFIG_H
-#define YERBAS_CONFIG_H])
+#define AUSTRABYTE_CONFIG_H])
 AH_BOTTOM([#endif // AUSTRABYTE_CONFIG_H])
 
 dnl faketime breaks configure and is only needed for make. Disable it here.
