@@ -788,6 +788,8 @@ EXTRA_DIST += $(IMMER_DIST)
 EXTRA_DIST += leveldb/LICENSE
 # The generated benchmark header must be rebuilt from its immutable raw fixture.
 EXTRA_DIST += bench/data/block813851.raw
+# Included by the SPH implementations; this helper is not a separate object.
+EXTRA_DIST += crypto/md_helper.c
 
 
 # Generated configuration header and Autoheader template.

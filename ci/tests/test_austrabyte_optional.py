@@ -105,6 +105,26 @@ class OptionalEvidenceTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 VERIFY.verify_dist(self.archive(root), root)
 
+    def test_included_implementation_is_required(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            archive = self.archive(root)
+            implementation = root / "src/univalue/gen/included-helper.c"
+            implementation.write_text("/* included source fixture */\n")
+            (root / "src/univalue/gen/gen.cpp").write_text('#include "included-helper.c"\n')
+            # Recreate the existing archive entry byte-for-byte while omitting
+            # only its newly required implementation. The original layout passes.
+            with tarfile.open(archive, "r:gz") as package:
+                entries = [(m, package.extractfile(m).read()) for m in package.getmembers()]
+            with tarfile.open(archive, "w:gz") as package:
+                for member, content in entries:
+                    if member.name.endswith("/gen/gen.cpp"):
+                        content = (root / "src/univalue/gen/gen.cpp").read_bytes()
+                        member.size = len(content)
+                    package.addfile(member, io.BytesIO(content))
+            with self.assertRaises(KeyError):
+                VERIFY.verify_dist(archive, root)
+
     def test_distribution_invalid(self):
         for mutation in ("missing", "stale", "root", "duplicate", "identity", "missing_resource", "stale_resource"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as name:

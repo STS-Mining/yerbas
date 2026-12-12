@@ -338,3 +338,11 @@ unconditional source distribution data and to the byte-for-byte archive
 manifest. Keep benchmark compilation and the independent rebuild required.
 The generated header is not committed or substituted for its source. A fresh
 successful build is required; #55 is an overall failed run.
+
+Build #56 got past the raw benchmark fixture and exposed another source-only
+omission: the SPH hash implementations textually include `crypto/md_helper.c`,
+which was not distributed as a standalone object or extra source. Add that
+unchanged helper to unconditional distribution data and exact verification.
+The archive checker now follows quoted local implementation includes and has
+a regression proving an omitted included helper is rejected. The clean
+rebuild remains required. No cryptographic implementation bytes are changed.

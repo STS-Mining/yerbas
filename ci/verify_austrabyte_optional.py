@@ -37,6 +37,7 @@ DIST_FILES = (
     "src/qt/res/austrabyte/README.md", "src/qt/test/austrabytelocalclienttests.cpp", "src/qt/test/austrabytelocalclienttests.h",
     "doc/austrabyte-private-qt.md",
     "src/leveldb/LICENSE", "src/crypto/ctaes/COPYING", "src/secp256k1/COPYING",
+    "src/crypto/md_helper.c",
     "ci/package_austrabyte_development.py", "ci/verify_private_austrabyte_identity.py",
     "doc/austrabyte-development-package.md", "doc/screenshots/austrabyte-private-wallet.png",
     "ci/verify_austrabyte_source_build.py",
@@ -103,7 +104,23 @@ def verify_dist(archive, source=ROOT):
             path = pathlib.PurePosixPath(name)
             if path.is_absolute() or ".." in path.parts or path.parts[0] != prefix:
                 raise ValueError("Invalid source archive root or path")
-        for path in sorted(set(DIST_FILES) | resource_sources(source)):
+        required = set(DIST_FILES) | resource_sources(source)
+        # Textually included implementations are not standalone Automake objects.
+        # Verify their sources too, before spending time on a clean rebuild.
+        for member in members:
+            relative = pathlib.PurePosixPath(member.name).relative_to(prefix)
+            if not member.isfile() or relative.suffix not in (".c", ".cpp", ".h", ".hpp", ".mm"):
+                continue
+            original = source / relative
+            if not original.is_file():
+                continue
+            for include in re.findall(r'^\s*#\s*include\s*"([^"\n]+\.(?:c|cpp|inc))"', original.read_text(), re.M):
+                for candidate in (original.parent / include, source / "src" / include,
+                                  source / "src/secp256k1" / include, source / include):
+                    if candidate.is_file():
+                        required.add(candidate.resolve().relative_to(source.resolve()).as_posix())
+                        break
+        for path in sorted(required):
             member = package.getmember(prefix + "/" + path)
             if not member.isfile() or package.extractfile(member).read() != (source / path).read_bytes():
                 raise ValueError("Missing, stale or substituted distribution source: " + path)
