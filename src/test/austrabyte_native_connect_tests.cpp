@@ -809,4 +809,193 @@ BOOST_AUTO_TEST_CASE(connected_disk_reopen_and_mismatched_tip)
     }
     std::cout << "AUSTRABYTE_CONNECTED_DISK_REOPEN=1" << std::endl;
 }
+BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
+{
+    // Private fixture only: the first two proofs are known, and the sibling
+    // search is bounded. No network, daemon or selectable chain parameters.
+    GenesisFixture f;
+    f.Initialize();
+    auto first = f.FirstCandidate();
+    first.nNonce = 1094;
+    const auto firstHash = first.GetHash();
+    CBlockIndex firstIndex;
+    Index(firstIndex, first, firstHash, 1, &f.index);
+    auto second = BodyCandidate(f.params, firstIndex, {}, 0);
+    second.nBits = GetNextWorkRequired(&firstIndex, &second, f.params);
+    second.nNonce = 802;
+    const auto secondHash = second.GetHash();
+    CBlockIndex secondIndex;
+    Index(secondIndex, second, secondHash, 2, &firstIndex);
+
+    auto sibling = second;
+    CMutableTransaction siblingCb(*second.vtx[0]);
+    siblingCb.vin[0].scriptSig = CScript() << 2 << OP_1;
+    sibling.vtx[0] = MakeTransactionRef(siblingCb);
+    sibling.hashMerkleRoot = BlockMerkleRoot(sibling);
+    sibling.nBits = GetNextWorkRequired(&firstIndex, &sibling, f.params);
+    bool found = false;
+    uint256 siblingProof;
+    for (uint32_t nonce = 0; nonce < 16384; ++nonce) {
+        sibling.nNonce = nonce;
+        siblingProof = sibling.ComputeHash();
+        if (CheckProofOfWork(siblingProof, sibling.nBits, f.params)) {
+            found = true;
+            break;
+        }
+    }
+    BOOST_REQUIRE_MESSAGE(found, "No competing offline block in bounded search; do not bypass proof of work");
+    const auto siblingHash = sibling.GetHash();
+    CBlockIndex siblingIndex;
+    Index(siblingIndex, sibling, siblingHash, 2, &firstIndex);
+    BOOST_REQUIRE(firstHash != secondHash);
+    BOOST_REQUIRE(secondHash != siblingHash);
+    BOOST_REQUIRE(second.vtx[0]->GetHash() != sibling.vtx[0]->GetHash());
+    const COutPoint firstReward(first.vtx[0]->GetHash(), 0);
+    const COutPoint secondReward(second.vtx[0]->GetHash(), 0);
+    const COutPoint siblingReward(sibling.vtx[0]->GetHash(), 0);
+    const COutPoint secondFund(second.vtx[0]->GetHash(), 2);
+    const COutPoint siblingFund(sibling.vtx[0]->GetHash(), 2);
+    const COutPoint secondBurn(second.vtx[0]->GetHash(), 1);
+    const COutPoint siblingBurn(sibling.vtx[0]->GetHash(), 1);
+    D::StoredState stored;
+    auto connect = [&](const CBlock& block, const CBlockIndex& index) {
+        {
+            auto txn = f.db.BeginTransaction();
+            X::ConnectedCandidate result;
+            CValidationState state;
+            BOOST_REQUIRE_MESSAGE(X::Connect(f.db, f.fund, block, index, f.coins,
+                block.GetBlockTime(), false, result, state), state.GetRejectReason());
+            BOOST_REQUIRE(result.body.coins);
+            BOOST_REQUIRE(result.body.coins->Flush());
+            txn->Commit();
+        }
+        BOOST_REQUIRE(f.db.CommitRootTransaction());
+        BOOST_REQUIRE(D::ReadTip(f.db, index, f.coins, true, stored));
+        BOOST_REQUIRE(D::AuditAncestry(f.db, index));
+    };
+    // Coinbase-only rewind for this fixture. Verify the actual outputs before
+    // removing them in a private overlay; never pretend this is generic undo.
+    auto rewind = [&](const CBlock& block, const CBlockIndex& index, bool commit) {
+        BOOST_REQUIRE_EQUAL(block.vtx.size(), 1U);
+        BOOST_REQUIRE(block.vtx[0]->IsCoinBase());
+        BOOST_REQUIRE(D::ReadTip(f.db, index, f.coins, true, stored));
+        auto txn = f.db.BeginTransaction();
+        CCoinsViewCache restored(static_cast<CCoinsView*>(&f.coins));
+        const auto& cb = *block.vtx[0];
+        for (size_t n = 0; n < cb.vout.size(); ++n) {
+            const COutPoint out(cb.GetHash(), n);
+            if (cb.vout[n].scriptPubKey.IsUnspendable()) {
+                BOOST_CHECK(!restored.HaveCoin(out));
+                continue;
+            }
+            const auto& coin = restored.AccessCoin(out);
+            BOOST_REQUIRE(!coin.IsSpent());
+            BOOST_CHECK(coin.IsCoinBase());
+            BOOST_CHECK_EQUAL(coin.nHeight, static_cast<unsigned int>(index.nHeight));
+            BOOST_CHECK(coin.out == cb.vout[n]);
+            BOOST_REQUIRE(restored.SpendCoin(out));
+        }
+        restored.SetBestBlock(index.pprev->GetBlockHash());
+        BOOST_REQUIRE(D::StageDisconnect(f.db, f.params, index, restored, true));
+        BOOST_REQUIRE(D::ReadTip(f.db, *index.pprev, restored, true, stored));
+        BOOST_CHECK(f.coins.GetBestBlock() == index.GetBlockHash());
+        BOOST_CHECK(restored.HaveCoin(firstReward));
+        if (commit) {
+            BOOST_REQUIRE(restored.Flush());
+            txn->Commit();
+            BOOST_REQUIRE(f.db.CommitRootTransaction());
+            BOOST_REQUIRE(D::ReadTip(f.db, *index.pprev, f.coins, true, stored));
+        } else {
+            txn->Rollback();
+            BOOST_REQUIRE(D::ReadTip(f.db, index, f.coins, true, stored));
+        }
+    };
+    auto rejectWrongParent = [&](const CBlock& block, const CBlockIndex& index,
+                                 const CBlockIndex& current) {
+        auto txn = f.db.BeginTransaction();
+        X::ConnectedCandidate result;
+        CValidationState state;
+        BOOST_CHECK(!X::Connect(f.db, f.fund, block, index, f.coins,
+            block.GetBlockTime(), false, result, state));
+        BOOST_CHECK(!result.body.coins);
+        BOOST_CHECK(f.coins.GetBestBlock() == current.GetBlockHash());
+        BOOST_REQUIRE(D::ReadTip(f.db, current, f.coins, true, stored));
+        txn->Rollback();
+    };
+
+    connect(first, firstIndex);
+    const auto firstDigest = stored.digest;
+    connect(second, secondIndex);
+    const auto secondDigest = stored.digest;
+    BOOST_CHECK(stored.previousDigest == firstDigest);
+    BOOST_CHECK(f.coins.HaveCoin(secondReward));
+    BOOST_CHECK(f.coins.HaveCoin(secondFund));
+    BOOST_CHECK(!f.coins.HaveCoin(siblingReward));
+    BOOST_CHECK(!f.coins.HaveCoin(secondBurn));
+    rejectWrongParent(sibling, siblingIndex, secondIndex);
+    BOOST_CHECK(!f.db.Exists(D::StateKey(siblingHash)));
+    {
+        auto txn = f.db.BeginTransaction();
+        BOOST_CHECK(!D::StageDisconnect(f.db, f.params, secondIndex, f.coins, true));
+        BOOST_CHECK(!D::StageDisconnect(f.db, f.params, siblingIndex, f.coins, true));
+        txn->Rollback();
+    }
+    // Abandon a staged rewind and verify the original tip and coins survive.
+    rewind(second, secondIndex, false);
+    BOOST_CHECK(stored.digest == secondDigest);
+    BOOST_CHECK(f.coins.HaveCoin(secondReward));
+    BOOST_CHECK(f.coins.HaveCoin(secondFund));
+
+    rewind(second, secondIndex, true);
+    BOOST_CHECK(stored.digest == firstDigest);
+    BOOST_CHECK(!f.coins.HaveCoin(secondReward));
+    BOOST_CHECK(!f.coins.HaveCoin(secondFund));
+    BOOST_CHECK(D::ReadState(f.db, secondIndex, stored));
+    BOOST_CHECK(stored.digest == secondDigest);
+
+    connect(sibling, siblingIndex);
+    const auto siblingDigest = stored.digest;
+    BOOST_CHECK(stored.previousDigest == firstDigest);
+    BOOST_CHECK(siblingDigest != secondDigest);
+    BOOST_CHECK_EQUAL(stored.reward.record.height, 2);
+    BOOST_CHECK_EQUAL(stored.reward.record.firstPaidHeight, 0);
+    BOOST_CHECK_EQUAL(stored.list.GetAllMNsCount(), 0U);
+    BOOST_CHECK(f.coins.HaveCoin(firstReward));
+    BOOST_REQUIRE(f.coins.HaveCoin(siblingReward));
+    BOOST_CHECK_EQUAL(f.coins.AccessCoin(siblingReward).out.nValue, 2700 * A::COIN);
+    BOOST_REQUIRE(f.coins.HaveCoin(siblingFund));
+    BOOST_CHECK_EQUAL(f.coins.AccessCoin(siblingFund).out.nValue, 150 * A::COIN);
+    BOOST_CHECK(!f.coins.HaveCoin(siblingBurn));
+    BOOST_CHECK(!f.coins.HaveCoin(secondReward));
+    BOOST_CHECK(!f.coins.HaveCoin(secondFund));
+    BOOST_CHECK(!D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+    rejectWrongParent(second, secondIndex, siblingIndex);
+    BOOST_REQUIRE(D::ReadState(f.db, secondIndex, stored));
+    BOOST_CHECK(stored.digest == secondDigest);
+
+    // Switch back through the common parent. Historical state must be
+    // reproduced, not overwritten or borrowed from the competing branch.
+    rewind(sibling, siblingIndex, true);
+    BOOST_CHECK(stored.digest == firstDigest);
+    BOOST_CHECK(!f.coins.HaveCoin(siblingReward));
+    BOOST_CHECK(!f.coins.HaveCoin(siblingFund));
+    connect(second, secondIndex);
+    BOOST_CHECK(stored.digest == secondDigest);
+    BOOST_CHECK(stored.previousDigest == firstDigest);
+    BOOST_CHECK(f.coins.HaveCoin(firstReward));
+    BOOST_CHECK(f.coins.HaveCoin(secondReward));
+    BOOST_CHECK(f.coins.HaveCoin(secondFund));
+    BOOST_CHECK(!f.coins.HaveCoin(siblingReward));
+    BOOST_CHECK(!f.coins.HaveCoin(siblingFund));
+    BOOST_CHECK(!f.coins.HaveCoin(secondBurn));
+    BOOST_CHECK(!f.coins.HaveCoin(siblingBurn));
+    BOOST_REQUIRE(D::ReadState(f.db, siblingIndex, stored));
+    BOOST_CHECK(stored.digest == siblingDigest);
+    BOOST_REQUIRE(D::AuditAncestry(f.db, siblingIndex));
+    BOOST_REQUIRE(D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+    std::cout << "AUSTRABYTE_SIBLING_BLOCK_NONCE=" << sibling.nNonce << std::endl;
+    std::cout << "AUSTRABYTE_SIBLING_BLOCK_HASH=" << siblingHash.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_SIBLING_BLOCK_GHOSTRIDER=" << siblingProof.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_COMPETING_BRANCH_SWITCH=1" << std::endl;
+}
 BOOST_AUTO_TEST_SUITE_END()
