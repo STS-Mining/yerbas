@@ -542,3 +542,64 @@ The daemon still reports online wallet_enabled=false. Balance tracking,
 coin selection, transaction signing, HD/seed recovery, passphrase
 rotation, online wallet RPC, graphical wallets, and public activation
 remain outstanding. All agreed consensus settings are unchanged.
+
+
+## Offline development wallet balances
+
+Stop the local node and use:
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-a -walletbalance
+```
+
+The command requires the encrypted wallet passphrase and exclusive
+datadir lock. It derives only exact compressed single-key P2PKH and
+P2PK ownership scripts, then releases the decrypted keys before
+replaying the authoritative committed block history into a new
+in-memory coin database with the existing native recovery checks.
+No new coin generation is published, and neither wallet contents
+nor saved mempool records are changed. LevelDB opening can still
+perform normal file housekeeping; this is a logically read-only
+wallet/chainstate query, not a filesystem read-only mount.
+
+The confirmed total includes all owned unspent confirmed outputs,
+including immature coinbase and registered collateral. Maturity is
+tested at the next candidate height with the explicit 50-block rule.
+Mature confirmed includes funds reserved by the revalidated saved
+pool and collateral still present in the verified smartnode list.
+Available confirmed excludes both, subtracting their intersection
+only once. It does not include unconfirmed incoming/change.
+
+Saved pending transactions are independently decoded and revalidated
+against the replayed active tip. Invalid/confirmed entries are
+discarded only in the temporary pool, never written back. A corrupt
+saved record fails the query rather than silently treating it as
+empty. Snapshot existence, stale tip, restored/confirmed/rejected
+counts, block height and hash are reported. With no snapshot, the
+pending fields describe an empty saved pool, not a live peer network.
+An opt-out foreground run can leave an older snapshot.
+
+Pending incoming and outgoing are sums of positive and negative
+per-transaction changes to wallet-owned funds, not counterparty
+payments; outgoing includes fees/change effects and mixed-input
+transactions cannot establish counterparty attribution. Reserved
+confirmed is the gross value of confirmed wallet UTXOs consumed by
+valid saved pending transactions. Pending unspent counts only the
+terminal owned outputs (including change), so dependent transactions
+do not double count change. The signed pending net equals incoming
+minus outgoing, and projected total equals confirmed minus reserved
+plus pending unspent. Projected total is conditional, not a confirmed
+or available balance. Values are exact integer atoms plus fixed
+eight-decimal ABYTE strings.
+
+Native tests use synthetic mature signed inputs to exercise P2PK/P2PKH
+ownership, maturity boundaries, locked/reserved overlap, pending
+parent/child accounting, mixed incoming/outgoing, stale snapshot
+revalidation and unchanged saved records. Real offline process tests
+check zero owned balances at genesis and after valid foreign rewards,
+wrong-password/lock refusal, stale snapshot handling, in-memory replay
+with a missing selected coin generation, and preservation of the
+wallet and saved pool. Nonzero funded wallet balances on a longer
+running development chain remain to be tested. No signing/spending
+RPC, seed wallet, production audit or public network activation.
+Consensus and reward settings are unchanged.

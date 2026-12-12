@@ -7,6 +7,7 @@
 #include "austrabyte_local_control.h"
 #include "austrabyte_loopback_peer.h"
 #include "austrabyte_wallet_file.h"
+#include "wallet/austrabyte_development_balances.h"
 #include "consensus/austrabyte_native_startup.h"
 #include "consensus/austrabyte_native_mempool.h"
 #include "crypto/sha256.h"
@@ -323,13 +324,119 @@ public:
     int Get() const { return fd.Get(); }
 };
 
-std::set<uint256> ConfirmedTransactions(const X::OpenedChainstate& opened)
+std::set<uint256> ConfirmedTransactions(const X::StoredHistory& history)
 {
     std::set<uint256> ids;
-    for (const auto& entry : opened.history)
+    for (const auto& entry : history)
         for (const auto& tx : entry->block.vtx)
             ids.insert(tx->GetHash());
     return ids;
+}
+
+std::set<uint256> ConfirmedTransactions(const X::OpenedChainstate& opened)
+{
+    return ConfirmedTransactions(opened.history);
+}
+
+// All amounts are exact atomic units, with a matching fixed-precision
+// decimal string for display. Do not use floating-point conversion or
+// the inherited money supply/formatting rules.
+std::string WalletAmount(CAmount amount)
+{
+    const bool negative = amount < 0;
+    const auto absolute = negative ? -amount : amount;
+    const auto fraction = std::to_string(absolute % A::COIN);
+    return std::string(negative ? "-" : "") + std::to_string(absolute / A::COIN) +
+        "." + std::string(8 - fraction.size(), '0') + fraction;
+}
+
+UniValue OfflineWalletBalance(const fs::path& root, CEvoDB& db,
+                              const A::Coinbase::Script& fund)
+{
+    namespace F = AustrabyteWalletFile;
+    namespace W = A::DevelopmentWallet;
+    if (::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+        throw L::SystemError("disable development wallet process dumps");
+    UniValue result;
+    std::set<CScript> scripts;
+    {
+        const auto password = F::Password("Development wallet passphrase: ");
+        const auto keys = W::Decrypt(F::ReadRecord(root / F::WALLET_FILE), password);
+        scripts = W::OwnedScripts(keys);
+        result = F::Info(keys, "balance");
+    }
+    // Reuse the verified recovery replay but do NOT publish a replacement
+    // coin generation. The committed history, not any stale coin cache,
+    // is authoritative. Existing disk coins need not be opened at all.
+    uint256 committed;
+    if (!db.GetRawDB().Read(D::TipKey(), committed) ||
+        !X::CommittedMempoolContext(db, committed))
+        throw std::runtime_error("Development wallet committed chain unavailable");
+    CCoinsViewDB empty(fs::path(), 1 << 20, true, false);
+    X::PreparedRecovery replay;
+    CValidationState replayState;
+    if (!X::PrepareRecovery(db, fund, empty, GetTime(), REPLAY_LIMIT, replay, replayState) ||
+        replay.history.empty() || !replay.coins ||
+        replay.history.back()->hash != committed ||
+        !X::CommittedMempoolContext(db, committed))
+        throw std::runtime_error("Development wallet chain replay failed: " + replayState.GetRejectReason());
+    auto& tip = replay.history.back()->index;
+    const auto params = X::Parameters(fund);
+    D::StoredState active;
+    if (!D::ReadTip(db, tip, *replay.coins, true, active))
+        throw std::runtime_error("Development wallet active smartnode state unavailable");
+    std::set<COutPoint> collateral;
+    active.list.ForEachMN(false, [&](const CDeterministicMNCPtr& node) {
+        collateral.insert(node->collateralOutpoint);
+    });
+    X::DevelopmentMempool pool;
+    X::MempoolRestore restored;
+    CValidationState poolState;
+    if (!X::LoadMempool(db, params, tip, *replay.coins,
+        ConfirmedTransactions(replay.history), pool, restored, poolState))
+        throw std::runtime_error("Development wallet saved mempool validation failed: " + poolState.GetRejectReason());
+    W::Balances balances;
+    CValidationState balanceState;
+    if (!W::CalculateBalances(params, tip, *replay.coins, pool, scripts,
+        collateral, balances, balanceState) || !X::CommittedMempoolContext(db, committed))
+        throw std::runtime_error("Development wallet balance calculation failed: " + balanceState.GetRejectReason());
+
+    result.push_back(Pair("ticker", A::Network::TICKER));
+    result.push_back(Pair("bestblockhash", committed.GetHex()));
+    result.push_back(Pair("blocks", tip.nHeight));
+    result.push_back(Pair("coinbase_maturity", GetCoinbaseMaturity(params)));
+    result.push_back(Pair("maturity_evaluated_at_height", tip.nHeight + 1));
+    result.push_back(Pair("balance_source", "verified_committed_history_replay"));
+    result.push_back(Pair("pending_source", "revalidated_saved_snapshot_not_live_mempool"));
+    result.push_back(Pair("snapshot_found", restored.found));
+    result.push_back(Pair("snapshot_stale_tip", restored.staleTip));
+    result.push_back(Pair("snapshot_transactions_restored", static_cast<uint64_t>(restored.restored)));
+    result.push_back(Pair("snapshot_transactions_confirmed", static_cast<uint64_t>(restored.confirmed)));
+    result.push_back(Pair("snapshot_transactions_rejected", static_cast<uint64_t>(restored.rejected)));
+    result.push_back(Pair("confirmed_outputs", static_cast<uint64_t>(balances.confirmedOutputs)));
+    result.push_back(Pair("reserved_outputs", static_cast<uint64_t>(balances.reservedOutputs)));
+    result.push_back(Pair("pending_outputs", static_cast<uint64_t>(balances.pendingOutputs)));
+    UniValue atoms(UniValue::VOBJ), decimal(UniValue::VOBJ);
+    auto amount = [&](const char* name, CAmount value) {
+        atoms.push_back(Pair(name, value));
+        decimal.push_back(Pair(name, WalletAmount(value)));
+    };
+    amount("confirmed_total", balances.confirmed);
+    amount("immature_coinbase", balances.immature);
+    amount("mature_confirmed", balances.mature);
+    amount("registered_collateral", balances.collateral);
+    amount("mature_registered_collateral", balances.matureCollateral);
+    amount("reserved_confirmed", balances.reserved);
+    amount("reserved_collateral_overlap", balances.reservedCollateral);
+    amount("available_confirmed", balances.available);
+    amount("pending_incoming", balances.pendingIncoming);
+    amount("pending_outgoing", balances.pendingOutgoing);
+    amount("pending_unspent", balances.pendingUnspent);
+    amount("pending_net", balances.pendingNet);
+    amount("projected_total", balances.projected);
+    result.push_back(Pair("balances_atoms", atoms));
+    result.push_back(Pair("balances_abyte", decimal));
+    return result;
 }
 
 UniValue MempoolInfo(const X::DevelopmentMempool& pool, bool relay, bool persist,
@@ -1022,7 +1129,7 @@ int main(int argc, char* argv[])
                   << "-relaytx opts in to bounded same-tip transaction pulls and read-only pending export.\n"
                   << "-nopersistmempool ignores the saved pending pool for this run, without modifying it.\n"
                   << "Offline development wallet modes (stop the node first; passphrase via stdin):\n"
-                  << "  -walletcreate, -walletnewaddress, -walletinfo\n"
+                  << "  -walletcreate, -walletnewaddress, -walletinfo, -walletbalance\n"
                   << "  -walletbackup=/absolute/private/path, -walletverifybackup=/absolute/private/path\n"
                   << "  -walletrestore=/absolute/private/path (new wallet only)\n";
         return 0;
@@ -1038,7 +1145,8 @@ int main(int argc, char* argv[])
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
                 directory = arg.substr(9);
             else if ((arg == "-init" || arg == "-check" || arg == "-walletcreate" ||
-                      arg == "-walletnewaddress" || arg == "-walletinfo") && mode.empty())
+                      arg == "-walletnewaddress" || arg == "-walletinfo" ||
+                      arg == "-walletbalance") && mode.empty())
                 mode = arg;
             else if (mode.empty() && (arg.compare(0, 14, "-walletbackup=") == 0 ||
                      arg.compare(0, 20, "-walletverifybackup=") == 0 ||
@@ -1091,9 +1199,9 @@ int main(int argc, char* argv[])
         RandomInit();
         CryptoContext crypto;
         ECCVerifyHandle verify;
-        // Offline wallet operations use the verified identity and lock,
-        // but do not open or modify either chainstate database.
-        if (mode.compare(0, 7, "-wallet") == 0) {
+        // Key-only wallet operations do not open chainstate. Balance
+        // queries use the same lock but need the full validation context.
+        if (mode.compare(0, 7, "-wallet") == 0 && mode != "-walletbalance") {
             std::cout << AustrabyteWalletFile::Run(root, mode, backupName).write(2) << std::endl;
             return 0;
         }
@@ -1109,6 +1217,10 @@ int main(int argc, char* argv[])
         if (!fs::is_directory(fs::symlink_status(evoPath)))
             throw std::runtime_error("Committed development EvoDB directory missing");
         CEvoDB db(evoPath, 1 << 20, false, false);
+        if (mode == "-walletbalance") {
+            std::cout << OfflineWalletBalance(root, db, fund).write(2) << std::endl;
+            return 0;
+        }
         X::OpenedChainstate opened;
         CValidationState state;
         if (!X::OpenRecoveredChainstate(db, root, fund, GetTime(), REPLAY_LIMIT, opened, state))

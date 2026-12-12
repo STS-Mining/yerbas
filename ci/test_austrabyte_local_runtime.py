@@ -113,6 +113,7 @@ def main():
     mempool_test()
     transaction_relay_test()
     wallet_test()
+    wallet_balance_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -1000,6 +1001,86 @@ def wallet_test():
         assert not list(node.glob(".abyte-wallet-*"))
         assert not list(backups.glob(".abyte-wallet-*"))
     print("AUSTRABYTE_OFFLINE_ENCRYPTED_WALLET=1")
+
+
+def wallet_balance_test():
+    password = "disposable balance test passphrase\n"
+    wrong = "incorrect balance test passphrase\n"
+    fields = {"confirmed_total", "immature_coinbase", "mature_confirmed",
+              "registered_collateral", "mature_registered_collateral",
+              "reserved_confirmed", "reserved_collateral_overlap",
+              "available_confirmed", "pending_incoming", "pending_outgoing",
+              "pending_unspent", "pending_net", "projected_total"}
+
+    with tempfile.TemporaryDirectory(prefix="abyte-balance-", dir="/tmp") as name:
+        node = pathlib.Path(name).resolve() / "node"
+        node.mkdir(mode=0o700)
+        arg = "-datadir=" + str(node)
+        primary = node / "abyte-wallet-v1.dat"
+
+        def balance(tip, height, found, stale):
+            result = json.loads(call(DAEMON, arg, "-walletbalance", input_text=password).stdout)
+            assert result["operation"] == "balance" and result["ticker"] == "ABYTE"
+            assert result["development_only"] and not result["spending_enabled"]
+            assert result["bestblockhash"] == tip and result["blocks"] == height
+            assert result["coinbase_maturity"] == 50
+            assert result["maturity_evaluated_at_height"] == height + 1
+            assert result["balance_source"] == "verified_committed_history_replay"
+            assert result["pending_source"] == "revalidated_saved_snapshot_not_live_mempool"
+            assert result["snapshot_found"] is found and result["snapshot_stale_tip"] is stale
+            assert result["snapshot_transactions_restored"] == 0
+            assert result["snapshot_transactions_confirmed"] == 0
+            assert result["snapshot_transactions_rejected"] == 0
+            assert result["confirmed_outputs"] == result["reserved_outputs"] == result["pending_outputs"] == 0
+            assert result["balances_atoms"] == {field: 0 for field in fields}
+            assert result["balances_abyte"] == {field: "0.00000000" for field in fields}
+            assert password.strip() not in json.dumps(result)
+            return result
+
+        call(DAEMON, arg, "-init")
+        call(DAEMON, arg, "-walletbalance", ok=False, input_text=password)
+        created = json.loads(call(DAEMON, arg, "-walletcreate", input_text=password * 2).stdout)
+        original = primary.read_bytes()
+        assert balance(GENESIS, 0, False, False)["addresses"] == created["addresses"]
+        call(DAEMON, arg, "-walletbalance", ok=False, input_text=wrong)
+        assert primary.read_bytes() == original
+        # Actual valid fixture blocks pay the public OP_TRUE test reward
+        # and development fund, neither of which belongs to this wallet.
+        with running_node(arg):
+            call(DAEMON, arg, "-walletbalance", ok=False, input_text=password)
+            call(CLI, arg, "submitblock", FIRST.hex())
+            call(CLI, arg, "getbalance", ok=False)
+        balance(FIRST_ID, 1, True, False)
+        with running_node(arg, "-nopersistmempool"):
+            second = child(FIRST, b"\x52\x00", 802)
+            call(CLI, arg, "submitblock", second.hex())
+        generations = sorted(p.name for p in node.glob("abyte-coins-*"))
+        balance(SECOND_ID, 2, True, True)
+        # Balance queries never normalize/write the saved snapshot:
+        # a repeated query still sees the old snapshot tip.
+        balance(SECOND_ID, 2, True, True)
+        assert generations == sorted(p.name for p in node.glob("abyte-coins-*"))
+        assert primary.read_bytes() == original
+        # Recover from committed blocks in memory even when the selected
+        # disk coin directory is absent; don't publish another generation.
+        assert generations == ["abyte-coins-0"]
+        selected = node / generations[0]
+        hidden = node / "saved-coins-test"
+        selected.rename(hidden)
+        try:
+            balance(SECOND_ID, 2, True, True)
+            assert not list(node.glob("abyte-coins-*"))
+        finally:
+            hidden.rename(selected)
+        with running_node(arg):
+            info = json.loads(call(CLI, arg, "getmempoolinfo").stdout)
+            assert info["startup_restore"]["snapshot_found"]
+            assert info["startup_restore"]["stale_tip"]
+        balance(SECOND_ID, 2, True, False)
+        checked = json.loads(call(DAEMON, arg, "-check").stdout)
+        assert checked["bestblockhash"] == SECOND_ID and not checked["recovered"]
+        assert primary.read_bytes() == original
+    print("AUSTRABYTE_OFFLINE_WALLET_BALANCE=1")
 
 
 if __name__ == "__main__":

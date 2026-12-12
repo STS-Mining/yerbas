@@ -3,6 +3,7 @@
 #include "consensus/austrabyte_native_startup.h"
 #include "consensus/austrabyte_native_mempool.h"
 #include "wallet/austrabyte_development_wallet.h"
+#include "wallet/austrabyte_development_balances.h"
 #include "key.h"
 #include "test/test_yerbas.h"
 #include "utilstrencodings.h"
@@ -2938,5 +2939,150 @@ BOOST_AUTO_TEST_CASE(development_wallet_authenticated_keystore)
     W::Keys capped(W::MAX_KEYS, keys[0]);
     BOOST_CHECK_THROW(W::AddKey(capped), std::exception);
     std::cout << "AUSTRABYTE_DEVELOPMENT_WALLET_CRYPTO=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(development_wallet_balance_accounting)
+{
+    namespace W = A::DevelopmentWallet;
+    // Synthetic mature funding, never an accepted network or daemon chain.
+    // Real in-memory coin DB provides the same cursor as recovered state.
+    BodyFixture f;
+    W::Keys keys;
+    W::AddKey(keys);
+    W::AddKey(keys);
+    const auto pub = keys[0].GetPubKey();
+    const auto p2pk = GetScriptForRawPubKey(pub);
+    const auto p2pkh = GetScriptForDestination(CTxDestination(keys[1].GetPubKey().GetID()));
+    const auto scripts = W::OwnedScripts(keys);
+    BOOST_CHECK_EQUAL(scripts.size(), 4U);
+    CCoinsViewDB disk(fs::path(), 1 << 20, true, false);
+    CCoinsViewCache cache(&disk);
+    cache.SetBestBlock(f.parentHash);
+    const COutPoint mature(uint256S("b001"), 0), immature(uint256S("b002"), 0),
+        locked(uint256S("b003"), 0), free(uint256S("b004"), 0),
+        foreign(uint256S("b005"), 0), lookalike(uint256S("b006"), 0),
+        lockedSpend(uint256S("b007"), 0);
+    auto put = [&](const COutPoint& point, CAmount amount, const CScript& script,
+                   int height, bool coinbase) {
+        cache.AddCoin(point, Coin(CTxOut(amount, script), height, coinbase), false);
+    };
+    put(mature, 100, p2pk, 1, true); // 50 deep at next height
+    put(immature, 80, p2pkh, 2, true); // 49 deep
+    put(locked, 200, p2pk, 20, false);
+    put(free, 40, p2pkh, 49, false);
+    put(foreign, 70, CScript() << OP_TRUE, 20, false);
+    put(lookalike, 99, CScript() << pub << OP_DROP << OP_TRUE, 20, false);
+    put(lockedSpend, 50, p2pk, 20, false);
+    BOOST_REQUIRE(cache.Flush());
+    const std::set<COutPoint> collateral{locked, lockedSpend};
+    const std::set<uint256> confirmed;
+    X::DevelopmentMempool pool;
+    CValidationState initial;
+    BOOST_REQUIRE(pool.Revalidate(f.params, f.parent, disk, confirmed, initial));
+    W::Balances result;
+    auto calculate = [&](const X::DevelopmentMempool& pending, W::Balances& balances) {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(W::CalculateBalances(f.params, f.parent, disk,
+            pending, scripts, collateral, balances, state), state.GetRejectReason());
+    };
+    calculate(pool, result);
+    BOOST_CHECK_EQUAL(result.confirmed, 470);
+    BOOST_CHECK_EQUAL(result.immature, 80);
+    BOOST_CHECK_EQUAL(result.mature, 390);
+    BOOST_CHECK_EQUAL(result.collateral, 250);
+    BOOST_CHECK_EQUAL(result.matureCollateral, 250);
+    BOOST_CHECK_EQUAL(result.available, 140);
+    BOOST_CHECK_EQUAL(result.confirmedOutputs, 5U);
+    BOOST_CHECK_EQUAL(result.pendingNet, 0);
+    BOOST_CHECK_EQUAL(result.projected, 470);
+    auto sign = [&](CMutableTransaction& tx, const CScript& script,
+                    const CKey& key, CAmount value, bool includePubkey) {
+        std::vector<unsigned char> sig;
+        BOOST_REQUIRE(key.Sign(SignatureHash(script, CTransaction(tx), 0,
+            SIGHASH_ALL, value, SIGVERSION_BASE), sig));
+        sig.push_back(SIGHASH_ALL);
+        tx.vin[0].scriptSig = CScript() << sig;
+        if (includePubkey) tx.vin[0].scriptSig << key.GetPubKey();
+    };
+    auto outgoing = Spend(mature, 60, p2pkh);
+    outgoing.vout.emplace_back(30, CScript() << OP_TRUE);
+    sign(outgoing, p2pk, keys[0], 100, false); // net debit 40, incl. fee 10
+    auto child = Spend(COutPoint(outgoing.GetHash(), 0), 50, p2pk);
+    sign(child, p2pkh, keys[1], 60, true); // change churn: debit 10 fee
+    const auto incoming = Spend(foreign, 65, p2pkh);
+    auto unlockCollateral = Spend(lockedSpend, 45, p2pk);
+    sign(unlockCollateral, p2pk, keys[0], 50, false); // collateral overlap
+    for (const auto& tx : {outgoing, child, incoming, unlockCollateral}) {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(pool.Admit(f.params, f.parent, disk, confirmed,
+            MakeTransactionRef(tx), state), state.GetRejectReason());
+    }
+    calculate(pool, result);
+    BOOST_CHECK_EQUAL(result.confirmed, 470);
+    BOOST_CHECK_EQUAL(result.immature, 80);
+    BOOST_CHECK_EQUAL(result.mature, 390);
+    BOOST_CHECK_EQUAL(result.collateral, 250);
+    BOOST_CHECK_EQUAL(result.reserved, 150);
+    BOOST_CHECK_EQUAL(result.reservedCollateral, 50);
+    BOOST_CHECK_EQUAL(result.reservedOutputs, 2U);
+    BOOST_CHECK_EQUAL(result.available, 40);
+    BOOST_CHECK_EQUAL(result.pendingIncoming, 65);
+    BOOST_CHECK_EQUAL(result.pendingOutgoing, 55);
+    BOOST_CHECK_EQUAL(result.pendingUnspent, 160);
+    BOOST_CHECK_EQUAL(result.pendingOutputs, 3U);
+    BOOST_CHECK_EQUAL(result.pendingNet, 10);
+    BOOST_CHECK_EQUAL(result.projected, 480);
+    BOOST_CHECK(disk.HaveCoin(mature));
+    BOOST_CHECK(disk.HaveCoin(lockedSpend));
+    BOOST_CHECK(!disk.HaveCoin(COutPoint(child.GetHash(), 0)));
+
+    // Saved-pool revalidation, not a restored admission flag. A new
+    // chain context spends a confirmed input; the associated pending
+    // parent and child must disappear, leaving independent credits.
+    CEvoDB db(1 << 20, true, false);
+    BOOST_REQUIRE(db.GetRawDB().Write(D::TipKey(), f.parentHash, true));
+    BOOST_REQUIRE(X::SaveMempool(db, pool));
+    D::DiskEnvelope before, after;
+    BOOST_REQUIRE(db.GetRawDB().Read(X::MempoolKey(), before));
+    BodyFixture next(51);
+    const auto nextHash = uint256S("b008");
+    next.parent.phashBlock = &nextHash;
+    CCoinsViewCache changed(&disk);
+    BOOST_REQUIRE(changed.SpendCoin(mature));
+    changed.SetBestBlock(nextHash);
+    BOOST_REQUIRE(changed.Flush());
+    BOOST_REQUIRE(db.GetRawDB().Write(D::TipKey(), nextHash, true));
+    X::DevelopmentMempool restored;
+    X::MempoolRestore report;
+    CValidationState restoreState;
+    BOOST_REQUIRE(X::LoadMempool(db, next.params, next.parent, disk,
+        confirmed, restored, report, restoreState));
+    BOOST_CHECK(report.found);
+    BOOST_CHECK(report.staleTip);
+    BOOST_CHECK_EQUAL(report.restored, 2U);
+    BOOST_CHECK_EQUAL(report.rejected, 2U);
+    CValidationState stale;
+    BOOST_CHECK(!W::CalculateBalances(next.params, next.parent, disk, pool,
+        scripts, collateral, result, stale));
+    CValidationState updated;
+    BOOST_REQUIRE(W::CalculateBalances(next.params, next.parent, disk, restored,
+        scripts, collateral, result, updated));
+    BOOST_CHECK_EQUAL(result.confirmed, 370);
+    BOOST_CHECK_EQUAL(result.immature, 0); // now spendable at height 52
+    BOOST_CHECK_EQUAL(result.mature, 370);
+    BOOST_CHECK_EQUAL(result.reserved, 50);
+    BOOST_CHECK_EQUAL(result.reservedCollateral, 50);
+    BOOST_CHECK_EQUAL(result.available, 120);
+    BOOST_CHECK_EQUAL(result.pendingIncoming, 65);
+    BOOST_CHECK_EQUAL(result.pendingOutgoing, 5);
+    BOOST_CHECK_EQUAL(result.pendingUnspent, 110);
+    BOOST_CHECK_EQUAL(result.pendingNet, 60);
+    BOOST_CHECK_EQUAL(result.projected, 430);
+    BOOST_REQUIRE(db.GetRawDB().Read(X::MempoolKey(), after));
+    BOOST_CHECK(before.payload == after.payload);
+    BOOST_CHECK(before.digest == after.digest);
+    BOOST_CHECK(disk.HaveCoin(immature));
+    BOOST_CHECK(disk.HaveCoin(foreign));
+    BOOST_CHECK(!disk.HaveCoin(COutPoint(incoming.GetHash(), 0)));
+    std::cout << "AUSTRABYTE_WALLET_BALANCE_ACCOUNTING=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
