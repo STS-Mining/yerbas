@@ -45,6 +45,8 @@ private:
 
 public:
     CEvoDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
+    // Explicit isolated database path for development state and disk tests.
+    CEvoDB(const fs::path& path, size_t nCacheSize, bool fMemory, bool fWipe);
 
     std::unique_ptr<CEvoDBScopedCommitter> BeginTransaction()
     {

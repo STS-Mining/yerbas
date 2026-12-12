@@ -33,7 +33,12 @@ void CEvoDBScopedCommitter::Rollback()
 }
 
 CEvoDB::CEvoDB(size_t nCacheSize, bool fMemory, bool fWipe) :
-    db(fMemory ? "" : (GetDataDir() / "evodb"), nCacheSize, fMemory, fWipe),
+    CEvoDB(fMemory ? fs::path() : (GetDataDir() / "evodb"), nCacheSize, fMemory, fWipe)
+{
+}
+
+CEvoDB::CEvoDB(const fs::path& path, size_t nCacheSize, bool fMemory, bool fWipe) :
+    db(path, nCacheSize, fMemory, fWipe),
     rootBatch(db),
     rootDBTransaction(db, rootBatch),
     curDBTransaction(rootDBTransaction, rootDBTransaction)
