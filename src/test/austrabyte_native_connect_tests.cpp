@@ -2970,7 +2970,8 @@ BOOST_AUTO_TEST_CASE(development_wallet_balance_accounting)
     put(locked, 200, p2pk, 20, false);
     put(free, 40, p2pkh, 49, false);
     put(foreign, 70, CScript() << OP_TRUE, 20, false);
-    put(lookalike, 99, CScript() << pub << OP_DROP << OP_TRUE, 20, false);
+    put(lookalike, 99, CScript() << std::vector<unsigned char>(pub.begin(), pub.end())
+        << OP_DROP << OP_TRUE, 20, false);
     put(lockedSpend, 50, p2pk, 20, false);
     BOOST_REQUIRE(cache.Flush());
     const std::set<COutPoint> collateral{locked, lockedSpend};
@@ -3001,7 +3002,10 @@ BOOST_AUTO_TEST_CASE(development_wallet_balance_accounting)
             SIGHASH_ALL, value, SIGVERSION_BASE), sig));
         sig.push_back(SIGHASH_ALL);
         tx.vin[0].scriptSig = CScript() << sig;
-        if (includePubkey) tx.vin[0].scriptSig << key.GetPubKey();
+        if (includePubkey) {
+            const auto publicKey = key.GetPubKey();
+            tx.vin[0].scriptSig << std::vector<unsigned char>(publicKey.begin(), publicKey.end());
+        }
     };
     auto outgoing = Spend(mature, 60, p2pkh);
     outgoing.vout.emplace_back(30, CScript() << OP_TRUE);
