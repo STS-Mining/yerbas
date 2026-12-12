@@ -52,6 +52,20 @@ could mislabel an upstream-network build. The public shared consensus ABI,
 network parameters, runtime config files and data-directory names are
 unchanged.
 
+## Stage 3b — core include migration
+
+Migrate verified direct configuration-header includes in the platform
+compatibility, byte order, crypto, networking, locked memory, time,
+utility and ZMQ code. Preserve the existing include search form and
+all generated definitions. The legacy header remains available for
+unmigrated source files and optional build configurations.
+
+The headless gate now also logs exact tracked-text references to the
+legacy configuration header and guard, including their locations. This
+inventory is separate from the general branding inventory; a nonzero
+count is expected during migration. The existing strict test-name,
+archive and header-definition checks remain in place.
+
 ## Remaining stages
 
 1. Complete the include migration and remove the generated compatibility header only after a complete tracked-reference audit and build verification. Migrate the remaining package/build identifiers with the inherited executable/package identity separation. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.

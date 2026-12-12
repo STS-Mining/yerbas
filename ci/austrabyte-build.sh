@@ -46,6 +46,20 @@ export PYTHONDONTWRITEBYTECODE=1
 # assets requiring manual review. This is not a claim of complete rebranding.
 run branding-inventory python3 ci/audit_austrabyte_branding.py
 grep -Fq 'AUSTRABYTE_BRANDING_INVENTORY=1' "$logs/branding-inventory.log"
+# Exact remaining header references, including build rules, comments and
+# optional platform sources. This inventory is deliberately nonzero during
+# the compatibility transition; a failed git grep must not look like zero.
+if git grep -I -n -i -E 'yerbas-config\.h|YERBAS_CONFIG_H' -- . ':(exclude)ci/austrabyte-build.sh' > "$logs/branding-config-references.log"; then
+    cat "$logs/branding-config-references.log"
+else
+    rc=$?
+    if [[ "$rc" -ne 1 ]]; then
+        echo 'Configuration header reference inventory failed' >&2
+        exit "$rc"
+    fi
+fi
+printf 'AUSTRABYTE_CONFIG_REFERENCE_LINES=%s\n' "$(wc -l < "$logs/branding-config-references.log")"
+printf 'AUSTRABYTE_CONFIG_REFERENCE_INVENTORY=1\n' | tee -a "$logs/branding-config-references.log"
 # CI requires ccache; local builds still use configure's automatic detection.
 ccache_args=()
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
