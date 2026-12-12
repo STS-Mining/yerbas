@@ -133,6 +133,10 @@ The user clarified that miners should continue receiving the smartnode share unt
 
 ABYTE is the approved ticker. The approved names, ports, 8 decimals, minimum relay fee, miner fee allocation, 30-day collateral grace period, unissued absent-smartnode share after reward start, dedicated multisignature development fund and disabled governance subsidy are recorded above. The offline development profile is implemented in [chainparams_austrabyte.h](../src/chainparams_austrabyte.h) and [austrabyte_network.h](../src/consensus/austrabyte_network.h); see [network implementation record](austrabyte-network.md). Its development magic and address/key version bytes are implementation defaults, not approved public-chain identifiers. Asset activation remains deferred until validation. The network is not selectable from the daemon or CLI. No actual fund keys or addresses have been created, no ports opened, and no repository renamed.
 
+## Coinbase output enforcement implementation
+
+The shared [coinbase builder and validator](austrabyte-coinbase.md) is implemented offline. Five standalone test cases and 3,949 assertions passed with UBSan. The proposed development format uses one miner output followed by exact positive burn (OP_RETURN), development P2SH and smartnode outputs. It preserves launch rewards until the first positive eligible smartnode payout and leaves a later absent share unissued. The real fund script, operator payout handling, native build, candidate-chain history/eligibility and runtime integration are still outstanding. The existing Yerbas runtime is unchanged.
+
 ## Open design choices
 
 | Area | Decisions still needed |

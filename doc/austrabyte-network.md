@@ -62,6 +62,10 @@ g++ -std=c++11 -Wall -Wextra -Werror -pedantic -O0 -g0 -fsanitize=undefined -fno
 
 The native suite is registered but the full node has not been built. Real candidate-chain eligibility and activation history, reorgs, and actual coinbase validation remain outstanding.
 
+## Coinbase implementation progress
+
+The shared coinbase output builder and validator are now implemented and tested offline, with exact destination scripts and amounts, fee separation, overflow checks and fail-closed reward-start inputs. A native transaction adapter and additional native regression tests are registered but not yet compiled. See [coinbase validation](austrabyte-coinbase.md).
+
 ## Next implementation gate
 
-Implement a shared deterministic coinbase builder and validator with candidate-chain smartnode selection, exact burn script, explicit test-only fund script, native amount checks, 50-block maturity, and approved fee separation. Verify malformed and reorg boundary cases, prevent inherited extra issuance, and ensure every live chain entry point uses independent data/config/network settings. Only then register an explicitly opt-in isolated development network and build/test two nodes. Do not introduce public signing keys or publish a runnable release before review.
+Integrate the shared deterministic coinbase builder/validator with authenticated candidate-chain smartnode selection, durable reward-start history, explicit test-only fund script, native amount checks, 50-block maturity, and approved fee separation. Verify malformed and reorg boundary cases, prevent inherited extra issuance, and ensure every live chain entry point uses independent data/config/network settings. Only then register an explicitly opt-in isolated development network and build/test two nodes. Do not introduce public signing keys or publish a runnable release before review.

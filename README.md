@@ -12,6 +12,8 @@ See the [project identity and decisions](doc/project-identity.md) for the confir
 
 The approved ticker is **ABYTE**. The offline [development network profile](doc/austrabyte-network.md) now binds the verified genesis, development-only magic and address prefixes to a separate parameter fixture. The approved ports and fee policies are recorded; the daemon/CLI names and live chain selection have not yet been implemented.
 
+The shared [coinbase output builder and validator](doc/austrabyte-coinbase.md) now has passing standalone security-oriented regression tests. Its native transaction adapter is written but the full node and native tests remain unbuilt. No live validation path is changed.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).
