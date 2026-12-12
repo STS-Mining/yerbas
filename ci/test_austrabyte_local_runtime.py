@@ -114,6 +114,7 @@ def main():
     transaction_relay_test()
     wallet_test()
     wallet_balance_test()
+    wallet_signing_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -1081,6 +1082,50 @@ def wallet_balance_test():
         assert checked["bestblockhash"] == SECOND_ID and not checked["recovered"]
         assert primary.read_bytes() == original
     print("AUSTRABYTE_OFFLINE_WALLET_BALANCE=1")
+
+
+def wallet_signing_test():
+    password = "disposable signing test passphrase\n"
+    wrong = "incorrect signing test passphrase\n"
+
+    with tempfile.TemporaryDirectory(prefix="abyte-sign-", dir="/tmp") as name:
+        node = pathlib.Path(name).resolve() / "node"
+        node.mkdir(mode=0o700)
+        arg = "-datadir=" + str(node)
+        call(DAEMON, arg, "-init")
+        created = json.loads(call(DAEMON, arg, "-walletcreate", input_text=password * 2).stdout)
+        address = created["latest_address"]
+        primary = node / "abyte-wallet-v1.dat"
+        original = primary.read_bytes()
+
+        def reject(option, error, secret=password):
+            result = call(DAEMON, arg, option, ok=False, input_text=secret)
+            assert error in result.stderr, result.stderr
+            assert not result.stdout.strip()
+            assert password.strip() not in result.stderr
+
+        for invalid in ("", "0", "1.000000001", "-1", "1e3", "8400000001"):
+            reject(f"-walletsign={address},{invalid}", "Invalid development recipient or amount")
+        reject("-walletsign=invalid,1", "Invalid development recipient or amount")
+        reject(f"-walletsign={address},1,2", "Use -walletsign=ADDRESS,AMOUNT")
+        reject(f"-walletsign={address},1", "Wallet authentication failed", wrong)
+        reject(f"-walletsign={address},1", "Insufficient available confirmed funds")
+        with running_node(arg):
+            reject(f"-walletsign={address},1", "already in use")
+            call(CLI, arg, "sendtoaddress", ok=False)
+            call(CLI, arg, "submitblock", FIRST.hex())
+            assert json.loads(call(CLI, arg, "getmempoolinfo").stdout)["size"] == 0
+        reject(f"-walletsign={address},1", "Insufficient available confirmed funds")
+        result = json.loads(call(DAEMON, arg, "-walletbalance", input_text=password).stdout)
+        assert result["bestblockhash"] == FIRST_ID
+        assert result["snapshot_found"] and not result["snapshot_stale_tip"]
+        assert result["snapshot_transactions_restored"] == 0
+        assert result["balances_atoms"]["available_confirmed"] == 0
+        assert primary.read_bytes() == original
+        assert sorted(p.name for p in node.glob("abyte-coins-*")) == ["abyte-coins-0"]
+        with running_node(arg):
+            assert json.loads(call(CLI, arg, "getmempoolinfo").stdout)["size"] == 0
+    print("AUSTRABYTE_OFFLINE_WALLET_SIGNING_RUNTIME=1")
 
 
 if __name__ == "__main__":

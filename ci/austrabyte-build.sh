@@ -102,6 +102,7 @@ grep -Fq 'AUSTRABYTE_LOOPBACK_TRANSACTION_RELAY=1' "$logs/standalone-local-runti
 grep -Fq 'AUSTRABYTE_PERSISTENT_MEMPOOL_RUNTIME=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_OFFLINE_ENCRYPTED_WALLET=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_OFFLINE_WALLET_BALANCE=1' "$logs/standalone-local-runtime.log"
+grep -Fq 'AUSTRABYTE_OFFLINE_WALLET_SIGNING_RUNTIME=1' "$logs/standalone-local-runtime.log"
 # One explicit mining smoke run, separate from the fast regression suite.
 # Once its verified nonce is captured, replace the search with a fixed fixture.
 if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then

@@ -603,3 +603,63 @@ wallet and saved pool. Nonzero funded wallet balances on a longer
 running development chain remain to be tested. No signing/spending
 RPC, seed wallet, production audit or public network activation.
 Consensus and reward settings are unchanged.
+
+
+## Offline development transaction creation and signing
+
+The stopped development node can construct one signed ordinary native
+transaction without submitting or broadcasting it:
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-a -walletsign=DEVELOPMENT_ADDRESS,1.25000000
+```
+
+Replace DEVELOPMENT_ADDRESS with an actual canonical AustraByte
+development P2PKH address. The amount is positive ABYTE with at most
+eight decimal places, parsed exactly to atoms. The passphrase is read
+through the existing private input mechanism, never argv. The command
+requires the same private datadir identity/exclusive lock and verified
+committed history replay as the balance command. Saved pending
+transactions are revalidated in memory. Only mature, confirmed P2PK
+or P2PKH outputs owned by the wallet are considered. Registered
+smartnode collateral and confirmed outputs consumed by revalidated
+saved pending transactions are excluded; pending change is not selected.
+
+Selection is deterministic, largest amounts first, ties by outpoint,
+up to 32 inputs; only the best bounded candidates are retained.
+The temporary wallet fee policy uses the approved profile minimum
+relay fee of 0.01 ABYTE per 1000 bytes, applied to a conservative
+upper bound of 80 + 150 * input_count bytes, rounded up to atoms.
+The fee is fixed before signing and the actual encoded size checked
+against that bound. The conservative estimate can overpay compared
+to the actual serialized size; there is no dynamic fee estimation.
+The recipient gets the exact requested amount, any positive change
+goes to the first already backed-up wallet key's P2PKH address.
+No dust is donated and no new key is generated. This change-address
+reuse is a temporary privacy limitation; dust/standardness policy
+and HD change derivation are still outstanding.
+
+All inputs are signed with SIGHASH_ALL, compressed pubkeys where
+required, and the exact serialized signed transaction is decoded and
+validated by the native admission path in a disposable copy of the
+revalidated pool. The checked fee must match the computed fee.
+The result includes transaction ID, signed hex, selected input IDs,
+recipient/change, exact amounts, fee, active tip and saved snapshot
+status. No mempool publication, UTXO mutation, wallet mutation,
+automatic broadcast or persistent input reservation occurs.
+Signed hex authorizes a spend of the selected development outputs;
+handle it carefully. Repeated signing may select the same inputs.
+A saved snapshot is not a live network pool. Revalidate before any
+explicit later local-only submission. There is no online wallet RPC,
+public network, or real-value spending support.
+
+Native tests use disposable synthetic mature signed inputs to verify
+both script types, deterministic selection/tie order, exclusion of
+immature/locked/reserved/foreign outputs, fees, exact change, no-change,
+invalid addresses/amounts, independent validation, input limit and
+unchanged pool/coins. Process tests check refusal without mature
+owned funds, password and datadir lock, strict command arguments,
+and unchanged saved wallet/pool on an actual validated development
+chain. Positive funded process signing remains outstanding until
+a longer real-development-PoW funding fixture exists. No consensus
+or reward rules are changed.

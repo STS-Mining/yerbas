@@ -4,6 +4,7 @@
 #include "consensus/austrabyte_native_mempool.h"
 #include "wallet/austrabyte_development_wallet.h"
 #include "wallet/austrabyte_development_balances.h"
+#include "wallet/austrabyte_development_signing.h"
 #include "key.h"
 #include "test/test_yerbas.h"
 #include "utilstrencodings.h"
@@ -3088,5 +3089,172 @@ BOOST_AUTO_TEST_CASE(development_wallet_balance_accounting)
     BOOST_CHECK(disk.HaveCoin(foreign));
     BOOST_CHECK(!disk.HaveCoin(COutPoint(incoming.GetHash(), 0)));
     std::cout << "AUSTRABYTE_WALLET_BALANCE_ACCOUNTING=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(development_wallet_offline_signing)
+{
+    namespace W = A::DevelopmentWallet;
+    // Synthetic owned funding; no real-value keys, public network or
+    // bypass of the running daemon's block validation.
+    CAmount amount = 0;
+    BOOST_CHECK(W::ParsePaymentAmount("0.00000001", amount));
+    BOOST_CHECK_EQUAL(amount, 1);
+    BOOST_CHECK(W::ParsePaymentAmount("12.34567890", amount));
+    BOOST_CHECK_EQUAL(amount, 1234567890);
+    BOOST_CHECK(W::ParsePaymentAmount("8400000000", amount));
+    BOOST_CHECK_EQUAL(amount, A::MAX_GROSS_ISSUANCE);
+    for (const auto* invalid : {"", "0", "0.00000000", "-1", "+1", "1e2", " 1",
+            "1 ", "01", ".1", "1.", "1.000000001", "1.2.3",
+            "8400000000.00000001", "8400000001", "9999999999999999999"}) {
+        BOOST_CHECK(!W::ParsePaymentAmount(invalid, amount));
+        BOOST_CHECK_EQUAL(amount, 0);
+    }
+
+    BodyFixture f;
+    W::Keys keys;
+    W::AddKey(keys);
+    W::AddKey(keys);
+    CKey recipient;
+    recipient.MakeNewKey(true);
+    const auto address = W::Address(recipient.GetPubKey());
+    CScript destination;
+    BOOST_REQUIRE(W::DestinationScript(address, destination));
+    BOOST_CHECK(destination == GetScriptForDestination(CTxDestination(recipient.GetPubKey().GetID())));
+    BOOST_CHECK(!W::DestinationScript(" " + address, destination));
+    const auto id = recipient.GetPubKey().GetID();
+    W::Bytes foreignAddress{static_cast<unsigned char>(A::Network::PUBKEY_PREFIX + 1)};
+    foreignAddress.insert(foreignAddress.end(), id.begin(), id.end());
+    const auto wrongNetwork = EncodeBase58Check(foreignAddress);
+    BOOST_CHECK(!W::DestinationScript(wrongNetwork, destination));
+    BOOST_REQUIRE(W::DestinationScript(address, destination));
+
+    const auto pub = keys[0].GetPubKey();
+    const auto p2pk = GetScriptForRawPubKey(pub);
+    const auto p2pkh = GetScriptForDestination(CTxDestination(keys[1].GetPubKey().GetID()));
+    const auto changeScript = GetScriptForDestination(CTxDestination(pub.GetID()));
+    CCoinsViewDB disk(fs::path(), 1 << 20, true, false);
+    CCoinsViewCache cache(&disk);
+    const COutPoint first(uint256S("c001"), 0), second(uint256S("c002"), 0),
+        immature(uint256S("c003"), 0), locked(uint256S("c004"), 0),
+        reserved(uint256S("c005"), 0), foreign(uint256S("c006"), 0),
+        lookalike(uint256S("c007"), 0);
+    cache.SetBestBlock(f.parentHash);
+    auto put = [&](const COutPoint& point, CAmount value, const CScript& script,
+                   int height, bool cb) {
+        cache.AddCoin(point, Coin(CTxOut(value, script), height, cb), false);
+    };
+    put(first, 3 * A::COIN, p2pk, 1, true);
+    put(second, 2 * A::COIN, p2pkh, 20, false);
+    put(immature, 100 * A::COIN, p2pk, 2, true);
+    put(locked, 100 * A::COIN, p2pkh, 20, false);
+    put(reserved, 50 * A::COIN, p2pk, 20, false);
+    put(foreign, 100 * A::COIN, CScript() << OP_TRUE, 20, false);
+    put(lookalike, 100 * A::COIN,
+        CScript() << std::vector<unsigned char>(pub.begin(), pub.end()) << OP_DROP << OP_TRUE,
+        20, false);
+    BOOST_REQUIRE(cache.Flush());
+    std::set<COutPoint> collateral{locked};
+    const std::set<uint256> confirmed;
+    X::DevelopmentMempool pool;
+    CValidationState initial;
+    BOOST_REQUIRE(pool.Revalidate(f.params, f.parent, disk, confirmed, initial));
+    auto reserve = Spend(reserved, 49 * A::COIN, CScript() << OP_TRUE);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(keys[0].Sign(SignatureHash(p2pk, CTransaction(reserve), 0,
+        SIGHASH_ALL, 50 * A::COIN, SIGVERSION_BASE), sig));
+    sig.push_back(SIGHASH_ALL);
+    reserve.vin[0].scriptSig = CScript() << sig;
+    CValidationState reservedState;
+    BOOST_REQUIRE_MESSAGE(pool.Admit(f.params, f.parent, disk, confirmed,
+        MakeTransactionRef(reserve), reservedState), reservedState.GetRejectReason());
+    const auto original = pool.ExportTransactions();
+    W::SigningResult payment;
+    auto sign = [&](const std::string& to, CAmount value, W::SigningResult& result) {
+        CValidationState state;
+        return W::CreateSignedPayment(f.params, f.parent, disk, pool,
+            confirmed, collateral, keys, to, value, result, state);
+    };
+    BOOST_REQUIRE(sign(address, 4 * A::COIN, payment));
+    BOOST_REQUIRE(payment.transaction);
+    BOOST_CHECK_EQUAL(payment.amount, 4 * A::COIN);
+    BOOST_CHECK_EQUAL(payment.inputTotal, 5 * A::COIN);
+    BOOST_CHECK_EQUAL(payment.fee, 380000);
+    BOOST_CHECK_EQUAL(payment.change, A::COIN - 380000);
+    BOOST_CHECK_EQUAL(payment.changeAddress, W::Address(pub));
+    const auto retained = payment.transaction;
+    const auto& tx = *retained;
+    BOOST_REQUIRE_EQUAL(tx.vin.size(), 2U);
+    BOOST_REQUIRE_EQUAL(tx.vout.size(), 2U);
+    BOOST_CHECK(tx.vin[0].prevout == first);
+    BOOST_CHECK(tx.vin[1].prevout == second);
+    BOOST_CHECK_EQUAL(tx.vout[0].nValue, 4 * A::COIN);
+    BOOST_CHECK(tx.vout[0].scriptPubKey == destination);
+    BOOST_CHECK_EQUAL(tx.vout[1].nValue, payment.change);
+    BOOST_CHECK(tx.vout[1].scriptPubKey == changeScript);
+    BOOST_CHECK_EQUAL(tx.nLockTime, 0U);
+    BOOST_CHECK_EQUAL(tx.nType, TRANSACTION_NORMAL);
+    BOOST_CHECK_EQUAL(tx.nVersion, 2);
+    const auto raw = X::EncodePendingTransaction(tx);
+    BOOST_CHECK(raw.size() / 2 <= 380U);
+    BOOST_CHECK(X::DecodePendingTransaction(raw)->GetHash() == tx.GetHash());
+    auto scratch = pool;
+    CValidationState verified;
+    BOOST_REQUIRE(scratch.Admit(f.params, f.parent, disk, confirmed,
+        X::DecodePendingTransaction(raw), verified));
+    BOOST_CHECK_EQUAL(scratch.Entries().back().fee, payment.fee);
+    auto broken = CMutableTransaction(tx);
+    broken.vin[1].scriptSig.clear();
+    auto rejected = pool;
+    CValidationState badSig;
+    BOOST_CHECK(!rejected.Admit(f.params, f.parent, disk, confirmed,
+        MakeTransactionRef(broken), badSig));
+    BOOST_CHECK(rejected.ExportTransactions() == original);
+    W::SigningResult exact;
+    BOOST_REQUIRE(sign(address, 3 * A::COIN - W::SigningFee(1), exact));
+    BOOST_CHECK_EQUAL(exact.transaction->vin.size(), 1U);
+    BOOST_CHECK_EQUAL(exact.transaction->vout.size(), 1U);
+    BOOST_CHECK_EQUAL(exact.change, 0);
+    BOOST_CHECK(exact.changeAddress.empty());
+    BOOST_CHECK_EQUAL(exact.fee, 230000);
+    BOOST_CHECK(!sign(address, 5 * A::COIN, payment)); // no fee funds
+    BOOST_CHECK(!payment.transaction);
+    BOOST_CHECK(!sign(address, 6 * A::COIN, payment)); // excluded coins
+    BOOST_CHECK(!sign(wrongNetwork, A::COIN, payment));
+    BOOST_CHECK(!sign(address, 0, payment));
+    BOOST_CHECK(!sign(address, -1, payment));
+    BOOST_CHECK(pool.ExportTransactions() == original);
+    BOOST_CHECK(disk.HaveCoin(first));
+    BOOST_CHECK(disk.HaveCoin(second));
+    BOOST_CHECK(disk.HaveCoin(immature));
+    BOOST_CHECK(disk.HaveCoin(locked));
+    BOOST_CHECK(disk.HaveCoin(reserved));
+    BOOST_CHECK(!disk.HaveCoin(COutPoint(tx.GetHash(), 0)));
+
+    // At equal values the tie breaker is independent of insertion order.
+    // Force more eligible inputs than the selection cap and verify that
+    // a payment requiring a 33rd input is refused.
+    CCoinsViewDB many(fs::path(), 1 << 20, true, false);
+    CCoinsViewCache more(&many);
+    more.SetBestBlock(f.parentHash);
+    const auto group = uint256S("c008");
+    for (size_t i = W::MAX_SIGNING_INPUTS + 1; i > 0; --i)
+        more.AddCoin(COutPoint(group, i - 1), Coin(CTxOut(A::COIN, p2pk), 20, false), false);
+    BOOST_REQUIRE(more.Flush());
+    X::DevelopmentMempool empty;
+    CValidationState emptyState;
+    BOOST_REQUIRE(empty.Revalidate(f.params, f.parent, many, confirmed, emptyState));
+    W::SigningResult tied;
+    CValidationState tiedState;
+    BOOST_REQUIRE(W::CreateSignedPayment(f.params, f.parent, many, empty,
+        confirmed, {}, keys, address, A::COIN, tied, tiedState));
+    BOOST_REQUIRE_EQUAL(tied.transaction->vin.size(), 2U);
+    BOOST_CHECK(tied.transaction->vin[0].prevout == COutPoint(group, 0));
+    BOOST_CHECK(tied.transaction->vin[1].prevout == COutPoint(group, 1));
+    CValidationState capped;
+    BOOST_CHECK(!W::CreateSignedPayment(f.params, f.parent, many, empty,
+        confirmed, {}, keys, address, W::MAX_SIGNING_INPUTS * A::COIN,
+        tied, capped));
+    BOOST_CHECK(!tied.transaction);
+    BOOST_CHECK(empty.Entries().empty());
+    std::cout << "AUSTRABYTE_WALLET_OFFLINE_SIGNING=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()

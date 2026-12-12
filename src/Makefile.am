@@ -167,6 +167,7 @@ BITCOIN_CORE_H = \
   consensus/austrabyte_native_mempool.h \
   wallet/austrabyte_development_wallet.h \
   wallet/austrabyte_development_balances.h \
+  wallet/austrabyte_development_signing.h \
   consensus/austrabyte_native_startup.h \
   consensus/austrabyte_genesis.h \
   consensus/austrabyte_network.h \
