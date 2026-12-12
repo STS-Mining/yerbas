@@ -11,6 +11,7 @@
 #include "smartnode/smartnode-collaterals.h"
 #include <map>
 #include <string>
+#include <vector>
 
 namespace Consensus {
 
@@ -129,6 +130,8 @@ struct AssetsRewardShare {
 struct Params {
     // Only the offline AustraByte profile sets this. Not a user/config option.
     bool fAustraByteMonetaryRules{false};
+    // Pinned canonical 2-of-3 redeem script. Empty until the actual fund is approved.
+    std::vector<unsigned char> austrabyteFundRedeemScript;
     // Fixed-height regression fixture; public networks leave this at -1.
     // Public activation uses the first signed record instead.
     int nLLMQRecoveryHeight{-1};
