@@ -127,6 +127,38 @@ the conventionally named directory, unchanged legacy sentinel files and
 ignored configuration-file names. No inherited runtime default, service,
 wallet or network setting is modified.
 
+## Verified directory and benchmark checkpoint
+
+[Build #48](https://github.com/STS-Mining/yerbas/actions/runs/48977983759)
+at `818b30da06d044e541dcd3c7c8e5dd114558d2b3` passed all 404 executed
+native cases, including 77 mandatory AustraByte cases / 13,864 assertions.
+The downloaded XML evidence was checked with the committed report verifier.
+Three pre-existing disabled native cases remain disabled; no required case
+was skipped. The private directory identity, benchmark compilation,
+archive/header/package identity, wallet and local runtime gates passed.
+Both caches restored; compiler hits were 454/479 (94.78%). No Node.js 20
+action deprecation warning was present. This verifies the headless stage,
+not the Qt wallet, distribution archive or release installers.
+
+## Stage 4b — private RPC display identity and errors
+
+Private chain information and opt-in read-only wallet replies identify
+the application as `AustraByte Development`, with `austrabyte-dev` and
+`ABYTE` retained as the chain and ticker. Local socket errors carry the
+application name; the CLI retains its `austrabyte-cli:` diagnostic prefix.
+The existing error-string envelope and scalar/array result types remain
+unchanged. Display branding never replaces transport version strings,
+the stored identity, genesis bytes, consensus rejection codes or hashes.
+
+A required runtime regression inspects real same-user UNIX socket replies
+and CLI errors for disabled mining/spending, unauthenticated wallet access
+and malformed blocks. It verifies unchanged chain state and continued
+operation after every rejection. Existing read-only wallet tests verify
+the added application/chain/ticker fields. This revision requires its own
+successful build; the build #48 result does not verify these new changes.
+Inherited HTTP RPC remains explicitly attached to the inherited runtime;
+its addresses, currency and examples must not be mislabeled as AustraByte.
+
 ## Remaining stages
 
 1. Verify the private directory identity regression and benchmark build. Verify optional Qt and packaging builds separately. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.

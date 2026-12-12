@@ -91,6 +91,7 @@ UniValue Info(const X::OpenedChainstate& opened, bool walletReadOnly = false)
     UniValue result(UniValue::VOBJ);
     result.push_back(Pair("chain", A::Network::DEVELOPMENT_ID));
     result.push_back(Pair("ticker", A::Network::TICKER));
+    result.push_back(Pair("application", L::APPLICATION));
     result.push_back(Pair("development_only", true));
     result.push_back(Pair("networkactive", false));
     result.push_back(Pair("local_peer_sync", true));
@@ -523,6 +524,8 @@ UniValue LiveWalletBalance(const ReadOnlyWallet& wallet, CEvoDB& db,
             collateral, balances, state) || !X::CommittedMempoolContext(db, hash))
         throw std::runtime_error("Development wallet live balance failed: " + state.GetRejectReason());
     UniValue result = wallet.metadata;
+    result.push_back(Pair("application", L::APPLICATION));
+    result.push_back(Pair("chain", A::Network::DEVELOPMENT_ID));
     result.push_back(Pair("ticker", A::Network::TICKER));
     result.push_back(Pair("watch_only", true));
     result.push_back(Pair("private_keys_loaded", false));
@@ -1283,7 +1286,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                     response.push_back(Pair("result", result));
                 }
             } catch (const std::exception& e) {
-                response.push_back(Pair("error", std::string(e.what())));
+                response.push_back(Pair("error", std::string(L::APPLICATION) + ": " + e.what()));
             }
             L::SendAll(client.Get(), response.write() + "\n");
         } catch (const std::exception&) {

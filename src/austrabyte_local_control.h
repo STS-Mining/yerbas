@@ -18,6 +18,8 @@
 #include <unistd.h>
 
 namespace AustrabyteLocal {
+// Display identity only; never use it as a chain or transport identifier.
+constexpr char APPLICATION[] = "AustraByte Development";
 constexpr char IDENTITY[] = "AustraByte isolated development v1\n";
 constexpr char IDENTITY_FILE[] = "abyte-development.identity";
 constexpr char LOCK_FILE[] = "abyte-development.lock";

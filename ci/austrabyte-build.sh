@@ -211,6 +211,7 @@ run native-all-verify python3 ci/verify_austrabyte_report.py "$logs/native-all.x
 run standalone-local-runtime python3 ci/test_austrabyte_local_runtime.py
 grep -Fq 'AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_DIRECTORY_IDENTITY=1' "$logs/standalone-local-runtime.log"
+grep -Fq 'AUSTRABYTE_RPC_IDENTITY=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_PRIVATE_PROCESS_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_LOOPBACK_AUTO_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_INCREMENTAL_MULTI_PEER_SYNC=1' "$logs/standalone-local-runtime.log"

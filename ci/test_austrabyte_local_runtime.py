@@ -30,6 +30,7 @@ def call(binary, *args, ok=True, input_text=None, env=None):
 
 
 def verify_info(info):
+    assert info["application"] == "AustraByte Development"
     assert info["chain"] == "austrabyte-dev"
     assert info["ticker"] == "ABYTE"
     assert info["blocks"] == 0
@@ -108,6 +109,7 @@ def main():
         assert not (node / "yerbas.conf").exists()
     print("AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1")
     directory_identity_test()
+    rpc_identity_test()
     peer_sync_test()
     print("AUSTRABYTE_PRIVATE_PROCESS_SYNC=1")
     loopback_sync_test()
@@ -266,6 +268,47 @@ def directory_identity_test():
             assert config.read_bytes() == content
         check_foreign()
     print("AUSTRABYTE_DIRECTORY_IDENTITY=1")
+
+
+def rpc_identity_test():
+    # Inspect the actual same-user socket envelope as well as CLI output.
+    # Display names must never replace the pinned chain/protocol identities.
+    with tempfile.TemporaryDirectory(prefix="abyte-rpc-", dir="/tmp") as name:
+        node = pathlib.Path(name).resolve() / "node"
+        node.mkdir(mode=0o700)
+        arg = "-datadir=" + str(node)
+        verify_info(json.loads(call(DAEMON, arg, "-init").stdout))
+
+        def request(command):
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+                sock.settimeout(5)
+                sock.connect(str(node / "abyte-control.sock"))
+                sock.sendall((command + "\n").encode())
+                with sock.makefile("rb") as stream:
+                    return json.loads(stream.readline())
+
+        with running_node(arg):
+            verify_info(request("getblockchaininfo")["result"])
+            chain = request("getchain")["result"]
+            assert chain["chain"] == "austrabyte-dev" and chain["protocol"] == 1
+            assert chain["genesis"] == GENESIS and chain["blocks"] == []
+            for command, reason in (
+                    ("getblocktemplate", "Unsupported development control command"),
+                    ("sendtoaddress", "Unsupported development control command"),
+                    ("getwalletinfo", "Development read-only wallet RPC requires -walletreadonly"),
+                    ("submitblock invalid", "Invalid or oversized development block encoding")):
+                reply = request(command)
+                assert set(reply) == {"error"}, reply
+                assert reply["error"] == "AustraByte Development: " + reason, reply
+                cli = call(CLI, arg, *command.split(), ok=False)
+                assert not cli.stdout.strip()
+                assert cli.stderr.strip() == "austrabyte-cli: " + reply["error"]
+                verify_info(json.loads(call(CLI, arg, "getblockchaininfo").stdout))
+            assert request("getblockcount") == {"result": 0}
+            assert request("getbestblockhash") == {"result": GENESIS}
+            assert request("getrawmempool") == {"result": []}
+        verify_info(json.loads(call(DAEMON, arg, "-check").stdout))
+    print("AUSTRABYTE_RPC_IDENTITY=1")
 
 
 def peer_sync_test():
@@ -1253,6 +1296,8 @@ def wallet_readonly_rpc_test():
         def check(height, tip, persistent):
             info = rpc("getwalletinfo")
             assert info == rpc("getbalance")
+            assert info["application"] == "AustraByte Development"
+            assert info["chain"] == "austrabyte-dev" and info["ticker"] == "ABYTE"
             assert info["operation"] == "watch_only"
             assert info["development_only"] and info["encrypted"] and info["watch_only"]
             assert not info["spending_enabled"] and not info["private_keys_loaded"]
