@@ -42,6 +42,13 @@ run() {
     "$@" 2>&1 | tee "$logs/$stage.log"
 }
 export PYTHONDONTWRITEBYTECODE=1
+# CI requires ccache; local builds still use configure's automatic detection.
+ccache_args=()
+if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
+    run ccache-version ccache --version
+    run ccache-reset ccache --zero-stats
+    ccache_args+=(--enable-ccache)
+fi
 # The existing dependency build pins its library versions, including BDB.
 host=x86_64-pc-linux-gnu
 run depends make -C depends -j"$jobs" HOST="$host" NO_QT=1 NO_UPNP=1 NO_WALLET= USE_SYSTEM_QT=
@@ -49,8 +56,11 @@ site="$root/depends/$host/share/config.site"
 test -f "$site"
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
-    --with-gui=no --without-miniupnpc --disable-bench --enable-wallet --enable-tests
+    --with-gui=no --without-miniupnpc --disable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
 run build make -j"$jobs"
+if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
+    run ccache-stats ccache --show-stats
+fi
 for binary in src/yerbasd src/yerbas-cli src/test/test_yerbas; do
     test -x "$binary"
 done

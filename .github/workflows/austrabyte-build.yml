@@ -20,6 +20,8 @@ jobs:
     env:
       BUILD_JOBS: '2'
       FALLBACK_DOWNLOAD_PATH: https://bitcoincore.org/depends-sources
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -28,10 +30,48 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential autoconf automake libtool autotools-dev \
-            pkg-config curl ca-certificates python3 python3-venv bsdextrautils cmake zip file
+            pkg-config curl ca-certificates python3 python3-venv bsdextrautils cmake zip file ccache
+      - name: Identify cache scope
+        id: cache-scope
+        env:
+          DEPENDS_RECIPE_HASH: ${{ hashFiles('depends/**', 'ci/build-native-qt.py') }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPENDS_RECIPE_HASH" =~ ^[0-9a-f]{64}$ ]]
+          toolchain=$(
+            {
+              printf '%s\n' "${ImageOS:-unknown}/${ImageVersion:-unknown}" "$GITHUB_WORKSPACE"
+              gcc --version
+              g++ --version
+              ld --version
+              ar --version
+              dpkg-query -W -f='${binary:Package}=${Version}\n' \
+                gcc g++ libc6-dev linux-libc-dev binutils make autoconf automake libtool cmake pkg-config ccache
+            } | sha256sum | cut -d' ' -f1
+          )
+          [[ "$toolchain" =~ ^[0-9a-f]{64}$ ]]
+          printf 'scope=ubuntu24-x86_64-headless-wallet-v1-%s-%s\n' "$toolchain" "$DEPENDS_RECIPE_HASH" >> "$GITHUB_OUTPUT"
+          printf 'CCACHE_DIR=%s/austrabyte-ccache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Cache pinned dependency sources and packages
+        id: depends-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            depends/sources
+            depends/built
+          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}
+      - name: Cache compiler objects
+        id: compiler-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/austrabyte-ccache
+          key: austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-
       - name: Build headless node and run native unit tests
         env:
           AUSTRA_BUILD_LOG_DIR: ${{ runner.temp }}/austrabyte-build-logs
+          AUSTRA_REQUIRE_CCACHE: '1'
         run: bash ci/austrabyte-build.sh
       - name: Upload build logs and test reports only
         if: always()
