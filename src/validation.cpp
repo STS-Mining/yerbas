@@ -16,6 +16,7 @@
 #include "checkqueue.h"
 #include "consensus/consensus.h"
 #include "consensus/austrabyte_native_money.h"
+#include "consensus/austrabyte_native_payments.h"
 #include "consensus/merkle.h"
 #include "consensus/tx_verify.h"
 #include "consensus/validation.h"
@@ -2242,13 +2243,70 @@ static int64_t nTimeIndex = 0;
 static int64_t nTimeCallbacks = 0;
 static int64_t nTimeTotal = 0;
 
+namespace AustrabyteConsensus {
+namespace Payments {
+
+bool CheckCandidatePayments(const Consensus::Params& params, const ParentContext& parent,
+                            const CBlock& block, CAmount fees, CAmount specialFees,
+                            Smartnodes::ValidatedReward& reward, CValidationState& state)
+{
+    reward = {};
+    if (!parent.Ready() || parent.Record().height >= std::numeric_limits<int>::max())
+        return state.Error("AustraByte parent reward context unavailable");
+    const int height = static_cast<int>(parent.Record().height + 1);
+    if (Smartnodes::HashBytes(block.hashPrevBlock) != parent.Record().block)
+        return state.Error("AustraByte candidate does not extend supplied parent context");
+    if (!CheckMandatory(params, block, height, state)) return false;
+
+    // Bind the returned history record to the actual transactions, not an
+    // unverified header supplied alongside a different coinbase.
+    for (const auto& tx : block.vtx) {
+        if (!tx) return state.DoS(100, false, REJECT_INVALID, "bad-abyte-null-transaction");
+    }
+    bool mutated = false;
+    if (BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-reward-merkle");
+
+    Coinbase::Script fund;
+    if (!ResolveFund(params, fund)) return state.Error("AustraByte fund script not pinned or invalid");
+    const auto& tx = *block.vtx[0];
+    // Distinguish an unresolved local context or invalid fee accounting
+    // from an invalid payment. Do not mark the former as a bad peer block.
+    Smartnodes::Prepared prepared{};
+    if (Smartnodes::Prepare(parent.Record(), parent.Snapshot(), fees, specialFees, fund,
+                            Coinbase::ScriptBytes(tx.vout[0].scriptPubKey), prepared) != Smartnodes::Error::Ok)
+        return state.Error("AustraByte candidate reward context invalid");
+
+    std::vector<Coinbase::Output> outputs;
+    for (const auto& out : tx.vout)
+        outputs.push_back({out.nValue, Coinbase::ScriptBytes(out.scriptPubKey)});
+
+    Smartnodes::ValidatedReward verified{};
+    const auto err = Smartnodes::ValidateChild(parent.Record(), parent.Snapshot(),
+                        Smartnodes::HashBytes(block.GetHash()), fees, specialFees, fund, outputs, verified);
+    if (err == Smartnodes::Error::BadReward || err == Smartnodes::Error::BadChild)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-candidate-reward");
+    if (err != Smartnodes::Error::Ok || !Smartnodes::Extends(parent.Record(), verified.record))
+        return state.Error("AustraByte candidate reward context inconsistent");
+    reward = std::move(verified);
+    // Only reward validation is complete. The caller must still perform ALL
+    // block/transaction checks before staging this record in the block txn.
+    return true;
+}
+
+} // namespace Payments
+} // namespace AustrabyteConsensus
+
 bool CheckBlockFounderPayment(const CBlock& block, CValidationState& state,
                              const Consensus::Params& consensusParams, int blockHeight)
 {
-    // The old founder payment test is not a valid ABYTE reward check.
-    // Until the full candidate-state coinbase path is wired, fail closed.
-    if (consensusParams.fAustraByteMonetaryRules)
+    // Apply known-height mandatory ABYTE outputs instead of the legacy
+    // founder test. Passing this precheck does not enable block connection.
+    if (consensusParams.fAustraByteMonetaryRules) {
+        if (!AustrabyteConsensus::Payments::CheckMandatory(consensusParams, block, blockHeight, state))
+            return false;
         return state.Error("AustraByte block reward integration is disabled");
+    }
     // Preserve the historical previous-height subsidy/payment convention.
     // This check must not be cached by CBlock::fChecked: compact reconstruction
     // and out-of-order delivery do not yet know the block's chain height.

@@ -12,6 +12,7 @@
 #include "chainparams.h"
 #include "coins.h"
 #include "consensus/consensus.h"
+#include "consensus/austrabyte_native_payments.h"
 #include "consensus/tx_verify.h"
 #include "consensus/merkle.h"
 #include "consensus/validation.h"
@@ -126,6 +127,42 @@ void BlockAssembler::resetBlock()
     nFees = 0;
     nSpecialTxFees = 0;
 }
+
+namespace AustrabyteConsensus {
+namespace Payments {
+
+bool BuildCandidateCoinbase(const Consensus::Params& params, const ParentContext& parent,
+                            CAmount fees, CAmount specialFees, const CScript& miner,
+                            CMutableTransaction& tx, CValidationState& state)
+{
+    if (!parent.Ready() || parent.Record().height >= std::numeric_limits<int>::max())
+        return state.Error("AustraByte parent reward context unavailable");
+    Coinbase::Script fund;
+    if (!ResolveFund(params, fund))
+        return state.Error("AustraByte fund script not pinned or invalid");
+    Smartnodes::Prepared prepared{};
+    if (miner.size() > Coinbase::MAX_MINER_SCRIPT ||
+        Smartnodes::Prepare(parent.Record(), parent.Snapshot(), fees, specialFees, fund,
+                            Coinbase::ScriptBytes(miner), prepared) != Smartnodes::Error::Ok)
+        return state.Error("AustraByte candidate reward preparation failed");
+
+    CMutableTransaction cb;
+    cb.nVersion = 1;
+    cb.nType = TRANSACTION_NORMAL;
+    cb.nLockTime = 0;
+    cb.vin.resize(1);
+    cb.vin[0].prevout.SetNull();
+    cb.vin[0].scriptSig = CScript() << static_cast<int>(prepared.context.height) << OP_0;
+    Coinbase::History next = Coinbase::History::Unresolved;
+    if (Coinbase::BuildNative(prepared.context, miner, cb, next) != Coinbase::Error::Ok ||
+        next != prepared.plan.next)
+        return state.Error("AustraByte native coinbase construction failed");
+    tx = std::move(cb);
+    return true;
+}
+
+} // namespace Payments
+} // namespace AustrabyteConsensus
 
 std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn)
 {
