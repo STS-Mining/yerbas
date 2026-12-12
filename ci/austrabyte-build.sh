@@ -94,6 +94,8 @@ grep -Fq 'AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1' "$logs/standalone-local-runtime
 grep -Fq 'AUSTRABYTE_PRIVATE_PROCESS_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_LOOPBACK_AUTO_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_INCREMENTAL_MULTI_PEER_SYNC=1' "$logs/standalone-local-runtime.log"
+grep -Fq 'AUSTRABYTE_HEADER_FIRST_VALIDATION=1' "$logs/standalone-local-runtime.log"
+grep -Fq 'AUSTRABYTE_PERSISTENT_LOCAL_PEERS=1' "$logs/standalone-local-runtime.log"
 # One explicit mining smoke run, separate from the fast regression suite.
 # Once its verified nonce is captured, replace the search with a fixed fixture.
 if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then

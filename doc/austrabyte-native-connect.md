@@ -286,3 +286,46 @@ development size limits, loopback-only restrictions, fixture fund and
 consensus parameters are unchanged. General header-first synchronization,
 persistent peer management, discovery and public networking are not yet
 implemented.
+
+
+## Header-first loopback protocol v3 and saved peers
+
+TCP development peers now exchange a v3 getheaders locator response,
+containing only the missing 80-byte headers. The receiver reconstructs
+temporary indexes against its validated local ancestor, checks exact
+development difficulty, time, GhostRider proof and computed chainwork.
+Only a strictly better header chain triggers a separate getblocks request
+bound to that exact ancestor and tip. The sender rejects a stale tip; the
+receiver requires each body to match its previously verified header and
+then independently validates the complete branch before committing.
+Header verification alone does not activate a block or alter UTXOs.
+No body download is made for equal/lower work or rejected headers.
+Counters include verified headers and body request attempts. A body
+response can fail despite valid proof, and retries use fresh headers.
+Both TCP nodes must use v3; Unix control compatibility is unchanged.
+
+Optional persistent peer configuration is deliberately opt-in:
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-a -persistpeers -peerport=17420
+src/austrabyte-cli -datadir=/tmp/abyte-node-a addpeer 17421
+src/austrabyte-cli -datadir=/tmp/abyte-node-a removepeer 17420
+src/austrabyte-cli -datadir=/tmp/abyte-node-a getpeerinfo
+```
+
+On a later startup, -persistpeers without explicit ports reloads the
+saved list; explicit ports replace it after successful listener setup.
+Normal startup without that flag does not activate saved peers.
+Only local protected CLI commands can add/remove saved ports, with
+the existing four-peer, uniqueness and self-port limits. A synchronous
+local EvoDB configuration key stores the list, not consensus data.
+Counters reset on restart; saved listener ports, discovery and dynamic
+remote peer negotiation are not implemented. Removing the last peer
+persists an empty list. No public network or wallet/mining is enabled.
+
+The gate tests competing equal-work headers without body requests,
+malformed headers, mismatched claimed tips, a body whose header differs
+from its verified header, a tampered body with a valid header, genuine
+higher-work sync, saved peer add/remove/reload and opt-in isolation.
+The loopback-only restriction, bounded development chain, test fund,
+and all agreed monetary parameters remain unchanged.

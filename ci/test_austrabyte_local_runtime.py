@@ -108,6 +108,7 @@ def main():
     print("AUSTRABYTE_PRIVATE_PROCESS_SYNC=1")
     loopback_sync_test()
     print("AUSTRABYTE_LOOPBACK_AUTO_SYNC=1")
+    header_rejection_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -259,11 +260,11 @@ def loopback_sync_test():
                 data += chunk
                 assert len(data) <= 65 * 256 + 64
             fields = bytes(data).decode().split()
-            assert fields[:2] == ["abyte-dev-v2", "getblocks"]
+            assert fields[:2] == ["abyte-dev-v3", "getheaders"]
             assert fields[-1] == GENESIS
-            reply = {"result": {"protocol": 2, "chain": "austrabyte-dev",
+            reply = {"result": {"protocol": 3, "chain": "austrabyte-dev",
                                 "genesis": "00" * 32, "ancestor": GENESIS,
-                                "tip": GENESIS, "blocks": []}}
+                                "tip": GENESIS, "headers": []}}
             self.request.sendall(json.dumps(reply).encode() + b"\n")
             self.request.shutdown(socket.SHUT_WR)
 
@@ -334,6 +335,8 @@ def loopback_sync_test():
                 wait_for(lambda: peers(arg_a)["sync_successes"] > 0, "peer reconnect")
                 assert info(arg_a)["bestblockhash"] == SECOND_ID
                 assert info(arg_b)["bestblockhash"] == SIBLING_ID
+                assert peers(arg_a)["peers"][0]["block_requests"] == 0
+                assert peers(arg_a)["peers"][0]["verified_headers"] >= 1
                 call(CLI, arg_b, "submitblock", third.hex())
                 wait_for(lambda: info(arg_a)["bestblockhash"] == THIRD_ID, "automatic higher-work sync")
                 assert info(arg_a)["chainwork"] == info(arg_b)["chainwork"]
@@ -362,7 +365,10 @@ def loopback_sync_test():
                     return json.loads(response.read())
 
         def locator(port, hashes):
-            return request(port, "abyte-dev-v2 getblocks " + " ".join(hashes) + "\n")
+            return request(port, "abyte-dev-v3 getheaders " + " ".join(hashes) + "\n")
+
+        def bodies(port, ancestor, tip):
+            return request(port, f"abyte-dev-v3 getblocks {ancestor} {tip}\n")
 
         # A third independent process can catch up while one configured
         # peer persistently returns incompatible chain identity.
@@ -375,23 +381,30 @@ def loopback_sync_test():
         with running_node(arg_b, "-peerlisten=0"):
             good_port = peers(arg_b)["listen_port"]
             fork = locator(good_port, [SECOND_ID, FIRST_ID, GENESIS])["result"]
-            assert fork["protocol"] == 2 and fork["genesis"] == GENESIS
+            assert fork["protocol"] == 3 and fork["genesis"] == GENESIS
             assert fork["ancestor"] == FIRST_ID and fork["tip"] == THIRD_ID
-            assert fork["blocks"] == [sibling.hex(), third.hex()]
+            assert fork["headers"] == [sibling[:80].hex(), third[:80].hex()]
+            assert "blocks" not in fork
+            body = bodies(good_port, FIRST_ID, THIRD_ID)["result"]
+            assert body["blocks"] == [sibling.hex(), third.hex()]
+            assert "headers" not in body
+            assert "error" in bodies(good_port, FIRST_ID, SIBLING_ID)
+            assert "error" in bodies(good_port, SECOND_ID, THIRD_ID)
             current = locator(good_port, [THIRD_ID, SIBLING_ID, FIRST_ID, GENESIS])["result"]
             assert current["ancestor"] == current["tip"] == THIRD_ID
-            assert current["blocks"] == []
-            assert locator(good_port, [GENESIS])["result"]["blocks"] == [
-                FIRST.hex(), sibling.hex(), third.hex()]
+            assert current["headers"] == []
+            assert locator(good_port, [GENESIS])["result"]["headers"] == [
+                FIRST[:80].hex(), sibling[:80].hex(), third[:80].hex()]
             assert "error" in locator(good_port, ["00" * 32])
             assert "error" in locator(good_port, [GENESIS, GENESIS])
             assert "error" in request(good_port, "abyte-dev-v1 getchain\n")
+            assert "error" in request(good_port, "abyte-dev-v2 getblocks " + GENESIS + "\n")
             with socketserver.TCPServer(("127.0.0.1", 0), WrongGenesis) as fake:
                 bad_port = fake.server_address[1]
                 worker = threading.Thread(target=fake.serve_forever, daemon=True)
                 worker.start()
                 try:
-                    with running_node(arg_c, f"-peerport={bad_port}", f"-peerport={good_port}"):
+                    with running_node(arg_c, "-persistpeers", f"-peerport={bad_port}", f"-peerport={good_port}"):
                         wait_for(lambda: info(arg_c)["bestblockhash"] == THIRD_ID,
                                  "multi-peer automatic incremental sync")
 
@@ -402,20 +415,140 @@ def loopback_sync_test():
                                  "already-current incremental poll")
                         status = peers(arg_c)
                         entries = {entry["port"]: entry for entry in status["peers"]}
-                        assert status["protocol"] == 2 and status["sync_port"] is None
+                        assert status["protocol"] == 3 and status["sync_port"] is None
+                        assert status["persistent_peers"] is True
                         assert entries[bad_port]["sync_failures"] > 0
                         assert "identity" in entries[bad_port]["last_error"]
                         assert entries[good_port]["downloaded_blocks"] == 2
                         assert entries[good_port]["downloaded_hex_bytes"] == 2 * (len(sibling) + len(third))
                         assert entries[good_port]["last_downloaded_blocks"] == 0
                         assert entries[good_port]["last_common_ancestor"] == THIRD_ID
+                        assert entries[good_port]["block_requests"] == 1
+                        assert entries[good_port]["verified_headers"] == 2
+                        assert entries[good_port]["last_verified_headers"] == 0
+                        assert entries[bad_port]["block_requests"] == 0
                         assert info(arg_c)["chainwork"] == info(arg_b)["chainwork"]
+                        call(CLI, arg_c, "addpeer", str(good_port), ok=False)
+                        call(CLI, arg_c, "addpeer", "8.8.8.8:17420", ok=False)
+                        call(CLI, arg_c, "removepeer", str(bad_port))
+                        assert [p["port"] for p in peers(arg_c)["peers"]] == [good_port]
+                    # Saved peers are explicitly opt-in and persist across
+                    # restarts; counters reset. Removal is durable.
+                    with running_node(arg_c):
+                        assert peers(arg_c)["peers"] == []
+                        assert not peers(arg_c)["persistent_peers"]
+                        call(CLI, arg_c, "addpeer", str(good_port), ok=False)
+                    with running_node(arg_c, "-persistpeers"):
+                        wait_for(lambda: peers(arg_c)["sync_successes"] > 0, "saved peer reload")
+                        assert [p["port"] for p in peers(arg_c)["peers"]] == [good_port]
+                        call(CLI, arg_c, "removepeer", str(good_port))
+                        assert peers(arg_c)["peers"] == []
+                        call(CLI, arg_c, "addpeer", str(good_port))
+                        assert [p["port"] for p in peers(arg_c)["peers"]] == [good_port]
+                    with running_node(arg_c, "-persistpeers"):
+                        assert [p["port"] for p in peers(arg_c)["peers"]] == [good_port]
+                        call(CLI, arg_c, "removepeer", str(good_port))
+                    with running_node(arg_c, "-persistpeers"):
+                        assert peers(arg_c)["peers"] == []
                 finally:
                     fake.shutdown()
                     worker.join()
         checked = json.loads(call(DAEMON, arg_c, "-check").stdout)
         assert checked["bestblockhash"] == THIRD_ID and not checked["recovered"]
     print("AUSTRABYTE_INCREMENTAL_MULTI_PEER_SYNC=1")
+    print("AUSTRABYTE_PERSISTENT_LOCAL_PEERS=1")
+
+
+def header_rejection_test():
+    """A peer must not obtain a body request for invalid or equal work."""
+    sibling = child(FIRST, b"\x52\x51", 1657)
+    third = child(sibling, b"\x53\x00", 1265)
+    second = child(FIRST, b"\x52\x00", 802)
+
+    class Fake(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.settimeout(2)
+            data = bytearray()
+            while True:
+                chunk = self.request.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+                assert len(data) <= 65 * 256 + 64
+            fields = bytes(data).decode().split()
+            self.server.requests.append(fields[1])
+            result = {"protocol": 3, "chain": "austrabyte-dev", "genesis": GENESIS,
+                      "ancestor": FIRST_ID, "tip": THIRD_ID}
+            if fields[1] == "getheaders":
+                result["headers"] = [sibling[:80].hex(), third[:80].hex()]
+                if self.server.mode == "bad-difficulty":
+                    wrong = bytearray(third[:80])
+                    wrong[72] ^= 1
+                    result["headers"][1] = wrong.hex()
+                    result["tip"] = block_id(wrong)
+                elif self.server.mode == "bad-tip":
+                    result["tip"] = SECOND_ID
+                elif self.server.mode == "equal":
+                    result["headers"] = [sibling[:80].hex()]
+                    result["tip"] = SIBLING_ID
+            else:
+                assert fields == ["abyte-dev-v3", "getblocks", FIRST_ID, THIRD_ID]
+                assert self.server.mode in ("wrong-body-header", "bad-body")
+                bad = bytearray(third)
+                if self.server.mode == "wrong-body-header":
+                    bad[76] ^= 1
+                else:
+                    bad[-5] ^= 1
+                result["blocks"] = [sibling.hex(), bad.hex()]
+            self.request.sendall(json.dumps({"result": result}).encode() + b"\n")
+            self.request.shutdown(socket.SHUT_WR)
+
+    with tempfile.TemporaryDirectory(prefix="abyte-headers-", dir="/tmp") as name:
+        node = pathlib.Path(name).resolve() / "node"
+        node.mkdir(mode=0o700)
+        arg = "-datadir=" + str(node)
+        call(DAEMON, arg, "-init")
+        with running_node(arg):
+            call(CLI, arg, "submitblock", FIRST.hex())
+            call(CLI, arg, "submitblock", second.hex())
+        for mode, expected_error, requests in [
+            ("bad-difficulty", "difficulty", 0),
+            ("bad-tip", "tip", 0),
+            ("equal", "", 0),
+            ("wrong-body-header", "differs", 1),
+            ("bad-body", "rejected", 1),
+        ]:
+            with socketserver.TCPServer(("127.0.0.1", 0), Fake) as fake:
+                fake.mode = mode
+                fake.requests = []
+                worker = threading.Thread(target=fake.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    with running_node(arg, f"-peerport={fake.server_address[1]}"):
+                        deadline = time.monotonic() + 15
+                        while time.monotonic() < deadline:
+                            status = json.loads(call(CLI, arg, "getpeerinfo").stdout)["peers"][0]
+                            if status["sync_failures"] or status["sync_successes"]:
+                                break
+                            time.sleep(0.1)
+                        else:
+                            raise AssertionError("header-first attempt did not complete")
+                        if expected_error:
+                            assert expected_error in status["last_error"], (mode, status)
+                            assert status["sync_failures"] > 0
+                        else:
+                            assert status["sync_successes"] > 0 and not status["last_error"]
+                        assert status["downloaded_blocks"] == 0
+                        assert bool(status["block_requests"]) == bool(requests)
+                        assert call(CLI, arg, "getbestblockhash").stdout.strip() == SECOND_ID
+                    assert "getheaders" in fake.requests
+                    assert ("getblocks" in fake.requests) == bool(requests)
+                finally:
+                    fake.shutdown()
+                    worker.join()
+        checked = json.loads(call(DAEMON, arg, "-check").stdout)
+        assert checked["bestblockhash"] == SECOND_ID and not checked["recovered"]
+    print("AUSTRABYTE_HEADER_FIRST_VALIDATION=1")
 
 
 if __name__ == "__main__":

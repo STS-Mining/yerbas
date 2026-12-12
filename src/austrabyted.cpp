@@ -331,6 +331,7 @@ P::Snapshot PeerSnapshot(const X::OpenedChainstate& opened)
         if (hex.size() > L::MAX_BLOCK_HEX || hex.size() > L::MAX_CHAIN_HEX - total)
             throw std::runtime_error("Development snapshot exceeds transport budget");
         total += hex.size();
+        snapshot.headers.push_back(hex.substr(0, P::HEADER_HEX_SIZE));
         snapshot.blocks.push_back(std::move(hex));
     }
     return snapshot;
@@ -344,57 +345,131 @@ std::vector<std::string> PeerLocator(const X::OpenedChainstate& opened)
     return locator;
 }
 
-struct PeerDelta {
+struct VerifiedHeaders {
+    size_t common{0};
     std::string ancestor;
+    std::string tip;
+    std::vector<std::string> headers;
+    bool better{false};
+};
+
+void CheckPeerIdentity(const UniValue& packet, const X::OpenedChainstate& opened)
+{
+    if (!packet.isObject() || !packet["protocol"].isNum() || packet["protocol"].get_int() != 3 ||
+        !packet["chain"].isStr() || packet["chain"].get_str() != A::Network::DEVELOPMENT_ID ||
+        !packet["genesis"].isStr() || packet["genesis"].get_str() != opened.history.front()->hash.GetHex() ||
+        !packet["ancestor"].isStr() || !P::CanonicalHash(packet["ancestor"].get_str()) ||
+        !packet["tip"].isStr() || !P::CanonicalHash(packet["tip"].get_str()))
+        throw std::runtime_error("Development peer identity, version or range invalid");
+}
+
+UniValue ReadPeerPacket(const std::string& bytes)
+{
+    UniValue reply;
+    if (!reply.read(bytes) || !reply.isObject() ||
+        reply.exists("error") || !reply["result"].isObject())
+        throw std::runtime_error("Invalid development TCP peer response");
+    return reply["result"];
+}
+
+std::string HeaderHex(const CBlockHeader& header)
+{
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << header;
+    return HexStr(stream.begin(), stream.end());
+}
+
+// Header-only validation. The temporary indexes use the exact development
+// difficulty/time/PoW checks; never publish them or trust remote work.
+VerifiedHeaders VerifyPeerHeaders(const UniValue& packet, const X::OpenedChainstate& opened)
+{
+    CheckPeerIdentity(packet, opened);
+    if (!packet["headers"].isArray() || packet.exists("blocks"))
+        throw std::runtime_error("Development header response contains invalid payload");
+    VerifiedHeaders result;
+    result.ancestor = packet["ancestor"].get_str();
+    result.tip = packet["tip"].get_str();
+    while (result.common < opened.history.size() &&
+           opened.history[result.common]->hash.GetHex() != result.ancestor)
+        ++result.common;
+    if (result.common == opened.history.size() ||
+        packet["headers"].size() >= REPLAY_LIMIT - result.common)
+        throw std::runtime_error("Development header ancestor or replay budget invalid");
+    X::StoredHistory temporary;
+    CBlockIndex* parent = &opened.history[result.common]->index;
+    const auto now = GetTime();
+    for (const auto& item : packet["headers"].getValues()) {
+        if (!item.isStr() || item.get_str().size() != P::HEADER_HEX_SIZE || !IsHex(item.get_str()))
+            throw std::runtime_error("Development header encoding invalid");
+        const auto& hex = item.get_str();
+        CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+        CBlockHeader header;
+        stream >> header;
+        if (!stream.empty() || HeaderHex(header) != hex)
+            throw std::runtime_error("Development header encoding noncanonical");
+        auto entry = std::make_unique<X::StoredBlock>();
+        entry->block = CBlock(header);
+        entry->hash = header.GetHash();
+        entry->index = CBlockIndex(header);
+        entry->index.phashBlock = &entry->hash;
+        entry->index.pprev = parent;
+        entry->index.nHeight = parent->nHeight + 1;
+        entry->index.BuildSkip();
+        CValidationState state;
+        if (!X::CheckHeader(entry->block, entry->index, now, state))
+            throw std::runtime_error("Development header rejected: " + state.GetRejectReason());
+        const auto work = GetBlockProof(entry->index);
+        entry->index.nChainWork = parent->nChainWork + work;
+        if (work == 0 || entry->index.nChainWork <= parent->nChainWork)
+            throw std::runtime_error("Development header chainwork invalid");
+        parent = &entry->index;
+        temporary.push_back(std::move(entry));
+        result.headers.push_back(hex);
+    }
+    if (parent->GetBlockHash().GetHex() != result.tip)
+        throw std::runtime_error("Development header tip does not match sequence");
+    result.better = parent->nChainWork > opened.history.back()->index.nChainWork;
+    return result;
+}
+
+struct PeerDelta {
     std::vector<CBlock> candidate;
     uint64_t downloaded{0};
     uint64_t hexBytes{0};
 };
 
-// Reuse the locally validated prefix. Only the missing/competing suffix
-// comes from the peer. Neither its tip nor its ancestor claim is trusted.
-PeerDelta DecodePeerDelta(const UniValue& packet, const X::OpenedChainstate& opened)
+// Bind each body to the exact header previously checked, with no change
+// to the local chain until full body validation and branch selection.
+PeerDelta DecodePeerBodies(const UniValue& packet, const X::OpenedChainstate& opened,
+                           const VerifiedHeaders& verified)
 {
-    if (!packet.isObject() || !packet["protocol"].isNum() || packet["protocol"].get_int() != 2 ||
-        !packet["chain"].isStr() || packet["chain"].get_str() != A::Network::DEVELOPMENT_ID ||
-        !packet["genesis"].isStr() || packet["genesis"].get_str() != opened.history.front()->hash.GetHex() ||
-        !packet["ancestor"].isStr() || !P::CanonicalHash(packet["ancestor"].get_str()) ||
-        !packet["tip"].isStr() || !P::CanonicalHash(packet["tip"].get_str()) ||
-        !packet["blocks"].isArray())
-        throw std::runtime_error("Development peer identity, version or suffix invalid");
+    CheckPeerIdentity(packet, opened);
+    if (!verified.better || packet["ancestor"].get_str() != verified.ancestor ||
+        packet["tip"].get_str() != verified.tip || !packet["blocks"].isArray() ||
+        packet.exists("headers") || packet["blocks"].size() != verified.headers.size())
+        throw std::runtime_error("Development peer body range differs from verified headers");
     PeerDelta delta;
-    delta.ancestor = packet["ancestor"].get_str();
-    size_t common = 0;
-    while (common < opened.history.size() && opened.history[common]->hash.GetHex() != delta.ancestor)
-        ++common;
-    if (common == opened.history.size() || packet["blocks"].size() >= REPLAY_LIMIT - common)
-        throw std::runtime_error("Development peer ancestor or replay budget invalid");
-    // Check the complete candidate's transport budget as well as the
-    // suffix budget. ApplyChain independently checks contiguity and work.
     size_t total = 0;
-    for (size_t i = 1; i <= common; ++i) {
-        auto hex = BlockHex(opened.history[i]->block);
+    for (size_t i = 1; i <= verified.common; ++i) {
+        const auto hex = BlockHex(opened.history[i]->block);
         if (hex.size() > L::MAX_BLOCK_HEX || hex.size() > L::MAX_CHAIN_HEX - total)
             throw std::runtime_error("Development local prefix exceeds budget");
         total += hex.size();
         delta.candidate.push_back(opened.history[i]->block);
     }
-    auto previous = opened.history[common]->hash;
+    size_t i = 0;
     for (const auto& item : packet["blocks"].getValues()) {
         if (!item.isStr() || item.get_str().size() > L::MAX_CHAIN_HEX - total)
-            throw std::runtime_error("Development peer suffix exceeds budget");
+            throw std::runtime_error("Development peer bodies exceed budget");
         const auto& hex = item.get_str();
         auto block = DecodeLocalBlock(hex);
-        if (block.hashPrevBlock != previous)
-            throw std::runtime_error("Development peer suffix is not contiguous");
-        previous = block.GetHash();
+        if (HeaderHex(block.GetBlockHeader()) != verified.headers[i++])
+            throw std::runtime_error("Development block differs from verified header");
         total += hex.size();
         ++delta.downloaded;
         delta.hexBytes += hex.size();
         delta.candidate.push_back(std::move(block));
     }
-    if (previous.GetHex() != packet["tip"].get_str())
-        throw std::runtime_error("Development peer tip does not match suffix");
     return delta;
 }
 
@@ -405,6 +480,9 @@ struct PeerAttempt {
     uint64_t downloaded{0};
     uint64_t hexBytes{0};
     uint64_t lastDownloaded{0};
+    uint64_t verifiedHeaders{0};
+    uint64_t bodyRequests{0};
+    uint64_t lastHeaders{0};
     std::string ancestor;
     std::string lastError;
     bool lastSwitched{false};
@@ -420,6 +498,9 @@ struct PeerAttempt {
         result.push_back(Pair("downloaded_blocks", downloaded));
         result.push_back(Pair("downloaded_hex_bytes", hexBytes));
         result.push_back(Pair("last_downloaded_blocks", lastDownloaded));
+        result.push_back(Pair("verified_headers", verifiedHeaders));
+        result.push_back(Pair("block_requests", bodyRequests));
+        result.push_back(Pair("last_verified_headers", lastHeaders));
         result.push_back(Pair("last_common_ancestor", ancestor.empty() ? NullUniValue : UniValue(ancestor)));
         result.push_back(Pair("last_error", lastError));
         result.push_back(Pair("last_switched", lastSwitched));
@@ -427,8 +508,42 @@ struct PeerAttempt {
     }
 };
 
+// The saved list is local configuration, not consensus data. Read/write
+// only the committed raw key with no staged EvoDB transaction.
+const std::string SAVED_PEERS_KEY = "abyte_saved_loopback_peers_v1";
+
+void ValidatePeerPorts(const std::vector<int>& ports, int listenPort)
+{
+    if (ports.size() > P::MAX_PEERS)
+        throw std::runtime_error("Excessive saved development peers");
+    std::set<int> unique;
+    for (const int port : ports) {
+        if (port < 1024 || port > 65535 || port == listenPort || !unique.insert(port).second)
+            throw std::runtime_error("Invalid, duplicate or self development peer");
+    }
+}
+
+std::vector<int> ReadSavedPeers(CEvoDB& db)
+{
+    std::vector<int> ports;
+    auto& raw = db.GetRawDB();
+    if (raw.Exists(SAVED_PEERS_KEY) && !raw.Read(SAVED_PEERS_KEY, ports))
+        throw std::runtime_error("Saved development peer list invalid");
+    ValidatePeerPorts(ports, -1);
+    return ports;
+}
+
+void SavePeers(CEvoDB& db, const std::vector<int>& ports, int listenPort)
+{
+    ValidatePeerPorts(ports, listenPort);
+    if (!db.GetCurTransaction().IsClean() || db.GetMemoryUsage() != 0 ||
+        !db.GetRawDB().Write(SAVED_PEERS_KEY, ports, true))
+        throw std::runtime_error("Unable to save committed development peer list");
+}
+
 struct PeerStatus {
     int listenPort{-1};
+    bool persistent{false};
     std::vector<PeerAttempt> outbound;
     std::string lastError;
     bool lastSwitched{false};
@@ -445,7 +560,8 @@ struct PeerStatus {
             details.push_back(peer.Info());
         }
         result.push_back(Pair("loopback_only", true));
-        result.push_back(Pair("protocol", 2));
+        result.push_back(Pair("protocol", 3));
+        result.push_back(Pair("persistent_peers", persistent));
         result.push_back(Pair("listen_port", listenPort < 0 ? NullUniValue : UniValue(listenPort)));
         // Retain the old single-peer field for existing local CLI callers.
         result.push_back(Pair("sync_port", outbound.size() == 1 ? UniValue(outbound[0].port) : NullUniValue));
@@ -461,11 +577,17 @@ struct PeerStatus {
 };
 
 void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
-           X::OpenedChainstate& opened, int listenPort, const std::vector<int>& syncPorts)
+           X::OpenedChainstate& opened, int listenPort, std::vector<int> syncPorts, bool persistent)
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
     PeerStatus peers;
+    peers.persistent = persistent;
+    // -persistpeers explicitly opts in. With no explicit peer ports it
+    // reloads the saved list; ordinary startup never activates saved peers.
+    const bool replaceSaved = persistent && !syncPorts.empty();
+    if (persistent && syncPorts.empty()) syncPorts = ReadSavedPeers(db);
+    ValidatePeerPorts(syncPorts, listenPort);
     for (const int port : syncPorts) peers.outbound.emplace_back(port);
     std::unique_ptr<P::Server> server;
     if (listenPort >= 0) {
@@ -478,6 +600,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
         if (server) server->Publish(PeerSnapshot(opened));
     };
     Listener listener(root);
+    if (replaceSaved) SavePeers(db, syncPorts, peers.listenPort);
     auto nextPull = P::Clock::now();
     size_t nextPeer = 0;
     while (!stopping) {
@@ -489,19 +612,30 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
             auto& peer = peers.outbound[nextPeer];
             nextPeer = (nextPeer + 1) % peers.outbound.size();
             try {
-                UniValue reply;
-                if (!reply.read(P::Fetch(peer.port, PeerLocator(opened))) || !reply.isObject() ||
-                    reply.exists("error") || !reply["result"].isObject())
-                    throw std::runtime_error("Invalid development TCP peer response");
-                const auto delta = DecodePeerDelta(reply["result"], opened);
-                const auto result = ApplyChain(db, fund, opened, delta.candidate);
-                peer.lastSwitched = result["switched"].get_bool();
-                if (peer.lastSwitched) refreshSnapshot();
+                peer.lastDownloaded = 0;
+                peer.lastHeaders = 0;
+                peer.lastSwitched = false;
+                const auto packet = ReadPeerPacket(P::Fetch(peer.port,
+                    P::MakeRequest(PeerLocator(opened)), P::MAX_HEADER_RESPONSE));
+                const auto verified = VerifyPeerHeaders(packet, opened);
+                peer.lastHeaders = verified.headers.size();
+                peer.verifiedHeaders += verified.headers.size();
+                peer.ancestor = verified.ancestor;
+                if (verified.better) {
+                    ++peer.bodyRequests;
+                    const auto bodies = ReadPeerPacket(P::Fetch(peer.port,
+                        P::MakeBlockRequest(verified.ancestor, verified.tip), L::MAX_RESPONSE));
+                    const auto delta = DecodePeerBodies(bodies, opened, verified);
+                    const auto result = ApplyChain(db, fund, opened, delta.candidate);
+                    peer.lastSwitched = result["switched"].get_bool();
+                    if (!peer.lastSwitched)
+                        throw std::runtime_error("Verified higher-work candidate was not activated");
+                    refreshSnapshot();
+                    peer.downloaded += delta.downloaded;
+                    peer.hexBytes += delta.hexBytes;
+                    peer.lastDownloaded = delta.downloaded;
+                }
                 ++peer.successes;
-                peer.downloaded += delta.downloaded;
-                peer.hexBytes += delta.hexBytes;
-                peer.lastDownloaded = delta.downloaded;
-                peer.ancestor = delta.ancestor;
                 peer.lastError.clear();
             } catch (const std::exception& e) {
                 ++peer.failures;
@@ -539,6 +673,29 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 const auto prior = opened.history.back()->hash;
                 if (command == "getpeerinfo") {
                     response.push_back(Pair("result", peers.Info()));
+                } else if (command.compare(0, 8, "addpeer ") == 0 ||
+                           command.compare(0, 11, "removepeer ") == 0) {
+                    if (!persistent)
+                        throw std::runtime_error("Peer changes require -persistpeers");
+                    const bool add = command.compare(0, 8, "addpeer ") == 0;
+                    const int port = P::ParsePort(command.substr(add ? 8 : 11), false);
+                    auto next = peers.outbound;
+                    const auto it = std::find_if(next.begin(), next.end(),
+                        [&](const PeerAttempt& p) { return p.port == port; });
+                    if (add) {
+                        if (it != next.end()) throw std::runtime_error("Peer already configured");
+                        next.emplace_back(port);
+                    } else {
+                        if (it == next.end()) throw std::runtime_error("Peer not configured");
+                        next.erase(it);
+                    }
+                    std::vector<int> ports;
+                    for (const auto& p : next) ports.push_back(p.port);
+                    SavePeers(db, ports, peers.listenPort);
+                    peers.outbound = std::move(next);
+                    nextPeer = 0;
+                    nextPull = P::Clock::now();
+                    response.push_back(Pair("result", peers.Info()));
                 } else {
                     const auto result = Dispatch(command, root, db, fund, opened);
                     if (opened.history.back()->hash != prior) refreshSnapshot();
@@ -563,7 +720,8 @@ int main(int argc, char* argv[])
                   << "-init creates genesis in a new empty mode-0700 directory and exits.\n"
                   << "-check verifies/rebuilds chainstate and exits. Default: foreground local control.\n"
                   << "-peerlisten=PORT enables read-only TCP export on 127.0.0.1 (0 selects a port).\n"
-                  << "-peerport=PORT automatically pulls missing blocks from a 127.0.0.1 peer (repeat up to 4).\n";
+                  << "-peerport=PORT automatically pulls verified missing blocks from a 127.0.0.1 peer (repeat up to 4).\n"
+                  << "-persistpeers opts in to saving/loading the peer list and local addpeer/removepeer commands.\n";
         return 0;
     }
     try {
@@ -571,6 +729,7 @@ int main(int argc, char* argv[])
         std::string mode;
         int listenPort = -1;
         std::vector<int> syncPorts;
+        bool persistent = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg(argv[i]);
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
@@ -579,6 +738,8 @@ int main(int argc, char* argv[])
                 mode = arg;
             else if (arg.compare(0, 12, "-peerlisten=") == 0 && listenPort < 0)
                 listenPort = P::ParsePort(arg.substr(12), true);
+            else if (arg == "-persistpeers" && !persistent)
+                persistent = true;
             else if (arg.compare(0, 10, "-peerport=") == 0) {
                 const int port = P::ParsePort(arg.substr(10), false);
                 if (syncPorts.size() >= P::MAX_PEERS ||
@@ -587,7 +748,7 @@ int main(int argc, char* argv[])
                 syncPorts.push_back(port);
             } else throw std::runtime_error("Unsupported or duplicate development option: " + arg);
         }
-        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty()))
+        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent))
             throw std::runtime_error("Peer options require foreground development operation");
         if (std::find(syncPorts.begin(), syncPorts.end(), listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
@@ -632,7 +793,7 @@ int main(int argc, char* argv[])
         if (mode == "-init" || mode == "-check") {
             std::cout << Info(opened).write(2) << std::endl;
         } else {
-            Serve(root, db, fund, opened, listenPort, syncPorts);
+            Serve(root, db, fund, opened, listenPort, syncPorts, persistent);
         }
         return 0;
     } catch (const std::exception& e) {

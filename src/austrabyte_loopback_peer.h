@@ -21,10 +21,13 @@
 namespace AustrabyteLoopback {
 namespace L = AustrabyteLocal;
 using Clock = std::chrono::steady_clock;
-constexpr char REQUEST_PREFIX[] = "abyte-dev-v2 getblocks ";
+constexpr char REQUEST_PREFIX[] = "abyte-dev-v3 getheaders ";
+constexpr char BLOCK_REQUEST_PREFIX[] = "abyte-dev-v3 getblocks ";
+constexpr size_t HEADER_HEX_SIZE = 160;
 constexpr size_t MAX_LOCATOR_HASHES = 256;
 constexpr size_t MAX_LOCATOR_REQUEST = 65 * MAX_LOCATOR_HASHES + 64;
 constexpr size_t MAX_PEERS = 4;
+constexpr size_t MAX_HEADER_RESPONSE = MAX_LOCATOR_HASHES * (HEADER_HEX_SIZE + 3) + 4096;
 constexpr int IO_SECONDS = 2;
 
 inline bool CanonicalHash(const std::string& value)
@@ -68,43 +71,68 @@ inline std::vector<std::string> ParseLocator(const std::string& request)
     return locator;
 }
 
+inline std::string MakeBlockRequest(const std::string& ancestor, const std::string& tip)
+{
+    if (!CanonicalHash(ancestor) || !CanonicalHash(tip) || ancestor == tip)
+        throw std::runtime_error("Development block request range invalid");
+    return std::string(BLOCK_REQUEST_PREFIX) + ancestor + " " + tip + "\n";
+}
+
 // Immutable active-path snapshot. Hashes include genesis; serialized
-// blocks exclude genesis. Only the main thread constructs a snapshot.
+// headers and blocks exclude genesis. Only the main thread constructs it.
 struct Snapshot {
     std::string chain;
     std::vector<std::string> hashes;
+    std::vector<std::string> headers;
     std::vector<std::string> blocks;
 
     std::string Reply(const std::string& request) const
     {
-        const auto locator = ParseLocator(request);
         if (hashes.empty() || hashes.size() > MAX_LOCATOR_HASHES ||
-            blocks.size() + 1 != hashes.size() || locator.back() != hashes.front())
-            throw std::runtime_error("Development peer identity or genesis mismatch");
-        // Locators are ordered newest first. Use the highest common block
-        // in our own validated path, never a claimed remote height or work.
-        const std::set<std::string> known(locator.begin(), locator.end());
-        size_t common = hashes.size() - 1;
-        while (common && !known.count(hashes[common])) --common;
+            headers.size() + 1 != hashes.size() || blocks.size() != headers.size())
+            throw std::runtime_error("Development peer snapshot invalid");
+        size_t common;
+        const bool bodies = request.compare(0, sizeof(BLOCK_REQUEST_PREFIX) - 1, BLOCK_REQUEST_PREFIX) == 0;
+        if (bodies) {
+            // Pin the body response to the exact active tip advertised
+            // during the header exchange. A changed tip requires retry.
+            std::istringstream input(request.substr(sizeof(BLOCK_REQUEST_PREFIX) - 1));
+            std::string ancestor, tip;
+            if (!(input >> ancestor >> tip) || MakeBlockRequest(ancestor, tip) != request ||
+                tip != hashes.back())
+                throw std::runtime_error("Development peer block range changed or invalid");
+            const auto it = std::find(hashes.begin(), hashes.end(), ancestor);
+            if (it == hashes.end() || it + 1 == hashes.end())
+                throw std::runtime_error("Development peer block ancestor unknown");
+            common = static_cast<size_t>(it - hashes.begin());
+        } else {
+            const auto locator = ParseLocator(request);
+            if (locator.back() != hashes.front())
+                throw std::runtime_error("Development peer identity or genesis mismatch");
+            const std::set<std::string> known(locator.begin(), locator.end());
+            common = hashes.size() - 1;
+            while (common && !known.count(hashes[common])) --common;
+        }
         UniValue result(UniValue::VOBJ), suffix(UniValue::VARR);
         size_t total = 0;
         for (size_t i = common; i < blocks.size(); ++i) {
-            if (blocks[i].size() > L::MAX_BLOCK_HEX ||
-                blocks[i].size() > L::MAX_CHAIN_HEX - total)
+            const auto& hex = bodies ? blocks[i] : headers[i];
+            if ((bodies ? hex.size() > L::MAX_BLOCK_HEX : hex.size() != HEADER_HEX_SIZE) ||
+                hex.size() > L::MAX_CHAIN_HEX - total)
                 throw std::runtime_error("Development peer suffix exceeds budget");
-            total += blocks[i].size();
-            suffix.push_back(blocks[i]);
+            total += hex.size();
+            suffix.push_back(hex);
         }
-        result.push_back(Pair("protocol", 2));
+        result.push_back(Pair("protocol", 3));
         result.push_back(Pair("chain", chain));
         result.push_back(Pair("genesis", hashes.front()));
         result.push_back(Pair("ancestor", hashes[common]));
         result.push_back(Pair("tip", hashes.back()));
-        result.push_back(Pair("blocks", suffix));
+        result.push_back(Pair(bodies ? "blocks" : "headers", suffix));
         UniValue reply(UniValue::VOBJ);
         reply.push_back(Pair("result", result));
         auto encoded = reply.write() + "\n";
-        if (encoded.size() > L::MAX_RESPONSE)
+        if (encoded.size() > (bodies ? L::MAX_RESPONSE : MAX_HEADER_RESPONSE))
             throw std::runtime_error("Development peer response exceeds limit");
         return encoded;
     }
@@ -189,7 +217,7 @@ inline std::string Receive(int fd, size_t maximum, Clock::time_point deadline)
     return message;
 }
 
-inline std::string Fetch(int port, const std::vector<std::string>& locator)
+inline std::string Fetch(int port, const std::string& request, size_t maxResponse)
 {
     if (port < 1024 || port > 65535) throw std::runtime_error("Invalid development peer port");
     L::FD fd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
@@ -208,8 +236,8 @@ inline std::string Fetch(int port, const std::vector<std::string>& locator)
             throw L::SystemError("connect development peer");
         }
     }
-    Send(fd.Get(), MakeRequest(locator), deadline);
-    return Receive(fd.Get(), L::MAX_RESPONSE, deadline);
+    Send(fd.Get(), request, deadline);
+    return Receive(fd.Get(), maxResponse, deadline);
 }
 
 // Serve immutable serialized snapshots on a separate thread. This thread

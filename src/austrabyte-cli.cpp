@@ -15,14 +15,16 @@ int main(int argc, char* argv[])
         std::cout << "AustraByte isolated development CLI\n"
                   << "Usage: austrabyte-cli -datadir=/absolute/private/path command\n"
                   << "Commands: getblockchaininfo, getblockcount, getbestblockhash, getchain, getpeerinfo, stop\n"
-                  << "            syncfrom /absolute/peer/datadir, submitblock hex (development only)\n";
+                  << "            syncfrom /absolute/peer/datadir, submitblock hex (development only)\n"
+                  << "            addpeer PORT, removepeer PORT (requires -persistpeers)\n";
         return 0;
     }
     try {
         if ((argc != 3 && argc != 4) || std::string(argv[1]).compare(0, 9, "-datadir=") != 0)
             throw std::runtime_error("Use -datadir=/absolute/private/path command [argument]");
         std::string command(argv[2]);
-        const bool needsArg = command == "syncfrom" || command == "submitblock";
+        const bool needsArg = command == "syncfrom" || command == "submitblock" ||
+                              command == "addpeer" || command == "removepeer";
         if ((needsArg && argc != 4) || (!needsArg && argc != 3))
             throw std::runtime_error("Incorrect number of development command arguments");
         if (needsArg) command += " " + std::string(argv[3]);
