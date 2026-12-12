@@ -82,7 +82,7 @@ inline bool CalculateBalances(const Consensus::Params& params,
         Coin coin;
         if (!cursor->GetKey(point) || !cursor->GetValue(coin) || coin.IsSpent() ||
             coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(tip.nHeight) ||
-            !MoneyRange(coin.out.nValue, MAX_GROSS_ISSUANCE))
+            !AustrabyteConsensus::MoneyRange(coin.out.nValue))
             return state.Error("Development wallet confirmed coin invalid");
         cursor->Next();
         if (!scripts.count(coin.out.scriptPubKey)) continue;
