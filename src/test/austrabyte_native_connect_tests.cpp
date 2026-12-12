@@ -1993,4 +1993,248 @@ BOOST_AUTO_TEST_CASE(persistent_block_history_reconstruction)
     }
     std::cout << "AUSTRABYTE_PERSISTENT_BLOCK_HISTORY=1" << std::endl;
 }
+BOOST_AUTO_TEST_CASE(committed_replay_recovers_coin_database)
+{
+    struct TempDir {
+        const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-replay-%%%%%%%%-%%%%%%%%")};
+        TempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+        ~TempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    // Reproduce the inherited coin DB's interrupted batch marker, in a
+    // disposable fixture only. This does not kill the test process.
+    struct InterruptedCoins : CCoinsViewDB {
+        using CCoinsViewDB::CCoinsViewDB;
+        bool MarkInterrupted(const uint256& next, const uint256& previous) {
+            CDBBatch batch(db);
+            batch.Erase('B');
+            batch.Write('H', std::vector<uint256>{next, previous});
+            return db.WriteBatch(batch, true);
+        }
+    };
+    const auto evoPath = temp.path / "evodb";
+    const auto originalPath = temp.path / "chainstate";
+    const auto aheadRecoveryPath = temp.path / "recovered-ahead";
+    const auto behindRecoveryPath = temp.path / "recovered-behind";
+    const auto finalRecoveryPath = temp.path / "recovered-same-tip";
+    GenesisFixture f;
+    f.Initialize();
+    auto first = f.FirstCandidate();
+    first.nNonce = 1094;
+    const auto firstHash = first.GetHash();
+    CBlockIndex firstIndex;
+    Index(firstIndex, first, firstHash, 1, &f.index);
+    auto second = BodyCandidate(f.params, firstIndex, {}, 0);
+    second.nBits = GetNextWorkRequired(&firstIndex, &second, f.params);
+    second.nNonce = 802;
+    const auto secondHash = second.GetHash();
+    CBlockIndex secondIndex;
+    Index(secondIndex, second, secondHash, 2, &firstIndex);
+    const int64_t now = second.GetBlockTime();
+    const COutPoint firstReward(first.vtx[0]->GetHash(), 0);
+    const COutPoint firstFund(first.vtx[0]->GetHash(), 2);
+    const COutPoint secondReward(second.vtx[0]->GetHash(), 0);
+    const COutPoint secondFund(second.vtx[0]->GetHash(), 2);
+    const COutPoint firstBurn(first.vtx[0]->GetHash(), 1);
+    const COutPoint secondBurn(second.vtx[0]->GetHash(), 1);
+    const COutPoint fabricated(uint256S("bad123"), 0);
+    D::StoredState stored;
+    uint256 firstDigest, secondDigest;
+
+    auto prepare = [&](CEvoDB& db, const CCoinsViewDB& diskCoins,
+                       X::PreparedRecovery& recovered, bool replacement) {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(X::PrepareRecovery(db, f.fund, diskCoins,
+            now, 3, recovered, state), state.GetRejectReason());
+        BOOST_REQUIRE(recovered.coins);
+        BOOST_CHECK_EQUAL(recovered.needsReplacement, replacement);
+        BOOST_CHECK(recovered.coins->GetHeadBlocks().empty());
+        BOOST_CHECK(!recovered.coins->HaveCoin(firstBurn));
+        BOOST_CHECK(!recovered.coins->HaveCoin(secondBurn));
+        BOOST_CHECK(!recovered.coins->HaveCoin(fabricated));
+        BOOST_REQUIRE(recovered.coins->HaveCoin(firstReward));
+        BOOST_REQUIRE(recovered.coins->HaveCoin(firstFund));
+        Coin reward;
+        BOOST_REQUIRE(recovered.coins->GetCoin(firstReward, reward));
+        BOOST_CHECK_EQUAL(reward.out.nValue, 2700 * A::COIN);
+        BOOST_CHECK_EQUAL(reward.nHeight, 1U);
+        BOOST_CHECK(reward.IsCoinBase());
+    };
+    auto writeFresh = [&](const X::PreparedRecovery& recovered, const fs::path& path) {
+        CCoinsViewDB fresh(path, 1 << 20, false, false);
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(X::WriteRecoveryToFreshCoins(recovered, fresh, state),
+                              state.GetRejectReason());
+        BOOST_CHECK(X::SameCoinDatabase(*recovered.coins, fresh));
+        CValidationState again;
+        BOOST_CHECK(!X::WriteRecoveryToFreshCoins(recovered, fresh, again));
+        BOOST_CHECK(X::SameCoinDatabase(*recovered.coins, fresh));
+    };
+
+    // UTXOs ahead of the committed state: flush block two's coins, but roll
+    // back its block/undo/reward records. Also simulate a partial batch.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, true);
+        InterruptedCoins diskCoins(originalPath, 1 << 20, false, true);
+        CCoinsViewCache coins(&diskCoins);
+        coins.SetBestBlock(f.hash);
+        BOOST_REQUIRE(coins.Flush());
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            BOOST_REQUIRE(X::Initialize(db, f.fund, f.block, f.index, coins, state));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        {
+            auto txn = db.BeginTransaction();
+            X::ConnectedCandidate connected;
+            CValidationState state;
+            BOOST_REQUIRE(X::Connect(db, f.fund, first, firstIndex, coins,
+                now, false, connected, state));
+            firstDigest = connected.state.digest;
+            BOOST_REQUIRE(connected.body.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        {
+            auto txn = db.BeginTransaction();
+            X::ConnectedCandidate connected;
+            CValidationState state;
+            BOOST_REQUIRE(X::Connect(db, f.fund, second, secondIndex, coins,
+                now, false, connected, state));
+            secondDigest = connected.state.digest;
+            BOOST_REQUIRE(connected.body.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Rollback();
+        }
+        BOOST_CHECK(diskCoins.GetBestBlock() == secondHash);
+        BOOST_CHECK(!db.Exists(X::BlockKey(secondHash)));
+        X::PreparedRecovery ahead;
+        prepare(db, diskCoins, ahead, true);
+        BOOST_CHECK(ahead.coins->GetBestBlock() == firstHash);
+        BOOST_CHECK(!ahead.coins->HaveCoin(secondReward));
+        BOOST_CHECK(diskCoins.HaveCoin(secondReward));
+        BOOST_REQUIRE(diskCoins.MarkInterrupted(secondHash, firstHash));
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB original(originalPath, 1 << 20, false, false);
+        BOOST_CHECK(original.GetBestBlock().IsNull());
+        BOOST_REQUIRE_EQUAL(original.GetHeadBlocks().size(), 2U);
+        X::StoredHistory active;
+        CValidationState invalid;
+        BOOST_CHECK(!X::LoadActiveHistory(db, f.fund, original, now, 3, active, invalid));
+        X::PreparedRecovery recovered;
+        prepare(db, original, recovered, true);
+        BOOST_REQUIRE_EQUAL(recovered.history.size(), 2U);
+        BOOST_CHECK(recovered.coins->GetBestBlock() == firstHash);
+        BOOST_CHECK(!recovered.coins->HaveCoin(secondReward));
+        BOOST_CHECK(!recovered.coins->HaveCoin(secondFund));
+        BOOST_REQUIRE(D::ReadTip(db, recovered.history.back()->index, *recovered.coins, true, stored));
+        BOOST_CHECK(stored.digest == firstDigest);
+        BOOST_CHECK(original.HaveCoin(secondReward));
+        BOOST_CHECK(original.GetBestBlock().IsNull());
+        BOOST_CHECK(!db.Exists(X::BlockKey(secondHash)));
+        writeFresh(recovered, aheadRecoveryPath);
+    }
+
+    // Opposite interruption: commit the second block's complete state but
+    // deliberately do not flush its coin overlay. Reopen and recover it.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(aheadRecoveryPath, 1 << 20, false, false);
+        X::PreparedRecovery clean;
+        prepare(db, diskCoins, clean, false);
+        BOOST_CHECK(diskCoins.GetBestBlock() == firstHash);
+        CCoinsViewCache coins(&diskCoins);
+        {
+            auto txn = db.BeginTransaction();
+            X::ConnectedCandidate connected;
+            CValidationState state;
+            BOOST_REQUIRE(X::Connect(db, f.fund, second, secondIndex, coins,
+                now, false, connected, state));
+            BOOST_CHECK(connected.state.digest == secondDigest);
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        BOOST_CHECK(diskCoins.GetBestBlock() == firstHash);
+        BOOST_CHECK(!diskCoins.HaveCoin(secondReward));
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(aheadRecoveryPath, 1 << 20, false, false);
+        X::PreparedRecovery recovered;
+        prepare(db, diskCoins, recovered, true);
+        BOOST_REQUIRE_EQUAL(recovered.history.size(), 3U);
+        BOOST_CHECK(recovered.coins->GetBestBlock() == secondHash);
+        BOOST_CHECK(recovered.coins->HaveCoin(secondReward));
+        BOOST_CHECK(recovered.coins->HaveCoin(secondFund));
+        BOOST_REQUIRE(D::ReadTip(db, recovered.history.back()->index, *recovered.coins, true, stored));
+        BOOST_CHECK(stored.digest == secondDigest);
+        BOOST_CHECK(diskCoins.GetBestBlock() == firstHash);
+        BOOST_CHECK(!diskCoins.HaveCoin(secondReward));
+        writeFresh(recovered, behindRecoveryPath);
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(behindRecoveryPath, 1 << 20, false, false);
+        X::PreparedRecovery clean;
+        prepare(db, diskCoins, clean, false);
+        // Same tip, but one missing coin, one extra coin and a changed
+        // amount: a marker-only check would incorrectly accept this DB.
+        CCoinsViewCache coins(&diskCoins);
+        BOOST_REQUIRE(coins.SpendCoin(firstReward));
+        BOOST_REQUIRE(coins.SpendCoin(secondFund));
+        coins.AddCoin(secondFund, Coin(CTxOut(149 * A::COIN,
+            second.vtx[0]->vout[2].scriptPubKey), 2, true), false);
+        coins.AddCoin(fabricated, Coin(CTxOut(17, CScript() << OP_TRUE), 1, false), false);
+        BOOST_REQUIRE(coins.Flush());
+        BOOST_CHECK(diskCoins.GetBestBlock() == secondHash);
+        X::PreparedRecovery recovered;
+        prepare(db, diskCoins, recovered, true);
+        BOOST_CHECK(!diskCoins.HaveCoin(firstReward));
+        BOOST_CHECK(diskCoins.HaveCoin(fabricated));
+        Coin restoredFund;
+        BOOST_REQUIRE(recovered.coins->GetCoin(secondFund, restoredFund));
+        BOOST_CHECK_EQUAL(restoredFund.out.nValue, 150 * A::COIN);
+        writeFresh(recovered, finalRecoveryPath);
+        // Fail closed if authoritative history is missing or the replay
+        // budget is insufficient; don't return a partially recovered view.
+        auto reject = [&](size_t limit) {
+            X::PreparedRecovery failed;
+            CValidationState state;
+            BOOST_CHECK(!X::PrepareRecovery(db, f.fund, diskCoins, now,
+                limit, failed, state));
+            BOOST_CHECK(!failed.coins);
+            BOOST_CHECK(failed.history.empty());
+        };
+        reject(2);
+        {
+            auto txn = db.BeginTransaction();
+            db.Erase(X::BlockKey(secondHash));
+            reject(3);
+            txn->Rollback();
+        }
+        {
+            auto txn = db.BeginTransaction();
+            db.Erase(X::UndoKey(firstHash));
+            reject(3);
+            txn->Rollback();
+        }
+        BOOST_CHECK(diskCoins.HaveCoin(fabricated));
+        BOOST_CHECK(!diskCoins.HaveCoin(firstReward));
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB finalCoins(finalRecoveryPath, 1 << 20, false, false);
+        X::PreparedRecovery clean;
+        prepare(db, finalCoins, clean, false);
+        BOOST_CHECK(finalCoins.GetBestBlock() == secondHash);
+        BOOST_CHECK(finalCoins.HaveCoin(secondReward));
+        BOOST_REQUIRE(D::ReadTip(db, clean.history.back()->index, finalCoins, true, stored));
+        BOOST_CHECK(stored.digest == secondDigest);
+    }
+    std::cout << "AUSTRABYTE_COMMITTED_REPLAY_RECOVERY=1" << std::endl;
+}
 BOOST_AUTO_TEST_SUITE_END()

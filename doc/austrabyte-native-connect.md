@@ -70,3 +70,34 @@ block/index fixtures, reconstructs both current and historical paths,
 rejects missing/corrupt/misbound records and mismatched tips, and stages
 a disconnect using the reconstructed data. No monetary or network
 parameters are changed.
+
+
+## Bounded committed-history replay and coin recovery
+
+The isolated `PrepareRecovery` helper uses the last committed EvoDB
+tip, not the possibly interrupted coin database, as its recovery point.
+It loads the stored active path, independently revalidates every block
+from genesis in fresh in-memory stores, and compares the derived state
+and undo digests with the stored records. It compares the complete
+rebuilt UTXO set against the existing DB (including amounts, scripts,
+heights and coinbase flags), including when tip markers agree. A missing
+or inconsistent source record or exceeded block budget fails closed.
+
+`WriteRecoveryToFreshCoins` copies a successfully prepared view into an
+empty caller-owned isolated coin database and checks the resulting coin
+set. It refuses to overwrite a populated database. The original stores
+are not modified. Discard the scratch database after any failed write;
+the operation does not rename or promote directories. Use only with
+exclusive access and a committed EvoDB snapshot. This is a bounded
+development replay using in-memory stores, not a scalable mainnet
+reindex or a guarantee of power-loss durability.
+
+The required regression models coin state ahead of the committed tip,
+an interrupted coin batch marker, coin state behind the committed tip,
+and incorrect UTXOs at a matching tip. It reopens the recovered stores,
+checks exact rewards and rejects missing history without exposing a
+partial recovered result. It simulates interrupted writes rather than
+killing a process. Atomic directory publication, fsync ordering and
+recovery of damaged committed block storage still require runtime
+integration. No change to the development network activation guard or
+any agreed consensus parameters.

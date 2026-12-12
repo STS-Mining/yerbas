@@ -11,6 +11,7 @@
 #include "policy/policy.h"
 #include "pow.h"
 #include "script/interpreter.h"
+#include "txdb.h"
 
 namespace AustrabyteConsensus {
 namespace Development {
@@ -811,7 +812,8 @@ inline bool LoadActiveHistory(CEvoDB& db, const Coinbase::Script& testFund,
 {
     out.clear();
     uint256 tip;
-    if (!db.Read(D::TipKey(), tip) || tip != coins.GetBestBlock())
+    if (!db.Read(D::TipKey(), tip) || tip != coins.GetBestBlock() ||
+        !coins.GetHeadBlocks().empty())
         return state.Error("AustraByte stored coin and state tips disagree");
     StoredHistory history;
     D::StoredState stored;
@@ -822,6 +824,144 @@ inline bool LoadActiveHistory(CEvoDB& db, const Coinbase::Script& testFund,
         coins.HaveCoin(COutPoint(history.front()->block.vtx[0]->GetHash(), 0)))
         return state.Error("AustraByte genesis output unexpectedly spendable");
     out = std::move(history);
+    return true;
+}
+
+// Compare complete DB-backed coin sets, not only tip markers or the
+// collateral UTXOs. The caller must exclude concurrent writers.
+inline bool SameCoinDatabase(const CCoinsViewDB& a, const CCoinsViewDB& b)
+{
+    if (a.GetBestBlock().IsNull() || a.GetBestBlock() != b.GetBestBlock() ||
+        !a.GetHeadBlocks().empty() || !b.GetHeadBlocks().empty()) return false;
+    std::unique_ptr<CCoinsViewCursor> ac(a.Cursor()), bc(b.Cursor());
+    if (!ac || !bc || ac->GetBestBlock() != bc->GetBestBlock()) return false;
+    while (ac->Valid() && bc->Valid()) {
+        COutPoint ak, bk;
+        Coin av, bv;
+        if (!ac->GetKey(ak) || !bc->GetKey(bk) || ak != bk ||
+            !ac->GetValue(av) || !bc->GetValue(bv) || av.IsSpent() || bv.IsSpent() ||
+            !(av.out == bv.out) || av.nHeight != bv.nHeight ||
+            av.IsCoinBase() != bv.IsCoinBase()) return false;
+        ac->Next();
+        bc->Next();
+    }
+    return !ac->Valid() && !bc->Valid();
+}
+
+struct PreparedRecovery {
+    StoredHistory history;
+    std::unique_ptr<CCoinsViewDB> coins;
+    bool needsReplacement{false};
+};
+
+// Bounded development recovery, using the committed EvoDB tip as the
+// recovery point. Revalidate the entire history in NEW in-memory stores.
+// Do not infer the committed tip from a partially written coin database.
+// Caller must hold exclusive access to the committed source stores;
+// neither source is written and no unverified result is published.
+inline bool PrepareRecovery(CEvoDB& source, const Coinbase::Script& testFund,
+                            const CCoinsViewDB& existing, int64_t now, size_t maxBlocks,
+                            PreparedRecovery& out, CValidationState& state)
+{
+    out = {};
+    uint256 tip;
+    if (!source.Read(D::TipKey(), tip))
+        return state.Error("AustraByte committed recovery tip unavailable");
+    StoredHistory history;
+    if (!LoadStoredHistory(source, testFund, tip, now, maxBlocks, history, state))
+        return false;
+
+    auto rebuilt = std::make_unique<CCoinsViewDB>(fs::path(), 1 << 20, true, false);
+    CEvoDB replayDb(1 << 20, true, false);
+    CCoinsViewCache replayCoins(rebuilt.get());
+    replayCoins.SetBestBlock(history.front()->hash);
+    if (!replayCoins.Flush())
+        return state.Error("AustraByte recovery genesis coin view failed");
+    {
+        auto txn = replayDb.BeginTransaction();
+        if (!Initialize(replayDb, testFund, history.front()->block,
+                        history.front()->index, replayCoins, state))
+            return false;
+        txn->Commit();
+    }
+    if (!replayDb.CommitRootTransaction())
+        return state.Error("AustraByte recovery genesis commit failed");
+    D::StoredState expected, actual;
+    if (!D::ReadOne(source, history.front()->index, expected) ||
+        !D::ReadTip(replayDb, history.front()->index, *rebuilt, true, actual) ||
+        actual.digest != expected.digest)
+        return state.Error("AustraByte recovery genesis state mismatch");
+
+    for (size_t i = 1; i < history.size(); ++i) {
+        const auto& entry = *history[i];
+        if (!D::ReadState(source, entry.index, expected))
+            return state.Error("AustraByte recovery source state invalid");
+        {
+            auto txn = replayDb.BeginTransaction();
+            ConnectedCandidate connected;
+            // Derive scripts, fees, registrations, rewards and spent coins
+            // afresh. The stored undo and state are comparison data only.
+            if (!Connect(replayDb, testFund, entry.block, entry.index,
+                         replayCoins, now, false, connected, state))
+                return false;
+            if (connected.state.digest != expected.digest ||
+                connected.body.undo.digest != entry.undo.digest)
+                return state.Error("AustraByte replay disagrees with stored state or undo");
+            if (!connected.body.coins || !connected.body.coins->Flush() ||
+                !replayCoins.Flush())
+                return state.Error("AustraByte recovery coin flush failed");
+            txn->Commit();
+        }
+        if (!replayDb.CommitRootTransaction())
+            return state.Error("AustraByte recovery state commit failed");
+    }
+    if (!D::ReadTip(replayDb, history.back()->index, *rebuilt, true, actual) ||
+        !D::ReadTip(source, history.back()->index, *rebuilt, true, expected) ||
+        actual.digest != expected.digest || !D::AuditAncestry(replayDb, history.back()->index) ||
+        !rebuilt->GetHeadBlocks().empty() ||
+        rebuilt->HaveCoin(COutPoint(history.front()->block.vtx[0]->GetHash(), 0)))
+        return state.Error("AustraByte recovered state inconsistent");
+
+    out.needsReplacement = !SameCoinDatabase(existing, *rebuilt);
+    out.history = std::move(history);
+    out.coins = std::move(rebuilt);
+    return true;
+}
+
+// Copy a verified replay into a FRESH caller-owned isolated database. Never
+// delete or overwrite the original chainstate. On write failure the scratch
+// destination must be discarded. Directory promotion, fsync ordering and
+// recovery from damaged committed block storage are separate runtime work.
+inline bool WriteRecoveryToFreshCoins(const PreparedRecovery& recovery,
+                                      CCoinsViewDB& destination, CValidationState& state)
+{
+    if (!recovery.coins || recovery.history.empty() ||
+        recovery.coins.get() == &destination ||
+        recovery.coins->GetBestBlock() != recovery.history.back()->hash ||
+        !recovery.coins->GetHeadBlocks().empty() ||
+        !destination.GetBestBlock().IsNull() || !destination.GetHeadBlocks().empty())
+        return state.Error("AustraByte recovery source or fresh destination invalid");
+    {
+        std::unique_ptr<CCoinsViewCursor> empty(destination.Cursor());
+        if (!empty || empty->Valid())
+            return state.Error("AustraByte recovery destination is not empty");
+    }
+    CCoinsViewCache copy(&destination);
+    std::unique_ptr<CCoinsViewCursor> cursor(recovery.coins->Cursor());
+    if (!cursor || cursor->GetBestBlock() != recovery.history.back()->hash)
+        return state.Error("AustraByte recovery cursor unavailable");
+    while (cursor->Valid()) {
+        COutPoint out;
+        Coin coin;
+        if (!cursor->GetKey(out) || !cursor->GetValue(coin) || coin.IsSpent() ||
+            coin.out.scriptPubKey.IsUnspendable() || copy.HaveCoin(out))
+            return state.Error("AustraByte recovered coin invalid or duplicate");
+        copy.AddCoin(out, std::move(coin), false);
+        cursor->Next();
+    }
+    copy.SetBestBlock(recovery.history.back()->hash);
+    if (!copy.Flush() || !SameCoinDatabase(*recovery.coins, destination))
+        return state.Error("AustraByte recovery destination verification failed");
     return true;
 }
 
