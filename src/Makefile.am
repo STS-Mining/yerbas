@@ -152,6 +152,7 @@ BITCOIN_CORE_H = \
   compressor.h \
   consensus/consensus.h \
   consensus/austrabyte.h \
+  consensus/austrabyte_genesis.h \
   consensus/tx_verify.h \
   core_io.h \
   core_memusage.h \

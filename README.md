@@ -4,7 +4,7 @@
 
 ## Development status
 
-This branch contains upstream source, project documentation and an isolated Austrabyte consensus arithmetic module with standalone tests. An independent Austrabyte blockchain has not yet been implemented or built. See the [consensus implementation and security test record](doc/austrabyte-consensus-testing.md) for results and blockers.
+This branch contains upstream source, project documentation and an isolated Austrabyte consensus arithmetic module with standalone tests. A zero-issuance [development genesis candidate](doc/austrabyte-genesis.md) has been constructed and structurally checked; its native GhostRider proof-of-work search is still pending. An independent Austrabyte blockchain has not yet been implemented or built. See the [consensus implementation and security test record](doc/austrabyte-consensus-testing.md) for results and blockers.
 
 The runtime still uses Yerbas names, network settings and consensus rules. Building this source currently produces Yerbas software; the project name in this README does not change which network it connects to.
 

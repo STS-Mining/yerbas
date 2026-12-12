@@ -48,7 +48,7 @@ The original upstream README is preserved at [README.yerbas.md](../README.yerbas
 - Confirmed retention of GhostRider proof of work; preserve its hashing implementation and verify miner and pool compatibility against the independent network.
 - Added a branch overview that distinguishes project preparation from a running independent network.
 
-The branch now includes the isolated C++ Austrabyte monetary consensus module and its unit tests. All seven standalone test cases (1,622 assertions) passed with UBSan enabled. See [consensus implementation and security test record](austrabyte-consensus-testing.md) for the implementation decisions and remaining integration/security blockers. The runtime still uses Yerbas's executable names, network identity, seed nodes, consensus settings and payment destinations. There is no implemented or tested independent Austrabyte network or release yet.
+The branch now includes the isolated C++ Austrabyte monetary consensus module and its unit tests. All seven standalone test cases (1,622 assertions) passed with UBSan enabled. See [consensus implementation and security test record](austrabyte-consensus-testing.md) for the implementation decisions and remaining integration/security blockers. The runtime still uses Yerbas's executable names, network identity, seed nodes, consensus settings and payment destinations. A separate zero-issuance development genesis candidate, native nonce-search test and independent serialization verifier have been prepared; see [development genesis](austrabyte-genesis.md). The structure is verified but the native GhostRider nonce search has not been run. No independent network or release has been enabled.
 
 ## Confirmed initial block reward
 
