@@ -153,21 +153,27 @@ jobs:
             austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-
       - name: Build Qt targets and run full native, private runtime and Qt tests
         env:
-          AUSTRA_BUILD_LOG_DIR: ${{ runner.temp }}/austrabyte-qt-build-logs
+          AUSTRA_BUILD_LOG_DIR: ci-qt-evidence
           AUSTRA_REQUIRE_CCACHE: '1'
           AUSTRA_FIRST_BLOCK_SMOKE: '1'
-        run: bash ci/austrabyte-build.sh
+        run: |
+          set -euo pipefail
+          # Trust only this checkout, also after the gate isolates HOME.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=safe.directory
+          export GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
+          bash ci/austrabyte-build.sh
       - name: Upload optional verification evidence only
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: austrabyte-debian13-qt-evidence
           path: |
-            ${{ runner.temp }}/austrabyte-qt-build-logs/run-*/*.log
-            ${{ runner.temp }}/austrabyte-qt-build-logs/run-*/*.xml
-            ${{ runner.temp }}/austrabyte-qt-build-logs/run-*/test-results/*.xml
-            ${{ runner.temp }}/austrabyte-qt-build-logs/run-*/test-results/*.log
-            ${{ runner.temp }}/austrabyte-qt-build-logs/run-*/environment.txt
-            ${{ runner.temp }}/austrabyte-qt-build-logs/run-*/result.txt
+            ci-qt-evidence/run-*/*.log
+            ci-qt-evidence/run-*/*.xml
+            ci-qt-evidence/run-*/test-results/*.xml
+            ci-qt-evidence/run-*/test-results/*.log
+            ci-qt-evidence/run-*/environment.txt
+            ci-qt-evidence/run-*/result.txt
           if-no-files-found: warn
           retention-days: 14

@@ -200,3 +200,12 @@ This is optional-build compatibility verification of the staged source
 changes. It does not make the inherited GUI an AustraByte wallet, approve
 artwork, verify pinned static Qt/cross-platform release installers, or
 establish a rebuild from the source archive. Those remain separate work.
+
+Build #50 exposed two failures in the new checks: the inherited source
+distribution referred to an absent `share/pixmaps/yerbas.ico`, and the Qt
+container's Git ownership check prevented the build from starting. Point
+the distribution and inherited NSIS template to the existing inherited Qt
+icon, scope Git trust to the selected CI checkout across disposable HOME
+changes, and use checkout-relative Qt evidence paths. The native and
+private-runtime gates passed before the distribution failure; the overall
+run failed. Keep all checks enabled and require a fresh successful run.

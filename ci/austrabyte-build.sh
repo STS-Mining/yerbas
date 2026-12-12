@@ -27,7 +27,8 @@ if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
     echo 'This build gate currently supports native Linux x86_64 only' >&2
     exit 2
 fi
-if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+tracked_status=$(git status --porcelain --untracked-files=no)
+if [[ -n "$tracked_status" ]]; then
     echo 'Use a dedicated clean checkout; tracked files have local changes' >&2
     exit 2
 fi
