@@ -251,7 +251,7 @@ if [[ "$qt_mode" == system ]]; then
     # Exercise inherited Qt unit fixtures only, never the normal GUI/node.
     # HOME, TMPDIR and XDG paths are already disposable and private.
     (cd "$logs"; run qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-qt")
-    (cd "$logs"; run private-qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-local-qt" \
+    (cd "$logs"; run private-qt-tests env QT_QPA_PLATFORM=minimal:enable_fonts "$root/src/qt/test/test_austrabyte-local-qt" \
         -o -,txt -o test-results/qt-AustraByteLocalClientTests.log,txt \
         -o test-results/qt-AustraByteLocalClientTests.xml,junitxml)
     private_gui=src/qt/austrabyte-qt
@@ -284,4 +284,12 @@ archives=(austrabyte-development-*.tar.gz)
 [[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
 run source-dist-verify python3 ci/verify_austrabyte_optional.py --archive "${archives[0]}"
 grep -Fq 'AUSTRABYTE_SOURCE_DISTRIBUTION=1' "$logs/source-dist-verify.log"
+run private-product-branding python3 ci/verify_private_austrabyte_identity.py
+grep -Fq 'AUSTRABYTE_PRIVATE_PRODUCT_BRANDING=1' "$logs/private-product-branding.log"
+package_qt=()
+if [[ "$qt_mode" == system ]]; then package_qt+=(--with-qt); fi
+run development-package python3 ci/package_austrabyte_development.py \
+    --revision "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" \
+    --output "$logs" "${package_qt[@]}"
+grep -Fq 'AUSTRABYTE_PRIVATE_PACKAGE=1' "$logs/development-package.log"
 printf 'PASS: native build (%s), required tests, private runtime and selected optional checks; public runtime activation remains disabled.\n' "$qt_mode" | tee "$logs/result.txt"

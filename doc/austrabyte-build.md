@@ -2,17 +2,25 @@
 
 ## Purpose and scope
 
-Compile and test the complete headless source on Ubuntu 24.04 x86-64, using the inherited pinned dependency system. The gate builds both inherited compatibility targets (yerbasd, yerbas-cli, test_austrabyte) and the isolated development programs (austrabyted, austrabyte-cli). Only the latter are exercised as private running nodes in disposable directories. This gate does not install software, start an inherited node, connect to a public coin network, publish binaries, change public network selection, or activate mainnet consensus. GUI and cross-platform builds, funded wallet runtime tests and a security review are separate later gates.
+Compile and test the complete headless source on Ubuntu 24.04 x86-64, using the inherited pinned dependency system. The gate builds both inherited compatibility targets (yerbasd, yerbas-cli, test_austrabyte) and the isolated development programs (austrabyted, austrabyte-cli). Only the latter are exercised as private running nodes in disposable directories. This gate does not install software, start an inherited node, connect to a public coin network, publish binaries, change public network selection, or activate mainnet consensus. The optional private Qt client is checked in the separate Debian 13 profile. Cross-platform builds, funded wallet runtime tests and a security review remain separate later gates.
 
-The dedicated [AustraByte workflow](../.github/workflows/austrabyte-build.yml) runs on new-coin pushes if repository Actions are enabled and accepts manual dispatch where supported. It is separate from the inherited Yerbas release matrix. The workflow uses read-only repository permissions, pinned action revisions copied from the inherited build, an Ubuntu 24.04 runner and two parallel compiler jobs. It uploads only logs and XML reports, not binaries or wallets. Since this repository is a fork, Actions may need to be enabled by the owner. An absent run or a failed run is not a passed build.
+The dedicated [AustraByte workflow](../.github/workflows/austrabyte-build.yml) runs on new-coin pushes if repository Actions are enabled and accepts manual dispatch where supported. It is separate from the inherited Yerbas release matrix. The workflow uses read-only repository permissions, pinned action revisions copied from the inherited build, an Ubuntu 24.04 runner and two parallel compiler jobs. It uploads only logs, XML reports and a disposable-wallet screenshot, not binaries or wallets. Since this repository is a fork, Actions may need to be enabled by the owner. An absent run or a failed run is not a passed build.
 
 ## Build caching
+
+The private GUI now has its own Qt suite with nine test methods alongside the seven
+inherited suites: 46 Qt cases in the verified #53 baseline. Its renderer
+uses `minimal:enable_fonts` and checks real glyph availability for meaningful
+visual evidence. The current revision also checks canonical private-product
+branding and actually extracts/runs allowlisted relocated Linux bundles.
+These checks retain every native/runtime/Qt requirement; bundles are not
+uploaded or installed. See the [development-package guide](austrabyte-development-package.md).
 
 The workflow also verifies the optional Qt configuration in an isolated
 Debian 13 container, using its supported system Qt 6.8+ packages and a
 separate cache scope. Set `AUSTRA_QT_MODE=system` locally only when the Qt
 development prerequisites are installed. The default remains headless.
-Both modes run the full native and private-runtime tests. Qt mode adds all
+Both modes run the full native and private-runtime tests. Qt mode adds the private Qt suite and all
 seven existing Qt suites with checked JUnit reports and never runs the
 normal inherited GUI. Both modes also build and inspect the actual source
 distribution archive. See the [migration record](austrabyte-rebranding.md)

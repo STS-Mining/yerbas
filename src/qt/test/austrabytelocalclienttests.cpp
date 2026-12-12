@@ -19,6 +19,7 @@
 #include <QLocalServer>
 #include <QPushButton>
 #include <QPixmap>
+#include <QRawFont>
 #include <QSignalSpy>
 #include <QTest>
 #include <QTabWidget>
@@ -48,6 +49,10 @@ QByteArray AustraByteLocalClientTests::run(const QString& name, const QStringLis
 
 void AustraByteLocalClientTests::initTestCase()
 {
+    const auto font = QRawFont::fromFont(QApplication::font());
+    QVERIFY(font.isValid());
+    QVERIFY(font.supportsCharacter(static_cast<uint>('A')));
+    QVERIFY(font.supportsCharacter(static_cast<uint>('0')));
     QVERIFY(directory.isValid());
     const QString path = "-datadir=" + directory.path();
     run("austrabyted", {path, "-init"});

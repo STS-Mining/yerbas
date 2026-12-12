@@ -37,6 +37,8 @@ DIST_FILES = (
     "src/qt/res/austrabyte/README.md", "src/qt/test/austrabytelocalclienttests.cpp", "src/qt/test/austrabytelocalclienttests.h",
     "doc/austrabyte-private-qt.md",
     "src/leveldb/LICENSE", "src/crypto/ctaes/COPYING", "src/secp256k1/COPYING",
+    "ci/package_austrabyte_development.py", "ci/verify_private_austrabyte_identity.py",
+    "doc/austrabyte-development-package.md",
 )
 
 

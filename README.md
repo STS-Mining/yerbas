@@ -6,9 +6,9 @@ AustraByte is an independent cryptocurrency under development, derived from the 
 
 The `new-coin` branch has a separately validated private development blockchain, an isolated Linux node and CLI, committed history and UTXO recovery, bounded loopback peer synchronisation, and a persistent local transaction pool. An encrypted offline development wallet supports address creation, backup/restore, balance calculations and signed transaction construction. Opt-in read-only wallet commands use the private same-user UNIX socket. These features are not an audited production wallet or public network.
 
-The verified baseline before the private Qt adaptation is [build #52](https://github.com/STS-Mining/yerbas/actions/runs/48983980748) at commit `473ac39d7700a6c074ae56fadabd4d80ae51f3bd`: both headless and Qt configurations passed all 404 executed native cases, 77 required AustraByte cases / 13,864 assertions and the private runtime gates. All seven existing Qt suites / 35 cases passed. Actual source distributions and their required resources, attribution and renamed build identities were verified.
+The verified private Qt checkpoint is [build #53](https://github.com/STS-Mining/yerbas/actions/runs/48987917869) at commit `2493f01c811e970de90bfa84d895cf962212815a`: both jobs passed all 404 executed native cases, 77 required AustraByte cases / 13,864 assertions and the private runtime gates. All eight Qt suites / 46 cases passed, including the real private-node GUI, coherent dashboard, exact amounts, disconnect clearing, malformed responses, executable isolation and original artwork. Actual source distributions were checked.
 
-This revision adds a separate read-only private Qt frontend, a coherent same-user dashboard snapshot and original AustraByte artwork. Its new rendering, transport, isolation and archive checks require their own successful build; the baseline result does not verify the changed revision.
+This revision adds real-font rendering checks, relocated private Linux development-package tests and a strict canonical-private-product branding check. Its fresh build and corrected screenshot still require verification. The separate full-branch inventory continues to show retained inherited compatibility code, historical references and the shared consensus ABI.
 
 See:
 - [Project identity, specifications and upstream provenance](doc/project-identity.md)
@@ -18,6 +18,7 @@ See:
 - [Headless build and test gate](doc/austrabyte-build.md)
 - [Rebranding migration and audit](doc/austrabyte-rebranding.md)
 - [Private Qt frontend, restrictions and usage](doc/austrabyte-private-qt.md)
+- [Private Linux development-package scope](doc/austrabyte-development-package.md)
 
 ## Build the isolated development binaries
 

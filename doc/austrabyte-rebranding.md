@@ -278,3 +278,26 @@ second chain field added during private RPC branding and require duplicate-
 free JSON in the runtime checks. This changes no value or storage format.
 The new dashboard is same-user/local only and contains no private keys.
 All these new changes require their own successful build before completion.
+
+## Private GUI checkpoint and development-package verification
+
+[Build #53](https://github.com/STS-Mining/yerbas/actions/runs/48987917869),
+commit `2493f01c811e970de90bfa84d895cf962212815a`, passed both jobs:
+404 native cases, 77 required AustraByte cases / 13,864 assertions, all
+private runtime checks, all eight Qt suites / 46 cases, private executable
+isolation and source archives. Downloaded XML evidence was checked. The
+Qt compiler cache hit rate was 98.43%.
+
+Visual inspection found the default minimal Qt backend rendering text as
+boxes. Enable its supported `enable_fonts` option for the private rendering
+tests and require a real font supporting letters and digits. Keep the
+existing Qt suite and every native/runtime check unchanged. The actual
+screenshot must be reviewed again after this correction.
+
+Add allowlisted private Linux bundle creation, exact extraction/hash checks
+and real relocated node/CLI execution. Retain copyright/vendor notices and
+the upstream README. Add a strict canonical-private-source/artwork branding
+check with six exact reviewed attribution/provenance/opcode exceptions,
+while retaining the separate full-branch inventory and inherited ABI and
+compatibility identities. See [development package scope](austrabyte-development-package.md).
+These new checks and the font correction require their own successful build.

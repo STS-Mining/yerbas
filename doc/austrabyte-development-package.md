@@ -1,0 +1,55 @@
+# Private Linux development packages
+
+The checked development profile supports Linux x86-64. The headless profile
+uses Ubuntu 24.04; the optional Qt profile uses Debian 13 system Qt 6.8+.
+The private backend has not been ported to Windows or macOS. Inherited
+installers retain their inherited identity and are not AustraByte packages.
+Further platform scope is a separate decision, not an automatic relabeling.
+
+After the matching development build passes, create and verify its bundle:
+
+```bash
+python3 ci/package_austrabyte_development.py \
+  --revision "$(git rev-parse HEAD)" \
+  --epoch "$(git show -s --format=%ct HEAD)" \
+  --output /absolute/private/package-output
+```
+
+Add `--with-qt` only after building the private Qt target with compatible
+system libraries. The script never installs a service or desktop handler,
+changes firewall rules, migrates wallets, or starts a public network.
+The optional GUI remains read-only and requires the existing private node.
+
+The explicit file list contains only the private executables, their original
+artwork when applicable, COPYING, checked-in vendor notices and accurate
+upstream/project documentation. It excludes inherited binaries, databases,
+wallets, keys, compiler caches and test state. The archive has a distinct
+development name, revision, normalized metadata and SHA-256 file manifest.
+It is a matching-build-OS bundle; it does not claim cross-distribution Qt
+portability or production-release installer verification.
+
+CI extracts the actual archive, checks its exact paths, modes, ownership
+metadata and file bytes, then exercises the relocated programs with build
+library-path overrides removed. It rejects missing or build-tree-only
+dependencies, checks all private help identities, starts a fresh genesis-only
+node in a disposable directory, queries the private dashboard through the
+relocated CLI, and stops it cleanly. No existing user data is used.
+
+CI uploads verification logs and the disposable-wallet screenshot. Bundles
+are built and tested without publishing binaries or performing an install.
+This new packaging revision requires a successful result from both jobs.
+
+## Branding verification scope
+
+The final private-product check scans the tracked canonical private sources
+and original artwork. Its six exact reviewed exceptions retain legal
+attribution, isolation/provenance comments and the shared asset-opcode
+identifier. Unknown legacy labels, changed/duplicated attribution or changed
+unreviewed artwork fail. The public runtime flag must remain disabled.
+
+The separate full-branch inventory remains required and visible. Inherited
+compatibility applications, the shared consensus ABI, historical documents,
+upstream translations/artwork and immutable fixtures are deliberately not
+silently renamed or described as AustraByte runtime functionality. A passing
+private-product check is not a claim that the whole inherited tree has no
+old strings or that a public release is ready.
