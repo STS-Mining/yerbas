@@ -6,6 +6,8 @@
 #include "deterministicmns.h"
 #include "providertx.h"
 #include "specialtx.h"
+#include "consensus/austrabyte_native_registration.h"
+#include <limits>
 
 #include "base58.h"
 #include "chainparams.h"
@@ -117,6 +119,100 @@ bool CheckAssetTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CValida
     
     return true;
 }
+
+namespace AustrabyteConsensus {
+namespace Smartnodes {
+
+uint256 RegistrationSigningHash(const Consensus::Params& params, const CProRegTx& payload)
+{
+    CHashWriter writer(SER_GETHASH, 0);
+    writer << std::string("AustraByte/ProRegTx/v1") << params.hashGenesisBlock << ::SerializeHash(payload);
+    return writer.GetHash();
+}
+
+bool CheckCandidateRegistration(const Consensus::Params& params, const CBlockIndex& parent,
+                                const CCoinsView& parentCoins, bool coinsAuthenticated,
+                                const CTransaction& tx, CandidateRegistration& result,
+                                CValidationState& state)
+{
+    result = {};
+    if (!Payments::IsProfile(params) || !coinsAuthenticated || !parent.phashBlock ||
+        parent.nHeight < 0 || parent.nHeight == std::numeric_limits<int>::max() ||
+        parent.GetBlockHash().IsNull() || parentCoins.GetBestBlock() != parent.GetBlockHash() ||
+        (parent.nHeight == 0 && (parent.pprev || parent.GetBlockHash() != params.hashGenesisBlock)))
+        return state.Error("AustraByte registration parent state unresolved");
+    if (tx.nVersion != 3 || tx.nType != TRANSACTION_PROVIDER_REGISTER ||
+        tx.IsCoinBase() || tx.vin.empty() || tx.vout.empty())
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-type");
+
+    CProRegTx ptx;
+    if (!GetTxPayload(tx, ptx) || ptx.nVersion != CProRegTx::CURRENT_VERSION ||
+        ptx.nType != 0 || ptx.nMode != 0)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-payload");
+    if (ptx.keyIDOwner.IsNull() || !ptx.pubKeyOperator.IsValid() || ptx.keyIDVoting.IsNull())
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-key");
+    if (ptx.nOperatorReward != 0)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-operator-split");
+    if (ptx.addr != CService() && (!ptx.addr.IsValid() || ptx.addr.GetPort() == 0 ||
+                                  (!ptx.addr.IsIPv4() && !ptx.addr.IsIPv6())))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-service");
+    CTxDestination payout;
+    if ((!ptx.scriptPayout.IsPayToPublicKeyHash() && !ptx.scriptPayout.IsPayToScriptHash()) ||
+        !ExtractDestination(ptx.scriptPayout, payout) ||
+        payout == CTxDestination(ptx.keyIDOwner) || payout == CTxDestination(ptx.keyIDVoting))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-payee");
+
+    const int64_t height = static_cast<int64_t>(parent.nHeight) + 1;
+    const bool internal = ptx.collateralOutpoint.hash.IsNull();
+    COutPoint outpoint = ptx.collateralOutpoint;
+    CTxOut collateral;
+    if (internal) {
+        if (outpoint.n >= tx.vout.size())
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-index");
+        collateral = tx.vout[outpoint.n];
+        outpoint.hash = tx.GetHash();
+        if (!ptx.vchSig.empty())
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-signature");
+    } else {
+        Coin coin;
+        // An external reference must exist in the authenticated parent
+        // UTXO set. Newly created in-block collateral uses the internal form.
+        if (!parentCoins.GetCoin(outpoint, coin) || coin.IsSpent() ||
+            coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(parent.nHeight))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-missing");
+        collateral = coin.out;
+    }
+    // Registration uses the exact CURRENT tier, even during grace windows.
+    // Collateral confirmations gate PAYMENT, not submission of registration.
+    if (!RegistrationAmount(height, collateral.nValue))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-amount");
+    CTxDestination collateralDest;
+    if (collateral.scriptPubKey.IsUnspendable() || collateral.scriptPubKey.IsAssetScript() ||
+        !ExtractDestination(collateral.scriptPubKey, collateralDest) ||
+        collateralDest == CTxDestination(ptx.keyIDOwner) || collateralDest == CTxDestination(ptx.keyIDVoting))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-destination");
+    for (const auto& in : tx.vin) {
+        if (in.prevout.IsNull() || in.prevout == outpoint)
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-spent");
+    }
+    if (!CheckInputsHash(tx, ptx, state))
+        return false;
+    if (!internal) {
+        // Do not use CBitcoinAddress/GetKeyID: those depend on active Params().
+        const auto* collateralKey = boost::get<CKeyID>(&collateralDest);
+        std::string error;
+        if (!collateralKey || collateralKey->IsNull() || ptx.vchSig.size() != 65 ||
+            !CHashSigner::VerifyHash(RegistrationSigningHash(params, ptx), *collateralKey, ptx.vchSig, error))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-signature");
+    }
+    result.collateral = outpoint;
+    result.amount = collateral.nValue;
+    result.payload = std::move(ptx);
+    return true;
+}
+
+} // namespace Smartnodes
+} // namespace AustrabyteConsensus
 
 bool CheckProRegTx(const CTransaction& tx, const CBlockIndex* pindexPrev, CValidationState& state)
 {

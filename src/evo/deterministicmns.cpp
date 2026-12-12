@@ -6,6 +6,9 @@
 
 #include "deterministicmns.h"
 #include "specialtx.h"
+#include "consensus/austrabyte_native_registration.h"
+#include <limits>
+#include <set>
 
 #include "base58.h"
 #include "chainparams.h"
@@ -629,6 +632,125 @@ void CDeterministicMNManager::UpdatedBlockTip(const CBlockIndex* pindex)
 
     tipIndex = pindex;
 }
+
+namespace AustrabyteConsensus {
+namespace Smartnodes {
+
+bool BuildCandidateSmartnodeList(const Consensus::Params& params, CEvoDB& db,
+                                const CBlockIndex& parent, const CDeterministicMNList& parentList,
+                                const CCoinsView& parentCoins, bool listAuthenticated,
+                                bool coinsAuthenticated, const CBlock& block,
+                                CAmount fees, CAmount specialFees, CDeterministicMNList& result,
+                                ValidatedReward& reward, CValidationState& state)
+{
+    // Build in a private copy; never modify the input list or return a
+    // partially applied transition after any failed registration.
+    result = {};
+    reward = {};
+    if (!Payments::IsProfile(params) || parent.nHeight < 0 ||
+        parent.nHeight == std::numeric_limits<int>::max())
+        return state.Error("AustraByte registration profile or height unresolved");
+    if (block.vtx.empty() || !block.vtx.front() || !block.vtx.front()->IsCoinBase())
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-block");
+    std::set<COutPoint> spent;
+    std::set<uint256> txids;
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        if (!block.vtx[i] || !txids.insert(block.vtx[i]->GetHash()).second)
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-block-tx");
+        if (i == 0) continue;
+        const auto& tx = *block.vtx[i];
+        if (tx.IsCoinBase() || tx.vin.empty())
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-block-inputs");
+        for (const auto& in : tx.vin) {
+            if (in.prevout.IsNull() || !spent.insert(in.prevout).second)
+                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registration-block-spend");
+        }
+    }
+    Payments::ParentContext context;
+    if (!context.Load(db, parent, parentList, parentCoins, listAuthenticated, coinsAuthenticated))
+        return state.Error("AustraByte registration parent state unresolved");
+    ValidatedReward verified{};
+    if (!Payments::CheckCandidatePayments(params, context, block, fees, specialFees, verified, state))
+        return false;
+
+    const int height = parent.nHeight + 1;
+    CDeterministicMNList next = parentList;
+    std::set<COutPoint> registrations;
+    for (size_t i = 1; i < block.vtx.size(); ++i) {
+        const auto& tx = *block.vtx[i];
+        if (tx.nType == TRANSACTION_NORMAL && tx.vExtraPayload.empty()) continue;
+        if (tx.nVersion != 3 || tx.nType != TRANSACTION_PROVIDER_REGISTER)
+            return state.Error("AustraByte provider update or other special transaction not integrated");
+        CandidateRegistration reg;
+        if (!CheckCandidateRegistration(params, parent, parentCoins, coinsAuthenticated, tx, reg, state))
+            return false;
+        // Prevent same-block reuse or spending of new collateral, including
+        // spends in a different transaction later in the block.
+        if (spent.count(reg.collateral) || !registrations.insert(reg.collateral).second)
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-conflict");
+        const auto& ptx = reg.payload;
+        // Retain inherited uniqueness policy, checking BOTH original and
+        // evolving lists so a same-block replacement cannot recycle keys.
+        if (parentList.HasUniqueProperty(ptx.keyIDOwner) ||
+            parentList.HasUniqueProperty(ptx.pubKeyOperator) ||
+            next.HasUniqueProperty(ptx.keyIDOwner) ||
+            next.HasUniqueProperty(ptx.pubKeyOperator))
+            return state.DoS(100, false, REJECT_DUPLICATE, "bad-abyte-registration-duplicate-key");
+        if (ptx.addr != CService()) {
+            const auto prev = parentList.GetUniquePropertyMN(ptx.addr);
+            const auto cur = next.GetUniquePropertyMN(ptx.addr);
+            if ((prev && prev->collateralOutpoint != reg.collateral) ||
+                (cur && cur->collateralOutpoint != reg.collateral))
+                return state.DoS(100, false, REJECT_DUPLICATE, "bad-abyte-registration-duplicate-service");
+        }
+        if (next.GetTotalRegisteredCount() == std::numeric_limits<uint32_t>::max() ||
+            next.HasMN(tx.GetHash()))
+            return state.Error("AustraByte registration counter or ID conflict");
+        const auto replaced = next.GetMNByCollateral(reg.collateral);
+        if (replaced) next.RemoveMN(replaced->proTxHash);
+
+        auto node = std::make_shared<CDeterministicMN>();
+        node->proTxHash = tx.GetHash();
+        node->internalId = next.GetTotalRegisteredCount();
+        node->collateralOutpoint = reg.collateral;
+        node->nOperatorReward = 0;
+        auto nodeState = std::make_shared<CDeterministicMNState>(ptx);
+        nodeState->nRegisteredHeight = height;
+        nodeState->nCollateralAmount = reg.amount;
+        if (ptx.addr == CService()) nodeState->nPoSeBanHeight = height;
+        node->pdmnState = nodeState;
+        next.AddMN(node);
+        next.SetTotalRegisteredCount(next.GetTotalRegisteredCount() + 1);
+    }
+
+    // Spending old collateral removes the old node. Expired, unspent
+    // registrations remain in the list but cannot qualify for payments.
+    for (const auto& outpoint : spent) {
+        const auto old = next.GetMNByCollateral(outpoint);
+        if (old) next.RemoveMN(old->proTxHash);
+    }
+    // The payment is chosen using the authenticated parent, NOT the list
+    // after candidate registrations/spends. Update only the node actually
+    // paid a positive validated amount, if it still exists.
+    if (verified.paidNode != Hash{}) {
+        uint256 paid;
+        std::copy(verified.paidNode.begin(), verified.paidNode.end(), paid.begin());
+        const auto node = next.GetMN(paid);
+        if (node) {
+            auto updated = std::make_shared<CDeterministicMNState>(*node->pdmnState);
+            updated->nLastPaidHeight = height;
+            next.UpdateMN(paid, updated);
+        }
+    }
+    next.SetBlockHash(block.GetHash());
+    next.SetHeight(height);
+    result = std::move(next);
+    reward = verified;
+    return true;
+}
+
+} // namespace Smartnodes
+} // namespace AustrabyteConsensus
 
 bool CDeterministicMNManager::BuildNewListFromBlock(const CBlock& block, const CBlockIndex* pindexPrev, CValidationState& _state, CDeterministicMNList& mnListRet, bool debugLogs)
 {

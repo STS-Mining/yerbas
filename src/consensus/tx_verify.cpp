@@ -577,9 +577,11 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, c
 {
     const CAmount moneyLimit = NativeMoneyLimit(consensusParams);
     if (consensusParams.fAustraByteMonetaryRules) {
-        // Asset and other special-fee accounting has not yet been integrated.
-        // Do not allow the inherited special fee collector to mint ABYTE.
-        if (tx.nType != TRANSACTION_NORMAL || !tx.vExtraPayload.empty())
+        // Candidate provider registrations use ordinary fee conservation.
+        // Their payload, collateral and authorization are checked separately.
+        const bool ordinary = tx.nType == TRANSACTION_NORMAL && tx.vExtraPayload.empty();
+        const bool registration = tx.nVersion == 3 && tx.nType == TRANSACTION_PROVIDER_REGISTER;
+        if (!ordinary && !registration)
             return state.Error("AustraByte special transactions are not integrated");
         specialTxFee = 0;
     }
@@ -628,6 +630,11 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, c
     }
 
     txfee = txfee_aux;
+
+    // All supported ABYTE transaction types currently use ordinary fees.
+    // Never invoke the inherited, active-chain-dependent asset fee collector.
+    if (consensusParams.fAustraByteMonetaryRules)
+        return true;
 
     if(!checkSpecialTxFee(tx, txfee, specialTxFee, fFeeVerify)) {
         return state.DoS(100, false, REJECT_INVALID, "bad-txns-wrong-asset-fee-or-not-enable");
