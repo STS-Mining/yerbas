@@ -7,7 +7,14 @@ define(_CLIENT_VERSION_IS_RELEASE, true)
 define(_COPYRIGHT_YEAR, 2026)
 define(_COPYRIGHT_HOLDERS,[The %s developers])
 define(_COPYRIGHT_HOLDERS_SUBSTITUTION,[[Yerbas Core]])
-AC_INIT([Yerbas Core],[_CLIENT_VERSION_MAJOR._CLIENT_VERSION_MINOR._CLIENT_VERSION_REVISION._CLIENT_VERSION_BUILD],[https://github.com/The-Yerbas-Endeavor/yerbas/issues],[yerbascore],[https://yerbas.org/])
+dnl Source-package identity is distinct from the inherited network binaries.
+AC_INIT([AustraByte Development],[_CLIENT_VERSION_MAJOR._CLIENT_VERSION_MINOR._CLIENT_VERSION_REVISION._CLIENT_VERSION_BUILD],[https://github.com/STS-Mining/yerbas/issues],[austrabyte-development],[https://github.com/STS-Mining/yerbas])
+dnl Preserve the inherited application identity until its entry points are
+dnl separated or retired; this also keeps its packaging and URI keys stable.
+AC_DEFINE([INHERITED_APP_NAME], ["Yerbas Core"], [Inherited network application name])
+AC_SUBST([INHERITED_APP_NAME], ["Yerbas Core"])
+AC_SUBST([INHERITED_APP_TARNAME], [yerbascore])
+AC_SUBST([INHERITED_APP_URL], [https://yerbas.org/])
 AC_CONFIG_SRCDIR([src/validation.cpp])
 dnl Generate the canonical build configuration header.
 AC_CONFIG_HEADERS([src/config/austrabyte-config.h])

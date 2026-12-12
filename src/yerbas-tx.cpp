@@ -60,7 +60,7 @@ static int AppInitRawTx(int argc, char* argv[])
     if (argc<2 || gArgs.IsArgSet("-?") || gArgs.IsArgSet("-h") || gArgs.IsArgSet("-help"))
     {
         // First part of help message is specific to this utility
-        std::string strUsage = strprintf(_("%s yerbas-tx utility version"), _(PACKAGE_NAME)) + " " + FormatFullVersion() + "\n\n" +
+        std::string strUsage = strprintf(_("%s yerbas-tx utility version"), _(INHERITED_APP_NAME)) + " " + FormatFullVersion() + "\n\n" +
             _("Usage:") + "\n" +
               "  yerbas-tx [options] <hex-tx> [commands]  " + _("Update hex-encoded yerbas transaction") + "\n" +
               "  yerbas-tx [options] -create [commands]   " + _("Create hex-encoded yerbas transaction") + "\n" +

@@ -112,7 +112,7 @@ for(int i = 0; i < targets.size(); i++) {
               sh "docker rm -fv gitian-target || true"
             }
             sh "mv build/out/yerbascore-* ../yerbascore-binaries/"
-            sh "mv build/out/src/yerbascore-* ../yerbascore-binaries/"
+            sh "mv build/out/src/austrabyte-development-* ../yerbascore-binaries/"
           }
           archiveArtifacts artifacts: 'yerbascore-binaries/*', fingerprint: true
         }

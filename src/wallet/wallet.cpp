@@ -6336,12 +6336,12 @@ CWallet* CWallet::CreateWalletFromFile(const std::string walletFile)
                 walletFile));
         }
         else if (nLoadWalletRet == DB_TOO_NEW) {
-            InitError(strprintf(_("Error loading %s: Wallet requires newer version of %s"), walletFile, _(PACKAGE_NAME)));
+            InitError(strprintf(_("Error loading %s: Wallet requires newer version of %s"), walletFile, _(INHERITED_APP_NAME)));
             return nullptr;
         }
         else if (nLoadWalletRet == DB_NEED_REWRITE)
         {
-            InitError(strprintf(_("Wallet needed to be rewritten: restart %s to complete"), _(PACKAGE_NAME)));
+            InitError(strprintf(_("Wallet needed to be rewritten: restart %s to complete"), _(INHERITED_APP_NAME)));
             return nullptr;
         }
         else {

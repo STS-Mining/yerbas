@@ -17,7 +17,7 @@ BEGIN
         BLOCK "040904E4" // U.S. English - multilingual (hex)
         BEGIN
             VALUE "CompanyName",        "Yerbas"
-            VALUE "FileDescription",    "yerbas-cli (JSON-RPC client for " PACKAGE_NAME ")"
+            VALUE "FileDescription",    "yerbas-cli (JSON-RPC client for " INHERITED_APP_NAME ")"
             VALUE "FileVersion",        VER_FILEVERSION_STR
             VALUE "InternalName",       "yerbas-cli"
             VALUE "LegalCopyright",     COPYRIGHT_STR

@@ -83,9 +83,33 @@ package tarname and Autoconf metadata macros. It is evidence for a
 separate scoped package migration, not a claim that package branding or
 optional Qt and benchmark builds are complete.
 
+## Stage 3d — separate source-package and inherited application identity
+
+Build #46 verified zero active legacy configuration-header references
+and provided the package-consumer inventory. The top-level Autoconf
+source package is now `AustraByte Development`, with tarname
+`austrabyte-development`. The version, copyright and third-party
+package definitions remain unchanged. The source distribution directory
+and source archive consumers use the new tarname.
+
+Define an explicit inherited application name, tarname and URL for the
+inherited runtime messages, Qt translation extraction, installer and
+macOS volume metadata, Windows URI registration, and shared-library
+pkg-config description. Keep the inherited binary archive names in
+Gitian and change only the source archive names and consumers. The
+existing inherited executables and shared consensus ABI remain unchanged
+and are not relabeled as AustraByte production applications.
+
+The headless gate now verifies the generated header, Makefile, test
+configuration and installer metadata, and rejects source-package
+identity macros in tracked C/C++/Windows resource code. The source
+package is for development, not a release of AustraByte public-network
+binaries. Qt, benchmark, actual distribution archive, installer and
+Gitian builds still need their own verification.
+
 ## Remaining stages
 
-1. Verify the final configuration-header migration and optional build targets. Migrate remaining package/build identifiers with inherited executable/package identity separation. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
+1. Verify the generated source-package identity and optional Qt/benchmark and packaging builds. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
 2. Separate or retire the inherited network entry points before assigning production AustraByte binary names. The existing private `austrabyted` and `austrabyte-cli` are not aliases for inherited executables. Keep public runtime disabled.
 3. Migrate configuration/data-directory names, user-facing logs/RPC strings, translation resources, UI assets, icons, installer and package metadata. Verify actual binary images separately. Do not silently access or migrate existing upstream wallets/configuration.
 4. Review every remaining tracked match and path against a narrow explicit list of copyright, provenance/history and immutable consensus-data exceptions. Add a final zero-unapproved-reference gate and separately verify generated output and GUI/package builds.

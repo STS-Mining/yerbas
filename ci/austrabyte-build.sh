@@ -61,9 +61,9 @@ else
 fi
 printf 'AUSTRABYTE_CONFIG_REFERENCE_LINES=0\n' | tee -a "$logs/branding-config-references.log"
 printf 'AUSTRABYTE_CONFIG_REFERENCE_INVENTORY=1\n' | tee -a "$logs/branding-config-references.log"
-# Inventory package identifier consumers for the next stage; do not rename
-# inherited executable/package identity or shared consensus ABI implicitly.
-if git grep -I -n -i -E 'yerbascore|PACKAGE_(NAME|TARNAME|STRING|BUGREPORT|URL)|AC_INIT\(' -- . ':(exclude)ci/austrabyte-build.sh' > "$logs/branding-package-references.log"; then
+# Inventory both source-package and inherited application consumers.
+# Their identities must remain distinct during the development transition.
+if git grep -I -n -i -E 'yerbascore|PACKAGE_(NAME|TARNAME|STRING|BUGREPORT|URL)|INHERITED_APP_(NAME|TARNAME|URL)|AC_INIT\(' -- . ':(exclude)ci/austrabyte-build.sh' > "$logs/branding-package-references.log"; then
     cat "$logs/branding-package-references.log"
 else
     rc=$?
@@ -74,6 +74,21 @@ else
 fi
 printf 'AUSTRABYTE_PACKAGE_REFERENCE_LINES=%s\n' "$(wc -l < "$logs/branding-package-references.log")"
 printf 'AUSTRABYTE_PACKAGE_REFERENCE_INVENTORY=1\n' | tee -a "$logs/branding-package-references.log"
+# The generated source-package name must not leak into inherited C/C++
+# application labels or Windows resources. The translation recipe retains
+# its legacy environment variable and passes the explicit inherited value.
+if git grep -I -n -E '(^|[^[:alnum:]_])PACKAGE_(NAME|TARNAME|STRING|URL|BUGREPORT)([^[:alnum:]_]|$)' -- ':(glob)src/**/*.cpp' ':(glob)src/**/*.h' ':(glob)src/**/*.c' ':(glob)src/**/*.rc' ':(glob)src/**/*.mm' > "$logs/branding-inherited-app.log"; then
+    cat "$logs/branding-inherited-app.log"
+    echo 'Source-package identity used by inherited application source' >&2
+    exit 1
+else
+    rc=$?
+    if [[ "$rc" -ne 1 ]]; then
+        echo 'Application identity audit failed' >&2
+        exit "$rc"
+    fi
+fi
+printf 'AUSTRABYTE_INHERITED_APP_IDENTITY=1\n' | tee -a "$logs/branding-inherited-app.log"
 # CI requires ccache; local builds still use configure's automatic detection.
 ccache_args=()
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
@@ -105,6 +120,23 @@ if grep -Eq 'YERBAS_CONFIG_H' src/config/austrabyte-config.h src/config/austraby
     exit 1
 fi
 printf 'AUSTRABYTE_CONFIG_HEADER=1\n' | tee "$logs/branding-config-header.log"
+# Verify the real generated build metadata, including the inherited
+# installer template. Do not install, deploy or run inherited binaries.
+grep -Fxq '#define PACKAGE_NAME "AustraByte Development"' src/config/austrabyte-config.h
+grep -Fxq '#define PACKAGE_TARNAME "austrabyte-development"' src/config/austrabyte-config.h
+grep -Fxq '#define INHERITED_APP_NAME "Yerbas Core"' src/config/austrabyte-config.h
+grep -Fxq 'PACKAGE = austrabyte-development' Makefile
+grep -Fxq 'PACKAGE_NAME = AustraByte Development' Makefile
+grep -Fxq 'PACKAGE_TARNAME = austrabyte-development' Makefile
+grep -Fxq 'INHERITED_APP_NAME = Yerbas Core' Makefile
+grep -Fxq 'INHERITED_APP_TARNAME = yerbascore' Makefile
+grep -Fxq 'PACKAGE_NAME=AustraByte Development' test/config.ini
+grep -Fq 'Name "Yerbas Core (' share/setup.nsi
+grep -Eq '^OutFile .*/yerbascore-' share/setup.nsi
+if [[ -f libyerbasconsensus.pc ]]; then
+    grep -Fxq 'Name: Yerbas Core consensus library' libyerbasconsensus.pc
+fi
+printf 'AUSTRABYTE_PACKAGE_IDENTITY=1\n' | tee "$logs/branding-package-identity.log"
 run build make -j"$jobs"
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
     run ccache-stats ccache --show-stats

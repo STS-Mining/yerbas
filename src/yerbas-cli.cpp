@@ -90,11 +90,11 @@ static int AppInitRPC(int argc, char* argv[])
     }
 
     if (argc<2 || gArgs.IsArgSet("-?") || gArgs.IsArgSet("-h") || gArgs.IsArgSet("-help") || gArgs.IsArgSet("-version")) {
-        std::string strUsage = strprintf(_("%s RPC client version"), _(PACKAGE_NAME)) + " " + FormatFullVersion() + "\n";
+        std::string strUsage = strprintf(_("%s RPC client version"), _(INHERITED_APP_NAME)) + " " + FormatFullVersion() + "\n";
         if (!gArgs.IsArgSet("-version")) {
             strUsage += "\n" + _("Usage:") + "\n" +
-                  "  yerbas-cli [options] <command> [params]  " + strprintf(_("Send command to %s"), _(PACKAGE_NAME)) + "\n" +
-                  "  yerbas-cli [options] -named <command> [name=value] ... " + strprintf(_("Send command to %s (with named arguments)"), _(PACKAGE_NAME)) + "\n" +
+                  "  yerbas-cli [options] <command> [params]  " + strprintf(_("Send command to %s"), _(INHERITED_APP_NAME)) + "\n" +
+                  "  yerbas-cli [options] -named <command> [name=value] ... " + strprintf(_("Send command to %s (with named arguments)"), _(INHERITED_APP_NAME)) + "\n" +
                   "  yerbas-cli [options] help                " + _("List commands") + "\n" +
                   "  yerbas-cli [options] help <command>      " + _("Get help for a command") + "\n";
 
