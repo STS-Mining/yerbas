@@ -11,7 +11,7 @@
 #include "hash.h"
 #include "key.h"
 #include "streams.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 #include <limits>

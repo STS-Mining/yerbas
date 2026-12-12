@@ -65,7 +65,7 @@ run build make -j"$jobs"
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
     run ccache-stats ccache --show-stats
 fi
-for binary in src/yerbasd src/yerbas-cli src/austrabyted src/austrabyte-cli src/test/test_yerbas; do
+for binary in src/yerbasd src/yerbas-cli src/austrabyted src/austrabyte-cli src/test/test_austrabyte; do
     test -x "$binary"
 done
 # Internal archive names have changed, but the inherited executables
@@ -83,6 +83,27 @@ if grep -Eq 'libyerbas_|libyerbasqt' src/Makefile.am src/Makefile.qt.include; th
     exit 1
 fi
 printf 'AUSTRABYTE_INTERNAL_ARCHIVES=1\n' | tee "$logs/branding-archives.log"
+# Test/benchmark names must move together with sources and build variables.
+# Search tracked text, excluding historical documentation and this check.
+if git grep -I -n -i -E 'test_yerbas|bench_yerbas|(^|[^[:alnum:]_])yerbas_test(_check|_clean)?([^[:alnum:]_]|$)' -- . ':(exclude)doc/**' ':(exclude)README.yerbas.md' ':(exclude)ci/austrabyte-build.sh' > "$logs/branding-test-names.log"; then
+    cat "$logs/branding-test-names.log"
+    echo 'Old test or benchmark reference remains in tracked source/build files' >&2
+    exit 1
+else
+    rc=$?
+    if [[ "$rc" -ne 1 ]]; then
+        echo 'Test name audit could not run' >&2
+        exit "$rc"
+    fi
+fi
+for source in src/test/test_austrabyte.cpp src/test/test_austrabyte.h \
+              src/test/test_austrabyte_main.cpp src/test/test_austrabyte_fuzzy.cpp \
+              src/bench/bench_austrabyte.cpp; do
+    test -f "$source"
+done
+# Qt test and benchmark execution require separate future platform gates.
+test -x src/test/test_austrabyte_fuzzy
+printf 'AUSTRABYTE_TEST_TARGET_NAMES=1\n' | tee -a "$logs/branding-test-names.log"
 # No test sees the user's existing wallets, configuration or data directory.
 # The upstream unit test binary creates test-specific state below HOME/TMPDIR.
 mkdir -p "$logs/test-home" "$logs/test-tmp" "$logs/test-config" "$logs/test-data" "$logs/test-cache"
@@ -100,11 +121,11 @@ for suite in austrabyte_consensus_tests austrabyte_genesis_tests austrabyte_netw
     austrabyte_native_payment_tests \
     austrabyte_native_registration_tests \
     austrabyte_native_connect_tests; do
-    run "$suite" src/test/test_yerbas --run_test="$suite" --log_level=test_suite \
+    run "$suite" src/test/test_austrabyte --run_test="$suite" --log_level=test_suite \
         --report_format=XML --report_level=detailed --report_sink="$logs/$suite.xml"
     run "$suite-verify" python3 ci/verify_austrabyte_report.py "$logs/$suite.xml" --suite "$suite"
 done
-run native-all src/test/test_yerbas --log_level=test_suite --report_format=XML \
+run native-all src/test/test_austrabyte --log_level=test_suite --report_format=XML \
     --report_level=detailed --report_sink="$logs/native-all.xml"
 run native-all-verify python3 ci/verify_austrabyte_report.py "$logs/native-all.xml"
 # Only the new local-only development binaries, with disposable private dirs.
@@ -126,7 +147,7 @@ grep -Fq 'AUSTRABYTE_READONLY_WALLET_RPC=1' "$logs/standalone-local-runtime.log"
 # One explicit mining smoke run, separate from the fast regression suite.
 # Once its verified nonce is captured, replace the search with a fixed fixture.
 if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
-    run first-block-smoke env AUSTRABYTE_MINE_FIRST_BLOCK=1 src/test/test_yerbas \
+    run first-block-smoke env AUSTRABYTE_MINE_FIRST_BLOCK=1 src/test/test_austrabyte \
         --run_test=austrabyte_native_connect_tests/first_real_ghostrider_block_smoke \
         --log_level=test_suite --report_format=XML --report_level=detailed \
         --report_sink="$logs/first-block-smoke.xml"

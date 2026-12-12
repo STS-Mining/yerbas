@@ -4,7 +4,7 @@
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 #include "script/script.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 

@@ -3,7 +3,7 @@
 
 #include "assets/assetdb.h"
 #include "assets/assets.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include <boost/test/unit_test.hpp>
 #include <limits>
 #ifdef ENABLE_WALLET

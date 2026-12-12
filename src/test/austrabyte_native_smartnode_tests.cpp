@@ -1,6 +1,6 @@
 // Distributed under the MIT software license, see COPYING.
 #include "consensus/austrabyte_smartnodes_native.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 

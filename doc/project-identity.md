@@ -184,3 +184,5 @@ During initial development, changing the working name is straightforward. Once s
 ## Current implementation and rebranding status (12 December 2026)
 
 The private development daemon and CLI, isolated chain validation, persistent local mempool, encrypted offline wallet, transaction signing and opt-in read-only local wallet RPC are implemented and verified through build #40. Earlier entries above describe their original milestones and are historical records, not the present runtime status. Public runtime activation, real-value spending and mining/GUI release integration remain disabled. The staged [rebranding migration](austrabyte-rebranding.md) follows this verified milestone; it preserves the pinned genesis and all agreed consensus parameters.
+
+Rebranding stage 1 was verified in [build #41](https://github.com/STS-Mining/yerbas/actions/runs/48961788436): 404 native tests, 77 required AustraByte cases, 13,864 assertions, and both branding inventory and renamed headless archive gates passed. Stage 2 changes test and benchmark target names without changing consensus or test fixture data.

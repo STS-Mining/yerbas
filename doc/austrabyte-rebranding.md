@@ -15,13 +15,30 @@ The headless gate checks the required outputs and all previously required native
 
 The build gate produces a branch-wide text and filename inventory using `python3 ci/audit_austrabyte_branding.py`. It scans tracked regular UTF-8/UTF-16/UTF-32 text files, lists old product/ticker matches by file and line numbers, and reports binary, unknown-encoding, nonregular and LFS entries for manual review. Notice-line classification is a heuristic, never permission to delete or relabel authorship. The inventory intentionally reports historical references and its own matching patterns. It does not scan ignored generated files or inspect artwork visually; a successful inventory marker does not mean the migration is finished.
 
+## Stage 2 — test and benchmark build identity
+
+Rename the native unit-test executable to `src/test/test_austrabyte`,
+the deserialization fuzz target to `src/test/test_austrabyte_fuzzy`,
+the optional Qt test executable to `src/qt/test/test_austrabyte-qt`,
+and the optional benchmark to `src/bench/bench_austrabyte`.
+Rename the four native test harness source/header files and the benchmark
+entry source, their includes, header guard, Makefile/coverage targets,
+ignore rules, test runners and related packaging references together.
+The existing test case names, fixture bytes, inherited chain contexts,
+expected consensus results and all previous AustraByte test requirements
+are unchanged. The dedicated headless gate checks the renamed executable
+and harness files, and rejects old test/benchmark identifiers in
+tracked source/build files. Historical documentation may still cite
+old artifact names; this check is not a general branding exemption.
+Qt tests and benchmarks are renamed but not executed by the headless
+gate. They require separate build/packaging verification.
+
 ## Remaining stages
 
-1. Rename test/benchmark executables, test harness filenames and includes, and update all test entry points and CI scripts consistently.
-2. Migrate package/build identifiers, config header names and generated-file references. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
-3. Separate or retire the inherited network entry points before assigning production AustraByte binary names. The existing private `austrabyted` and `austrabyte-cli` are not aliases for inherited executables. Keep public runtime disabled.
-4. Migrate configuration/data-directory names, user-facing logs/RPC strings, translation resources, UI assets, icons, installer and package metadata. Verify actual binary images separately. Do not silently access or migrate existing upstream wallets/configuration.
-5. Review every remaining tracked match and path against a narrow explicit list of copyright, provenance/history and immutable consensus-data exceptions. Add a final zero-unapproved-reference gate and separately verify generated output and GUI/package builds.
-6. Repository rename to `STS-Mining/austrabyte` is last, after reviewing branch isolation, existing repository consumers, CI links and remotes. This stage leaves the current repo and main unchanged.
+1. Migrate package/build identifiers, config header names and generated-file references. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
+2. Separate or retire the inherited network entry points before assigning production AustraByte binary names. The existing private `austrabyted` and `austrabyte-cli` are not aliases for inherited executables. Keep public runtime disabled.
+3. Migrate configuration/data-directory names, user-facing logs/RPC strings, translation resources, UI assets, icons, installer and package metadata. Verify actual binary images separately. Do not silently access or migrate existing upstream wallets/configuration.
+4. Review every remaining tracked match and path against a narrow explicit list of copyright, provenance/history and immutable consensus-data exceptions. Add a final zero-unapproved-reference gate and separately verify generated output and GUI/package builds.
+5. Repository rename to `STS-Mining/austrabyte` is last, after reviewing branch isolation, existing repository consumers, CI links and remotes. This stage leaves the current repo and main unchanged.
 
 Rebranding alone must not alter network magic, genesis, chain selection, monetary rules, transaction validity, reward schedule or smartnode collateral. Never give inherited public-network binaries AustraByte names just to satisfy a text search. Miningcore integration and public testnet remain later gated work.

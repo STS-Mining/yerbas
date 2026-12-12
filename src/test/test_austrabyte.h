@@ -4,8 +4,8 @@
 // Distributed under the MIT software license, see the accompanying
 // file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
-#ifndef BITCOIN_TEST_TEST_YERBAS_H
-#define BITCOIN_TEST_TEST_YERBAS_H
+#ifndef BITCOIN_TEST_TEST_AUSTRABYTE_H
+#define BITCOIN_TEST_TEST_AUSTRABYTE_H
 
 #include "chainparamsbase.h"
 #include "fs.h"

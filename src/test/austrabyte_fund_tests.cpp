@@ -3,7 +3,7 @@
 #include "key.h"
 #include "primitives/transaction.h"
 #include "script/interpreter.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "utilstrencodings.h"
 
 #include <boost/test/unit_test.hpp>

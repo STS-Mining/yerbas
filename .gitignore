@@ -10,11 +10,11 @@ src/yerbas
 src/yerbasd
 src/yerbas-cli
 src/yerbas-tx
-src/test/test_yerbas
-src/test/test_yerbas_fuzzy
-src/qt/test/test_yerbas-qt
+src/test/test_austrabyte
+src/test/test_austrabyte_fuzzy
+src/qt/test/test_austrabyte-qt
 src/qt/res/css/colors/*
-src/bench/bench_yerbas
+src/bench/bench_austrabyte
 
 # autoreconf
 Makefile.in
@@ -106,7 +106,7 @@ build
 *.gcno
 *.gcda
 /*.info
-test_yerbas.coverage/
+test_austrabyte.coverage/
 total.coverage/
 coverage_percent.txt
 

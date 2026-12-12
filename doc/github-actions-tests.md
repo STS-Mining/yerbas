@@ -55,13 +55,13 @@ report. A crashing suite does not prevent the other suites from being tested.
 To reproduce locally after building:
 
 ```bash
-python3 ci/run-unit-tests.py src/test/test_yerbas --output test-results
+python3 ci/run-unit-tests.py src/test/test_austrabyte --output test-results
 ```
 
 For a focused run, repeat `--suite`:
 
 ```bash
-python3 ci/run-unit-tests.py src/test/test_yerbas --output test-results \
+python3 ci/run-unit-tests.py src/test/test_austrabyte --output test-results \
   --suite subsidy_tests --suite base58_tests --suite key_tests \
   --suite bloom_tests --suite rpc_tests
 ```

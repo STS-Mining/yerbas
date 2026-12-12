@@ -2,7 +2,7 @@
 #include "consensus/austrabyte_coinbase_native.h"
 #include "streams.h"
 #include "version.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 #include <limits>

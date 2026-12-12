@@ -2,7 +2,7 @@
 
 ## Purpose and scope
 
-Compile and test the complete headless source on Ubuntu 24.04 x86-64, using the inherited pinned dependency system. The gate builds both inherited compatibility targets (yerbasd, yerbas-cli, test_yerbas) and the isolated development programs (austrabyted, austrabyte-cli). Only the latter are exercised as private running nodes in disposable directories. This gate does not install software, start an inherited node, connect to a public coin network, publish binaries, change public network selection, or activate mainnet consensus. GUI and cross-platform builds, funded wallet runtime tests and a security review are separate later gates.
+Compile and test the complete headless source on Ubuntu 24.04 x86-64, using the inherited pinned dependency system. The gate builds both inherited compatibility targets (yerbasd, yerbas-cli, test_austrabyte) and the isolated development programs (austrabyted, austrabyte-cli). Only the latter are exercised as private running nodes in disposable directories. This gate does not install software, start an inherited node, connect to a public coin network, publish binaries, change public network selection, or activate mainnet consensus. GUI and cross-platform builds, funded wallet runtime tests and a security review are separate later gates.
 
 The dedicated [AustraByte workflow](../.github/workflows/austrabyte-build.yml) runs on new-coin pushes if repository Actions are enabled and accepts manual dispatch where supported. It is separate from the inherited Yerbas release matrix. The workflow uses read-only repository permissions, pinned action revisions copied from the inherited build, an Ubuntu 24.04 runner and two parallel compiler jobs. It uploads only logs and XML reports, not binaries or wallets. Since this repository is a fork, Actions may need to be enabled by the owner. An absent run or a failed run is not a passed build.
 
@@ -70,3 +70,7 @@ The persistent candidate state [run 48926076330](https://github.com/STS-Mining/y
 ## Internal build-artifact rebranding
 
 The first rebranding stage changes project-owned static archive targets to the AustraByte naming family, including the common, server, native consensus, CLI, utilities, wallet, crypto and optional Qt/ZMQ/SIMD archives. The active gate checks the renamed required headless artifacts and the Automake definitions. The public shared consensus ABI, inherited executable filenames and release packaging are intentionally not renamed in this stage. The gate also produces `branding-inventory.log` from the entire tracked checkout; see [the migration guide](austrabyte-rebranding.md). The new build must pass independently; the earlier build #40 is not proof that these names link successfully.
+
+## Renamed native test targets
+
+The headless build gate invokes `src/test/test_austrabyte`, checks the renamed fuzzy target and harness paths, and requires `AUSTRABYTE_TEST_TARGET_NAMES=1` before the unchanged native and private runtime regression gates. Optional `src/qt/test/test_austrabyte-qt` and `src/bench/bench_austrabyte` require their own build tests. Historical build evidence remains tied to the original commit and artifact names.

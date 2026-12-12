@@ -5,7 +5,7 @@
 #include "serialize.h"
 #include "streams.h"
 #include "hash.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <stdint.h>
 

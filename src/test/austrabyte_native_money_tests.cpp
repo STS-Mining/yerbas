@@ -7,7 +7,7 @@
 #include "consensus/tx_verify.h"
 #include "consensus/validation.h"
 #include "miner.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "validation.h"
 
 #include <boost/test/unit_test.hpp>

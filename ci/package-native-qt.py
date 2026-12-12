@@ -99,13 +99,13 @@ def main():
         shutil.copytree(args.prefix / 'share/licenses', target / 'share/licenses/qt', dirs_exist_ok=True)
     if sys.platform == 'darwin':
         mac_bundle(args.prefix, args.output, 'src/qt/yerbas-qt', 'Yerbas-Qt', version)
-        mac_bundle(args.prefix, args.tests_output, 'src/qt/test/test_yerbas-qt', 'test_yerbas-qt', version, test_runtime=True)
+        mac_bundle(args.prefix, args.tests_output, 'src/qt/test/test_austrabyte-qt', 'test_austrabyte-qt', version, test_runtime=True)
         (args.output / 'README-Qt.txt').write_text(
             'Yerbas-Qt.app includes Qt. Built for macOS 15 Intel.\n'
             'This CI build is ad-hoc signed, not Developer ID signed or notarized.\n')
     else:
         linux_bundle(args.prefix, args.output, 'src/qt/yerbas-qt', 'yerbas-qt')
-        linux_bundle(args.prefix, args.tests_output, 'src/qt/test/test_yerbas-qt', 'test_yerbas-qt')
+        linux_bundle(args.prefix, args.tests_output, 'src/qt/test/test_austrabyte-qt', 'test_austrabyte-qt')
         (args.output / 'README-Qt.txt').write_text(
             'Run ./yerbas-qt; keep the entire extracted directory together.\n'
             'Qt libraries and plugins are included. Use the Ubuntu version/architecture in the archive name.\n'

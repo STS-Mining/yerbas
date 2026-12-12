@@ -5,29 +5,29 @@ and tests weren't explicitly disabled.
 
 After configuring, they can be run with `make check`.
 
-To run the yerbasd tests manually, launch `src/test/test_yerbas`.
+To run the yerbasd tests manually, launch `src/test/test_austrabyte`.
 
 To add more yerbasd tests, add `BOOST_AUTO_TEST_CASE` functions to the existing
 .cpp files in the `test/` directory or add new .cpp files that
 implement new BOOST_AUTO_TEST_SUITE sections.
 
-To run the yerbas-qt tests manually, launch `src/qt/test/test_yerbas-qt`
+To run the yerbas-qt tests manually, launch `src/qt/test/test_austrabyte-qt`
 
 To add more yerbas-qt tests, add them to the `src/qt/test/` directory and
 the `src/qt/test/test_main.cpp` file.
 
 ### Running individual tests
 
-test_yerbas has some built-in command-line arguments; for
+test_austrabyte has some built-in command-line arguments; for
 example, to run just the getarg_tests verbosely:
 
-    test_yerbas --log_level=all --run_test=getarg_tests
+    test_austrabyte --log_level=all --run_test=getarg_tests
 
 ... or to run just the doubleyerbas test:
 
-    test_yerbas --run_test=getarg_tests/doubleyerbas
+    test_austrabyte --run_test=getarg_tests/doubleyerbas
 
-Run `test_yerbas --help` for the full list.
+Run `test_austrabyte --help` for the full list.
 
 ### Note on adding test cases
 
@@ -37,9 +37,9 @@ sense to simply use this framework rather than require developers to
 configure some other framework (we want as few impediments to creating
 unit tests as possible).
 
-The build system is setup to compile an executable called `test_yerbas`
+The build system is setup to compile an executable called `test_austrabyte`
 that runs all of the unit tests.  The main source file is called
-test_yerbas.cpp. To add a new unit test file to our test suite you need
+test_austrabyte.cpp. To add a new unit test file to our test suite you need
 to add the file to `src/Makefile.test.include`. The pattern is to create 
 one test file for each class or source file for which you want to create 
 unit tests.  The file naming convention is `<source_filename>_tests.cpp` 
@@ -72,7 +72,7 @@ rules; do not change consensus parameters merely to satisfy inherited tests.
 
 Run the directly affected unit suites after building:
 
-    src/test/test_yerbas --run_test=subsidy_tests,base58_tests,key_tests,bloom_tests,rpc_tests
+    src/test/test_austrabyte --run_test=subsidy_tests,base58_tests,key_tests,bloom_tests,rpc_tests
 
 Mining and wallet suites use the current coinbase amounts, active sigop and
 BIP68 limits, and `TIMESTAMP_WINDOW` for wallet rescan boundaries. Empty mining
@@ -89,7 +89,7 @@ that null commitments validate before and after serialization, that all regtest
 registry IDs match their parameter types, and that the public-network small
 quorums retain their existing sizes and thresholds.
 
-    src/test/test_yerbas --run_test=chainparams_tests
+    src/test/test_austrabyte --run_test=chainparams_tests
 
 ### Additional legacy fixture fixes
 
@@ -103,9 +103,9 @@ bytes. The arithmetic suite covers empty/short input, optional prefixes,
 non-hex suffixes, truncation, and the high limbs of 512-bit values. Rebuild the
 unit-test executable before checking these changes:
 
-    python3 ci/run-unit-tests.py src/test/test_yerbas --output test-results-updated --suite arith_uint256_tests --suite uint256_tests --suite amount_tests --suite governance_validators_tests
+    python3 ci/run-unit-tests.py src/test/test_austrabyte --output test-results-updated --suite arith_uint256_tests --suite uint256_tests --suite amount_tests --suite governance_validators_tests
 
-Asset GUI regression coverage is registered in `src/qt/test/assetviewtests.cpp`. After a GUI build, run `QT_QPA_PLATFORM=offscreen src/qt/test/test_yerbas-qt`. See `doc/asset-viewer-updates.md` for scope and remaining live-wallet checks.
+Asset GUI regression coverage is registered in `src/qt/test/assetviewtests.cpp`. After a GUI build, run `QT_QPA_PLATFORM=offscreen src/qt/test/test_austrabyte-qt`. See `doc/asset-viewer-updates.md` for scope and remaining live-wallet checks.
 
 `assetdb_tests` covers empty/exact/wildcard asset filters, reverse pagination in
 mixed-key databases, extreme negative offsets, and clearing stale wallet balance
@@ -117,7 +117,7 @@ outputs. It uses in-memory asset databases with the normal testing fixture.
 legacy asset-store migration, corruption rejection, and paused reward imports:
 
 ```sh
-src/test/test_yerbas --run_test=asset_wallet_tests --log_level=test_suite
+src/test/test_austrabyte --run_test=asset_wallet_tests --log_level=test_suite
 ```
 
 See `doc/wallet-asset-storage.md` for the record format and migration policy.

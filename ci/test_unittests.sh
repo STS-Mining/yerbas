@@ -24,7 +24,7 @@ cd build-ci/yerbascore-$BUILD_TARGET
 
 if [ "$DIRECT_WINE_EXEC_TESTS" = "true" ]; then
   # Inside Docker, binfmt isn't working so we can't trust in make invoking windows binaries correctly
-  wine ./src/test/test_yerbas.exe
+  wine ./src/test/test_austrabyte.exe
 else
   make $MAKEJOBS check VERBOSE=1
 fi

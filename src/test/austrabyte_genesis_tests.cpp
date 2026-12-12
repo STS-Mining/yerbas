@@ -3,7 +3,7 @@
 #include "consensus/austrabyte_genesis.h"
 #include "pow.h"
 #include "streams.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "utilstrencodings.h"
 #include "version.h"
 

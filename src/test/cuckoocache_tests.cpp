@@ -4,7 +4,7 @@
 #include <boost/test/unit_test.hpp>
 #include "cuckoocache.h"
 #include "script/sigcache.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "random.h"
 #include <deque>
 #include <thread>

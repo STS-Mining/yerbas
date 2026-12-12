@@ -8,7 +8,7 @@
 #include "key.h"
 #include "util.h"
 #include "utilstrencodings.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "bip39.h"
 
 #include <boost/test/unit_test.hpp>

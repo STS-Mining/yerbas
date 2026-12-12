@@ -73,8 +73,8 @@ clean_exe src/yerbas-cli
 clean_exe src/yerbasd
 clean_exe src/yerbas-gtest
 clean_exe src/yerbas-tx
-clean_exe src/test/test_yerbas
-clean_exe src/test/test_yerbas_fuzzy
+clean_exe src/test/test_austrabyte
+clean_exe src/test/test_austrabyte_fuzzy
 
 clean_exe src/leveldb/db_bench
 clean_exe src/leveldb/leveldbutil

@@ -7,7 +7,7 @@
 #include "data/proposals_valid.json.h"
 #include "data/proposals_invalid.json.h"
 
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <iostream>
 #include <fstream>

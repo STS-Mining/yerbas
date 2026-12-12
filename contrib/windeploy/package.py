@@ -114,7 +114,7 @@ def main():
         (bin_dir / 'qt.conf').write_text('[Paths]\nPrefix=.\nPlugins=plugins\n', encoding='utf-8')
         copy_runtime(prefix, bin_dir, args.host + '-g++', args.host + '-objdump')
     shutil.copytree(bin_dir, tests, dirs_exist_ok=True)
-    for binary in ('test/test_yerbas.exe', 'qt/test/test_yerbas-qt.exe'):
+    for binary in ('test/test_austrabyte.exe', 'qt/test/test_austrabyte-qt.exe'):
         shutil.copy2(built_executable(build / 'src' / binary), tests / Path(binary).name)
     if args.static:
         for directory in (bin_dir, tests):

@@ -8,7 +8,7 @@
 #include "evo/specialtx.h"
 #include "messagesigner.h"
 #include "netbase.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "core_io.h"
 #include "rpc/client.h"
 #include "rpc/server.h"

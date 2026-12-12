@@ -6,7 +6,7 @@
 #include "txdb.h"
 #include "uint256.h"
 #include "random.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 

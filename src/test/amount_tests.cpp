@@ -4,7 +4,7 @@
 
 #include "amount.h"
 #include "policy/feerate.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 

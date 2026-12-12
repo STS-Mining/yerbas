@@ -3,7 +3,7 @@
 
 #include "governance/governance.h"
 
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 

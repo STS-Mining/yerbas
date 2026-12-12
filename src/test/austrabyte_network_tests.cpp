@@ -1,7 +1,7 @@
 // Distributed under the MIT software license, see COPYING.
 #include "base58.h"
 #include "chainparams_austrabyte.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 
 #include <boost/test/unit_test.hpp>
 #include <algorithm>

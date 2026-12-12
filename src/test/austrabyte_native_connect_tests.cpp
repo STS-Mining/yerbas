@@ -6,7 +6,7 @@
 #include "wallet/austrabyte_development_balances.h"
 #include "wallet/austrabyte_development_signing.h"
 #include "key.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "utilstrencodings.h"
 
 #include <boost/test/unit_test.hpp>

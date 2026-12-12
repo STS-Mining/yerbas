@@ -8,7 +8,7 @@
 #include "assets/assets.h"
 #include "assets/messages.h"
 #include "assets/myassetsdb.h"
-#include "test/test_yerbas.h"
+#include "test/test_austrabyte.h"
 #include "base58.h"
 #include "rpc/server.h"
 #include "univalue.h"
