@@ -4,6 +4,9 @@ import contextlib
 import hashlib
 import json
 import struct
+import socket
+import socketserver
+import threading
 import os
 import pathlib
 import subprocess
@@ -103,6 +106,8 @@ def main():
     print("AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1")
     peer_sync_test()
     print("AUSTRABYTE_PRIVATE_PROCESS_SYNC=1")
+    loopback_sync_test()
+    print("AUSTRABYTE_LOOPBACK_AUTO_SYNC=1")
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -140,8 +145,8 @@ def child(parent, script, nonce):
 
 
 @contextlib.contextmanager
-def running_node(arg):
-    proc = subprocess.Popen([str(DAEMON), arg], stdout=subprocess.PIPE,
+def running_node(arg, *options):
+    proc = subprocess.Popen([str(DAEMON), arg, *options], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True)
     try:
         deadline = time.monotonic() + 20
@@ -236,6 +241,111 @@ def peer_sync_test():
         with running_node(arg_a), running_node(arg_b):
             sync(arg_a, b, False, THIRD_ID)
             assert info(arg_a)["chainwork"] == info(arg_b)["chainwork"]
+
+
+def loopback_sync_test():
+    second = child(FIRST, b"\x52\x00", 802)
+    sibling = child(FIRST, b"\x52\x51", 1657)
+    third = child(sibling, b"\x53\x00", 1265)
+
+    class WrongGenesis(socketserver.BaseRequestHandler):
+        def handle(self):
+            self.request.settimeout(2)
+            data = bytearray()
+            while True:
+                chunk = self.request.recv(256)
+                if not chunk:
+                    break
+                data += chunk
+                assert len(data) <= 128
+            assert data == b"abyte-dev-v1 getchain\n"
+            reply = {"result": {"protocol": 1, "chain": "austrabyte-dev",
+                                "genesis": "00" * 32, "blocks": []}}
+            self.request.sendall(json.dumps(reply).encode() + b"\n")
+            self.request.shutdown(socket.SHUT_WR)
+
+    with tempfile.TemporaryDirectory(prefix="abyte-tcp-", dir="/tmp") as name:
+        root = pathlib.Path(name).resolve()
+        a, b = root / "a", root / "b"
+        for node in (a, b):
+            node.mkdir(mode=0o700)
+            call(DAEMON, "-datadir=" + str(node), "-init")
+        arg_a, arg_b = "-datadir=" + str(a), "-datadir=" + str(b)
+        call(DAEMON, arg_a, "-peerlisten=0.0.0.0", ok=False)
+        call(DAEMON, arg_a, "-peerport=8.8.8.8:17420", ok=False)
+        call(DAEMON, arg_a, "-check", "-peerlisten=0", ok=False)
+        call(DAEMON, arg_a, "-peerlisten=17420", "-peerport=17420", ok=False)
+
+        def info(arg):
+            return json.loads(call(CLI, arg, "getblockchaininfo").stdout)
+
+        def peers(arg):
+            return json.loads(call(CLI, arg, "getpeerinfo").stdout)
+
+        def wait_for(predicate, description):
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if predicate():
+                    return
+                time.sleep(0.1)
+            raise AssertionError("Timed out: " + description)
+
+        with running_node(arg_a):
+            call(CLI, arg_a, "submitblock", FIRST.hex())
+            call(CLI, arg_a, "submitblock", second.hex())
+            assert peers(arg_a)["listen_port"] is None
+            assert info(arg_a)["bestblockhash"] == SECOND_ID
+
+        # Reject an incompatible response even though the peer is local.
+        with socketserver.TCPServer(("127.0.0.1", 0), WrongGenesis) as fake:
+            worker = threading.Thread(target=fake.serve_forever, daemon=True)
+            worker.start()
+            try:
+                with running_node(arg_a, "-peerport=" + str(fake.server_address[1])):
+                    wait_for(lambda: peers(arg_a)["sync_failures"] > 0, "wrong genesis rejected")
+                    assert "identity" in peers(arg_a)["last_error"]
+                    assert info(arg_a)["bestblockhash"] == SECOND_ID
+            finally:
+                fake.shutdown()
+                worker.join()
+
+        # B listens only on loopback; TCP is a read-only peer protocol,
+        # not the protected local administrative control socket.
+        with running_node(arg_b, "-peerlisten=0"):
+            port = peers(arg_b)["listen_port"]
+            assert 1024 <= port <= 65535
+            assert peers(arg_b)["loopback_only"]
+            call(CLI, arg_b, "submitblock", FIRST.hex())
+            call(CLI, arg_b, "submitblock", sibling.hex())
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                sock.sendall(b"stop\n")
+                sock.shutdown(socket.SHUT_WR)
+                with sock.makefile("rb") as response:
+                    assert "error" in json.loads(response.read())
+            assert info(arg_b)["bestblockhash"] == SIBLING_ID
+        with running_node(arg_a, "-peerport=" + str(port)):
+            wait_for(lambda: peers(arg_a)["sync_failures"] > 0, "unavailable peer retry")
+            with running_node(arg_b, "-peerlisten=" + str(port)):
+                wait_for(lambda: peers(arg_a)["sync_successes"] > 0, "peer reconnect")
+                assert info(arg_a)["bestblockhash"] == SECOND_ID
+                assert info(arg_b)["bestblockhash"] == SIBLING_ID
+                call(CLI, arg_b, "submitblock", third.hex())
+                wait_for(lambda: info(arg_a)["bestblockhash"] == THIRD_ID, "automatic higher-work sync")
+                assert info(arg_a)["chainwork"] == info(arg_b)["chainwork"]
+                assert not info(arg_a)["networkactive"]
+                assert not info(arg_b)["networkactive"]
+            # Stop B, let A retry, and restart B with the same listen port.
+            failures = peers(arg_a)["sync_failures"]
+            wait_for(lambda: peers(arg_a)["sync_failures"] > failures, "peer disconnect detected")
+            successes = peers(arg_a)["sync_successes"]
+            with running_node(arg_b, "-peerlisten=" + str(port)):
+                wait_for(lambda: peers(arg_a)["sync_successes"] > successes, "peer restart detected")
+                assert info(arg_a)["bestblockhash"] == info(arg_b)["bestblockhash"] == THIRD_ID
+        for arg in (arg_a, arg_b):
+            checked = json.loads(call(DAEMON, arg, "-check").stdout)
+            assert checked["blocks"] == 3
+            assert checked["bestblockhash"] == THIRD_ID
+            assert not checked["recovered"]
 
 
 if __name__ == "__main__":

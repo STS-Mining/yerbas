@@ -1,10 +1,11 @@
 // Distributed under the MIT software license, see COPYING.
 // Independent, private, development-only process. Never starts Yerbas
-// AppInit, HTTP RPC, TCP peer networking, wallets or the public chain.
+// AppInit, HTTP RPC, public peer networking, wallets or the public chain.
 #if defined(HAVE_CONFIG_H)
 #include "config/yerbas-config.h"
 #endif
 #include "austrabyte_local_control.h"
+#include "austrabyte_loopback_peer.h"
 #include "consensus/austrabyte_native_startup.h"
 #include "crypto/sha256.h"
 #include "key.h"
@@ -23,6 +24,7 @@ namespace A = AustrabyteConsensus;
 namespace X = AustrabyteConsensus::Development;
 namespace D = AustrabyteConsensus::Smartnodes::Persistence;
 namespace L = AustrabyteLocal;
+namespace P = AustrabyteLoopback;
 
 namespace {
 constexpr size_t REPLAY_LIMIT = 256; // Bounded initial runtime, includes genesis.
@@ -316,13 +318,76 @@ public:
     int Get() const { return fd.Get(); }
 };
 
+std::string PeerSnapshot(const X::OpenedChainstate& opened)
+{
+    UniValue reply(UniValue::VOBJ);
+    reply.push_back(Pair("result", ExportChain(opened)));
+    return reply.write() + "\n";
+}
+
+struct PeerStatus {
+    int listenPort{-1};
+    int syncPort{-1};
+    uint64_t successes{0};
+    uint64_t failures{0};
+    std::string lastError;
+    bool lastSwitched{false};
+
+    UniValue Info() const
+    {
+        UniValue result(UniValue::VOBJ);
+        result.push_back(Pair("loopback_only", true));
+        result.push_back(Pair("listen_port", listenPort < 0 ? NullUniValue : UniValue(listenPort)));
+        result.push_back(Pair("sync_port", syncPort < 0 ? NullUniValue : UniValue(syncPort)));
+        result.push_back(Pair("sync_successes", successes));
+        result.push_back(Pair("sync_failures", failures));
+        result.push_back(Pair("last_error", lastError));
+        result.push_back(Pair("last_switched", lastSwitched));
+        return result;
+    }
+};
+
 void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
-           X::OpenedChainstate& opened)
+           X::OpenedChainstate& opened, int listenPort, int syncPort)
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
+    PeerStatus peers;
+    peers.syncPort = syncPort;
+    std::unique_ptr<P::Server> server;
+    if (listenPort >= 0) {
+        server = std::make_unique<P::Server>(listenPort, PeerSnapshot(opened));
+        peers.listenPort = server->Port();
+        if (peers.listenPort == syncPort)
+            throw std::runtime_error("Cannot synchronise from this node's own peer port");
+    }
+    auto refreshSnapshot = [&]() {
+        if (server) server->Publish(PeerSnapshot(opened));
+    };
     Listener listener(root);
+    auto nextPull = P::Clock::now();
     while (!stopping) {
+        if (server && !server->Healthy())
+            throw std::runtime_error("Development loopback listener failed");
+        if (syncPort >= 0 && P::Clock::now() >= nextPull) {
+            try {
+                UniValue reply;
+                if (!reply.read(P::Fetch(syncPort)) || !reply.isObject() ||
+                    reply.exists("error") || !reply["result"].isObject())
+                    throw std::runtime_error("Invalid development TCP peer response");
+                const auto result = ApplyChain(db, fund, opened, DecodePeerChain(reply["result"], opened));
+                peers.lastSwitched = result["switched"].get_bool();
+                if (peers.lastSwitched) refreshSnapshot();
+                ++peers.successes;
+                peers.lastError.clear();
+            } catch (const std::exception& e) {
+                ++peers.failures;
+                peers.lastError = std::string(e.what()).substr(0, 512);
+                peers.lastSwitched = false;
+            }
+            nextPull = P::Clock::now() + std::chrono::seconds(1);
+        }
+        if (stopping) break;
         pollfd ready{listener.Get(), POLLIN, 0};
         const int count = ::poll(&ready, 1, 200);
         if (count < 0 && errno == EINTR) continue;
@@ -343,8 +408,15 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 throw std::runtime_error("Development control peer is not the owning user");
             UniValue response(UniValue::VOBJ);
             try {
-                response.push_back(Pair("result", Dispatch(L::ReadLine(client.Get(), L::MAX_REQUEST),
-                    root, db, fund, opened)));
+                const auto command = L::ReadLine(client.Get(), L::MAX_REQUEST);
+                const auto prior = opened.history.back()->hash;
+                if (command == "getpeerinfo") {
+                    response.push_back(Pair("result", peers.Info()));
+                } else {
+                    const auto result = Dispatch(command, root, db, fund, opened);
+                    if (opened.history.back()->hash != prior) refreshSnapshot();
+                    response.push_back(Pair("result", result));
+                }
             } catch (const std::exception& e) {
                 response.push_back(Pair("error", std::string(e.what())));
             }
@@ -362,20 +434,31 @@ int main(int argc, char* argv[])
         std::cout << "AustraByte isolated Linux development node (no real funds or public network)\n"
                   << "Usage: austrabyted -datadir=/absolute/private/path [-init|-check]\n"
                   << "-init creates genesis in a new empty mode-0700 directory and exits.\n"
-                  << "-check verifies/rebuilds chainstate and exits. Default: foreground local control and explicit same-user sync.\n";
+                  << "-check verifies/rebuilds chainstate and exits. Default: foreground local control.\n"
+                  << "-peerlisten=PORT enables read-only TCP export on 127.0.0.1 (0 selects a port).\n"
+                  << "-peerport=PORT automatically pulls from one 127.0.0.1 peer.\n";
         return 0;
     }
     try {
         std::string directory;
         std::string mode;
+        int listenPort = -1, syncPort = -1;
         for (int i = 1; i < argc; ++i) {
             const std::string arg(argv[i]);
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
                 directory = arg.substr(9);
             else if ((arg == "-init" || arg == "-check") && mode.empty())
                 mode = arg;
+            else if (arg.compare(0, 12, "-peerlisten=") == 0 && listenPort < 0)
+                listenPort = P::ParsePort(arg.substr(12), true);
+            else if (arg.compare(0, 10, "-peerport=") == 0 && syncPort < 0)
+                syncPort = P::ParsePort(arg.substr(10), false);
             else throw std::runtime_error("Unsupported or duplicate development option: " + arg);
         }
+        if (!mode.empty() && (listenPort >= 0 || syncPort >= 0))
+            throw std::runtime_error("Peer options require foreground development operation");
+        if (listenPort >= 0 && listenPort == syncPort)
+            throw std::runtime_error("Cannot synchronise from this node's own peer port");
         ::umask(0077);
         const auto root = L::CheckRoot(directory);
         if (mode == "-init") L::RequireEmptyForInit(root);
@@ -417,7 +500,7 @@ int main(int argc, char* argv[])
         if (mode == "-init" || mode == "-check") {
             std::cout << Info(opened).write(2) << std::endl;
         } else {
-            Serve(root, db, fund, opened);
+            Serve(root, db, fund, opened, listenPort, syncPort);
         }
         return 0;
     } catch (const std::exception& e) {

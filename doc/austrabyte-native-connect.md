@@ -207,3 +207,43 @@ processes with previously verified development-only blocks, tests equal work,
 invalid input and higher-work reorganisation, and reopens both databases.
 The public runtime guard, all agreed coin specifications, and the insecure
 development-only fund fixture are unchanged.
+
+
+## Explicit loopback TCP peer transport
+
+The private Linux development runtime optionally listens on 127.0.0.1
+and pulls a bounded chain snapshot from one explicitly configured
+loopback port once per second. Networking is disabled by default.
+The listener accepts only the versioned read-only peer export request,
+not local administrative commands. It binds the numeric IPv4 loopback
+address and never resolves hostnames or accepts a configurable bind
+address. The Unix socket remains the CLI control channel.
+
+For two separately initialized private development directories:
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-b -peerlisten=17420
+src/austrabyted -datadir=/tmp/abyte-node-a -peerport=17420
+src/austrabyte-cli -datadir=/tmp/abyte-node-a getpeerinfo
+```
+
+A listen port of zero selects an available local port, reported by
+`getpeerinfo`. Explicit ports are 1024-65535. The peer identity and
+genesis, framing, byte budgets and candidate proof/consensus checks are
+required before a higher-work branch is accepted. Equal/lower work
+does not replace the existing tip. Socket operations have a single
+two-second deadline per connection. Unavailable or incompatible peers
+are retried and reported via success/failure counters and last error.
+The TCP worker serves an immutable serialized snapshot; only the main
+thread can change the active chain and databases.
+
+The integration test rejects nonnumeric address/port options, rejects
+a wrong-genesis response, tests TCP administrative command refusal,
+automatic competing-branch convergence, peer disconnect/restart and
+independent disk replay. This is a local test transport, not authenticated
+networking: other local users may read the development chain if enabled.
+Do not expose or forward this port. Full P2P handshakes, header-first
+incremental sync, discovery, peer management, production resource limits,
+wallets, mining and public network activation remain outstanding.
+The existing bounded development transport and consensus settings are
+unchanged.

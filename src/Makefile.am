@@ -708,7 +708,7 @@ yerbas_cli_LDADD += $(BACKTRACE_LIB) $(BOOST_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(
 
 # Private Linux development binaries; never installed with legacy binaries.
 if TARGET_LINUX
-austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h
+austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h austrabyte_loopback_peer.h
 austrabyted_CPPFLAGS = $(yerbasd_CPPFLAGS)
 austrabyted_CXXFLAGS = $(yerbasd_CXXFLAGS)
 austrabyted_LDFLAGS = $(yerbasd_LDFLAGS)

@@ -14,7 +14,7 @@ int main(int argc, char* argv[])
     if (argc == 2 && (std::string(argv[1]) == "-help" || std::string(argv[1]) == "--help")) {
         std::cout << "AustraByte isolated development CLI\n"
                   << "Usage: austrabyte-cli -datadir=/absolute/private/path command\n"
-                  << "Commands: getblockchaininfo, getblockcount, getbestblockhash, getchain, stop\n"
+                  << "Commands: getblockchaininfo, getblockcount, getbestblockhash, getchain, getpeerinfo, stop\n"
                   << "            syncfrom /absolute/peer/datadir, submitblock hex (development only)\n";
         return 0;
     }
