@@ -4,7 +4,7 @@
 
 ## Development status
 
-This branch contains the upstream source and the initial project documentation. An independent Austrabyte blockchain has not yet been implemented, built or tested.
+This branch contains upstream source, project documentation and an isolated Austrabyte consensus arithmetic module with standalone tests. An independent Austrabyte blockchain has not yet been implemented or built. See the [consensus implementation and security test record](doc/austrabyte-consensus-testing.md) for results and blockers.
 
 The runtime still uses Yerbas names, network settings and consensus rules. Building this source currently produces Yerbas software; the project name in this README does not change which network it connects to.
 
@@ -21,7 +21,7 @@ The [original Yerbas README](README.yerbas.md) is preserved for upstream context
 
 ## Next milestone
 
-Implement an isolated development network and demonstrate node synchronization, mining and wallet transfers. The ticker, feature set, monetary rules and launch arrangements remain open decisions.
+Implement an isolated development network and demonstrate node synchronization, mining and wallet transfers. Most monetary rules and features are documented; the new consensus module must be connected to an isolated chain and real block validation before network testing. Remaining design choices are recorded in the project documentation.
 
 ## Licensing and attribution
 
