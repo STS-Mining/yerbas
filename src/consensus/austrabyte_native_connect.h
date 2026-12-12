@@ -1,0 +1,256 @@
+// Distributed under the MIT software license, see COPYING.
+#ifndef AUSTRABYTE_NATIVE_CONNECT_H
+#define AUSTRABYTE_NATIVE_CONNECT_H
+
+#include "chainparams_austrabyte.h"
+#include "consensus/austrabyte_native_state.h"
+#include "consensus/austrabyte_native_money.h"
+#include "consensus/consensus.h"
+#include "consensus/merkle.h"
+#include "consensus/tx_verify.h"
+#include "policy/policy.h"
+#include "pow.h"
+#include "script/interpreter.h"
+
+namespace AustrabyteConsensus {
+namespace Development {
+namespace D = Smartnodes::Persistence;
+
+// Offline connection always uses the exact development profile. The only
+// caller-supplied parameter is the test fund redeem script; it is NOT a
+// public network configuration or a selectable daemon option.
+inline Consensus::Params Parameters(const Coinbase::Script& testFund)
+{
+    const Network::DevelopmentChainParams profile;
+    auto params = profile.GetConsensus();
+    params.austrabyteFundRedeemScript = testFund;
+    return params;
+}
+
+inline bool SupportedTransaction(const CTransaction& tx)
+{
+    if (tx.nType == TRANSACTION_NORMAL)
+        return (tx.nVersion == 1 || tx.nVersion == 2) && tx.vExtraPayload.empty();
+    return tx.nVersion == 3 && !tx.vExtraPayload.empty() &&
+        (tx.nType == TRANSACTION_PROVIDER_REGISTER ||
+         tx.nType == TRANSACTION_PROVIDER_UPDATE_SERVICE ||
+         tx.nType == TRANSACTION_PROVIDER_UPDATE_REGISTRAR ||
+         tx.nType == TRANSACTION_PROVIDER_UPDATE_REVOKE);
+}
+
+// Assets are not enabled in this isolated connector. Reject the actual
+// opcode, not bytes inside pushed data (e.g. pubkeys/signatures).
+inline bool NativeScript(const CScript& script)
+{
+    if (script.size() > MAX_SCRIPT_SIZE || script.IsAssetScript() || script.IsNullAsset()) return false;
+    auto pc = script.begin();
+    while (pc != script.end()) {
+        opcodetype op;
+        if (!script.GetOp(pc, op) || op == OP_YERB_ASSET) return false;
+    }
+    return true;
+}
+
+inline bool NativeSpend(const CScript& sig, const CScript& prev)
+{
+    if (!NativeScript(sig) || !NativeScript(prev)) return false;
+    if (!prev.IsPayToScriptHash()) return true;
+    if (!sig.IsPushOnly()) return false;
+    std::vector<unsigned char> data;
+    auto pc = sig.begin();
+    while (pc != sig.end()) {
+        opcodetype op;
+        if (!sig.GetOp(pc, op, data)) return false;
+    }
+    if (data.empty()) return false;
+    return NativeScript(CScript(data.begin(), data.end()));
+}
+
+// Use signed 64-bit arithmetic for BIP68 heights to avoid the inherited
+// int addition overflow near the maximum index height.
+inline bool RelativeLocks(const CTransaction& tx, const CCoinsViewCache& coins,
+                          const CBlockIndex& index)
+{
+    if (tx.nVersion < 2) return true;
+    for (const auto& in : tx.vin) {
+        if (in.nSequence & CTxIn::SEQUENCE_LOCKTIME_DISABLE_FLAG) continue;
+        const auto& coin = coins.AccessCoin(in.prevout);
+        if (coin.IsSpent() || coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(index.nHeight))
+            return false;
+        const int64_t value = in.nSequence & CTxIn::SEQUENCE_LOCKTIME_MASK;
+        if (in.nSequence & CTxIn::SEQUENCE_LOCKTIME_TYPE_FLAG) {
+            const int target = static_cast<int>(coin.nHeight) - 1;
+            const CBlockIndex* ancestor = index.pprev;
+            while (ancestor && ancestor->nHeight > target) ancestor = ancestor->pprev;
+            if (!ancestor || ancestor->nHeight != target ||
+                index.pprev->GetMedianTimePast() < ancestor->GetMedianTimePast() +
+                    (value << CTxIn::SEQUENCE_LOCKTIME_GRANULARITY)) return false;
+        } else if (static_cast<int64_t>(index.nHeight) < static_cast<int64_t>(coin.nHeight) + value) {
+            return false;
+        }
+    }
+    return true;
+}
+
+inline bool CheckHeader(const CBlock& block, const CBlockIndex& index, int64_t now,
+                        CValidationState& state)
+{
+    if (!D::IndexShape(index) || index.nHeight <= 0 || !D::IndexShape(*index.pprev) ||
+        index.GetBlockHash() != block.GetHash() || index.GetBlockHeader().GetHash() != block.GetHash() ||
+        block.hashPrevBlock != index.pprev->GetBlockHash() ||
+        index.pprev->GetBlockHeader().GetHash() != index.pprev->GetBlockHash())
+        return state.Error("AustraByte candidate index does not match its header ancestry");
+    if (block.nVersion < DEVELOPMENT_GENESIS_VERSION ||
+        block.GetBlockTime() <= index.pprev->GetMedianTimePast() ||
+        now < 0 || (block.GetBlockTime() > now && block.GetBlockTime() - now > 7200))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-header-time-or-version");
+    const Network::DevelopmentChainParams profile;
+    const auto& params = profile.GetConsensus();
+    if (block.nBits != GetNextWorkRequired(index.pprev, &block, params))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-difficulty");
+    // Do not accept cached PoW or a caller assertion of PoW validity.
+    if (!CheckProofOfWork(block.ComputeHash(), block.nBits, params))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-proof-of-work");
+    return true;
+}
+
+// Genesis initializes only an already isolated empty coin view bound to the
+// pinned zero-premine genesis. The caller owns the EvoDB transaction.
+inline bool Initialize(CEvoDB& db, const Coinbase::Script& testFund,
+                       const CBlock& block, const CBlockIndex& index,
+                       const CCoinsView& coins, CValidationState& state)
+{
+    const auto params = Parameters(testFund);
+    Coinbase::Script fund;
+    if (!Payments::ResolveFund(params, fund) || !D::IndexShape(index) ||
+        index.nHeight != 0 || index.GetBlockHeader().GetHash() != index.GetBlockHash() ||
+        !Payments::CheckMandatory(params, block, 0, state))
+        return state.Error("AustraByte isolated genesis or test fund unresolved");
+    if (block.ComputeHash().GetHex() != DEVELOPMENT_GENESIS_POW_HASH ||
+        !CheckProofOfWork(block.ComputeHash(), block.nBits, params) ||
+        coins.GetBestBlock() != index.GetBlockHash() ||
+        coins.HaveCoin(COutPoint(block.vtx[0]->GetHash(), 0)))
+        return state.Error("AustraByte isolated genesis proof or coin view inconsistent");
+    return D::StageGenesis(db, params, index, coins, true) ||
+           state.Error("AustraByte isolated genesis staging failed");
+}
+
+struct PreparedBody {
+    std::unique_ptr<CCoinsViewCache> coins;
+    CAmount fees{0};
+};
+
+// Body-only preparation is deliberately not a block-acceptance API. It
+// returns an unflushed UTXO overlay, not durable or authenticated state.
+// Full Connect below adds header/PoW checks, exact reward selection,
+// provider authorization and persistent child-state staging.
+inline bool PrepareBody(const Consensus::Params& params, const CBlock& block,
+                        const CBlockIndex& index, CCoinsViewCache& parentCoins,
+                        PreparedBody& result, CValidationState& state)
+{
+    result = {};
+    if (!Payments::IsProfile(params) || !D::IndexShape(index) || index.nHeight <= 0 ||
+        block.GetHash() != index.GetBlockHash() || block.hashPrevBlock != index.pprev->GetBlockHash() ||
+        parentCoins.GetBestBlock() != index.pprev->GetBlockHash())
+        return state.Error("AustraByte body parent or candidate mismatch");
+    if (block.vtx.empty() || block.vtx.size() > MaxBlockSize(true))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-size");
+    for (const auto& tx : block.vtx)
+        if (!tx || !SupportedTransaction(*tx))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-transaction-type");
+    if (::GetSerializeSize(block, SER_NETWORK, PROTOCOL_VERSION) > MaxBlockSize(true))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-size");
+    bool mutated = false;
+    if (BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-merkle");
+    if (!Payments::CheckMandatory(params, block, index.nHeight, state)) return false;
+    auto view = std::make_unique<CCoinsViewCache>(static_cast<CCoinsView*>(&parentCoins));
+    const unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
+        SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_NULLDUMMY;
+    CAmount fees = 0;
+    uint64_t sigops = 0;
+    std::set<uint256> txids;
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        const auto& tx = *block.vtx[i];
+        if (!txids.insert(tx.GetHash()).second || tx.IsCoinBase() != (i == 0))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-transaction");
+        if (::GetSerializeSize(tx, SER_NETWORK, PROTOCOL_VERSION) > MAX_STANDARD_TX_SIZE ||
+            !IsFinalTx(tx, index.nHeight, index.pprev->GetMedianTimePast()))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-transaction-size-or-finality");
+        for (const auto& out : tx.vout)
+            if (!NativeScript(out.scriptPubKey))
+                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-asset-or-output-script");
+        if (!CheckTransaction(tx, state, index.nHeight, 0, false, false, params)) return false;
+        // Never overwrite an unspent output of a previous transaction.
+        for (size_t n = 0; n < tx.vout.size(); ++n) {
+            const COutPoint out(tx.GetHash(), n);
+            if (parentCoins.HaveCoin(out) || view->HaveCoin(out))
+                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-duplicate-utxo");
+        }
+        if (i != 0) {
+            CAmount fee = 0, special = 0;
+            if (!Consensus::CheckTxInputs(tx, state, *view, index.nHeight, fee, special, true, params))
+                return false;
+            if (special != 0 || !CheckedMoneyAdd(fees, fee, MAX_GROSS_ISSUANCE))
+                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-fees");
+            if (!RelativeLocks(tx, *view, index))
+                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-relative-lock");
+            for (unsigned int n = 0; n < tx.vin.size(); ++n) {
+                const auto& coin = view->AccessCoin(tx.vin[n].prevout);
+                if (coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(index.nHeight) ||
+                    !NativeSpend(tx.vin[n].scriptSig, coin.out.scriptPubKey) ||
+                    !VerifyScript(tx.vin[n].scriptSig, coin.out.scriptPubKey, flags,
+                                  TransactionSignatureChecker(&tx, n, coin.out.nValue)))
+                    return state.DoS(100, false, REJECT_INVALID, "bad-abyte-input-script");
+            }
+        }
+        sigops += GetTransactionSigOpCount(tx, *view, flags);
+        if (sigops > MaxBlockSigOps(true))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-sigops");
+        if (i != 0) {
+            for (const auto& in : tx.vin)
+                if (!view->SpendCoin(in.prevout)) return state.Error("AustraByte input disappeared");
+        }
+        for (size_t n = 0; n < tx.vout.size(); ++n)
+            view->AddCoin(COutPoint(tx.GetHash(), n), Coin(tx.vout[n], index.nHeight, i == 0), false);
+    }
+    view->SetBestBlock(index.GetBlockHash());
+    result.coins = std::move(view);
+    result.fees = fees;
+    return true;
+}
+
+struct ConnectedCandidate {
+    PreparedBody body;
+    D::StoredState state;
+};
+
+// No global Params selection, P2P/RPC, chainActive mutation or daemon
+// startup. Caller must supply a complete validated parent index/UTXO view
+// and hold locks/open a transaction. On false/exception roll back. Only
+// after all validation succeeds may the caller commit and flush the overlay.
+// The existing EvoDB and UTXO DB are NOT crash-atomically coordinated here.
+inline bool Connect(CEvoDB& db, const Coinbase::Script& testFund, const CBlock& block,
+                    const CBlockIndex& index, CCoinsViewCache& parentCoins, int64_t now,
+                    bool justCheck, ConnectedCandidate& result, CValidationState& state)
+{
+    result = {};
+    if (!D::IndexShape(index) || index.nHeight <= 0) return state.Error("AustraByte candidate index unresolved");
+    D::StoredState stored;
+    if (!D::ReadTip(db, *index.pprev, parentCoins, true, stored))
+        return state.Error("AustraByte isolated parent state unavailable");
+    const auto params = Parameters(testFund);
+    PreparedBody body;
+    if (!PrepareBody(params, block, index, parentCoins, body, state) ||
+        !CheckHeader(block, index, now, state)) return false;
+    D::StoredState child;
+    if (!D::StageCandidate(db, params, index, block, parentCoins, *body.coins,
+                           true, true, justCheck, body.fees, 0, child, state)) return false;
+    result.body = std::move(body);
+    result.state = std::move(child);
+    return true;
+}
+
+} // namespace Development
+} // namespace AustrabyteConsensus
+#endif // AUSTRABYTE_NATIVE_CONNECT_H

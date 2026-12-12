@@ -336,11 +336,11 @@ bool CCoinsViewCache::SpendCoin(const COutPoint &outpoint, Coin* moveout, CAsset
         it->second.coin.Clear();
     }
     /** YERB START */
-    if (AreAssetsDeployed()) {
-        if (assetsCache) {
-            if (!assetsCache->TrySpendCoin(outpoint, tempCoin.out)) {
-                return error("%s : Failed to try and spend the asset. COutPoint : %s", __func__, outpoint.ToString());
-            }
+    // A native-only view with no asset cache must not consult the active
+    // network's asset activation state.
+    if (assetsCache && AreAssetsDeployed()) {
+        if (!assetsCache->TrySpendCoin(outpoint, tempCoin.out)) {
+            return error("%s : Failed to try and spend the asset. COutPoint : %s", __func__, outpoint.ToString());
         }
     }
     /** YERB END */
