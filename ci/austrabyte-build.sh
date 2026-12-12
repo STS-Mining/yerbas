@@ -61,6 +61,17 @@ test -f "$site"
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
     --with-gui=no --without-miniupnpc --disable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
+# The canonical and compatibility configuration headers must contain exactly
+# the same definitions; config.status adds a filename-specific first comment.
+test -s src/config/austrabyte-config.h
+test -s src/config/austrabyte-config.h.in
+test -s src/config/yerbas-config.h
+grep -Fxq '#define AUSTRABYTE_CONFIG_H' src/config/austrabyte-config.h
+cmp -s <(tail -n +2 src/config/austrabyte-config.h) <(tail -n +2 src/config/yerbas-config.h) || {
+    echo 'Generated configuration headers disagree' >&2
+    exit 1
+}
+printf 'AUSTRABYTE_CONFIG_HEADER=1\n' | tee "$logs/branding-config-header.log"
 run build make -j"$jobs"
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
     run ccache-stats ccache --show-stats

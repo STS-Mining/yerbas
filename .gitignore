@@ -37,9 +37,12 @@ config.log
 config.status
 configure
 libtool
+src/config/austrabyte-config.h
+src/config/austrabyte-config.h.in
 src/config/yerbas-config.h
 src/config/yerbas-config.h.in
 src/config/stamp-h1
+src/config/stamp-h2
 share/setup.nsi
 share/qt/Info.plist
 

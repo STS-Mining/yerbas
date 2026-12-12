@@ -33,9 +33,28 @@ old artifact names; this check is not a general branding exemption.
 Qt tests and benchmarks are renamed but not executed by the headless
 gate. They require separate build/packaging verification.
 
+## Stage 3a — canonical generated configuration header
+
+Autoconf and Autoheader generate `src/config/austrabyte-config.h` from
+`src/config/austrabyte-config.h.in`. During the include migration, the
+existing `src/config/yerbas-config.h` is generated from that very same
+template, with the same definitions and a shared guard. The legacy guard
+macro remains defined for compatibility. The two generated headers have
+separate Automake stamps. The version, utility and platform compatibility
+headers begin using the canonical name, and the headless gate checks the
+generated definitions agree. This is a transitional step, not a claim
+that all inherited includes have been renamed.
+
+Package tarball/installer identity remains unchanged because these build
+targets still distribute inherited executables. Changing the package name
+before auditing all consumers and separating those executable identities
+could mislabel an upstream-network build. The public shared consensus ABI,
+network parameters, runtime config files and data-directory names are
+unchanged.
+
 ## Remaining stages
 
-1. Migrate package/build identifiers, config header names and generated-file references. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
+1. Complete the include migration and remove the generated compatibility header only after a complete tracked-reference audit and build verification. Migrate the remaining package/build identifiers with the inherited executable/package identity separation. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
 2. Separate or retire the inherited network entry points before assigning production AustraByte binary names. The existing private `austrabyted` and `austrabyte-cli` are not aliases for inherited executables. Keep public runtime disabled.
 3. Migrate configuration/data-directory names, user-facing logs/RPC strings, translation resources, UI assets, icons, installer and package metadata. Verify actual binary images separately. Do not silently access or migrate existing upstream wallets/configuration.
 4. Review every remaining tracked match and path against a narrow explicit list of copyright, provenance/history and immutable consensus-data exceptions. Add a final zero-unapproved-reference gate and separately verify generated output and GUI/package builds.
