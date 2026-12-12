@@ -5,7 +5,7 @@
 #include "utilstrencodings.h"
 
 #include <boost/test/unit_test.hpp>
-#include <cstdlib>
+#include <array>
 #include <iostream>
 
 namespace A = AustrabyteConsensus;
@@ -393,24 +393,17 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
     BOOST_REQUIRE(D::ReadTip(f.db, child, f.coins, true, stored));
     BOOST_CHECK(f.coins.HaveCoin(firstReward));
 
-    // The ordinary regression suite is deterministic and fast. Only the
-    // explicitly enabled offline smoke run searches for a second block.
-    const char* enabled = std::getenv("AUSTRABYTE_MINE_FIRST_BLOCK");
-    if (!enabled || std::string(enabled) != "1") return;
-
+    // Replay the second offline proof captured by successful build gate 48928767902.
+    // Every invocation checks the real hash, target and connection; no nonce search.
     auto second = BodyCandidate(f.params, child, {}, 0);
     second.nBits = GetNextWorkRequired(&child, &second, f.params);
-    bool found = false;
-    uint256 secondProof;
-    for (uint32_t nonce = 0; nonce < 8192; ++nonce) {
-        second.nNonce = nonce;
-        secondProof = second.ComputeHash();
-        if (CheckProofOfWork(secondProof, second.nBits, f.params)) {
-            found = true;
-            break;
-        }
-    }
-    BOOST_REQUIRE_MESSAGE(found, "No second development block in bounded search; do not bypass proof of work");
+    second.nNonce = 802;
+    const auto secondProof = second.ComputeHash();
+    BOOST_REQUIRE_EQUAL(second.GetHash().GetHex(),
+        "cd8d36f3bdc8a70f8e408531ffdcfc62765b2979ca687fc6800bd9d0e60e9cf8");
+    BOOST_REQUIRE_EQUAL(secondProof.GetHex(),
+        "0011eedfe3693a1e5462c5635901c41fc888bfb3448f2aaa185888bac69c5a51");
+    BOOST_REQUIRE(CheckProofOfWork(secondProof, second.nBits, f.params));
     const auto secondHash = second.GetHash();
     CBlockIndex secondIndex;
     Index(secondIndex, second, secondHash, 2, &child);
@@ -477,5 +470,126 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
     std::cout << "AUSTRABYTE_SECOND_BLOCK_HASH=" << secondHash.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_SECOND_BLOCK_GHOSTRIDER=" << secondProof.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_SECOND_BLOCK_CONNECTED=1" << std::endl;
+
+    // Body-only maturity replay: use the actual block-one and block-two UTXOs,
+    // but do not mine or connect the subsequent headers. PrepareBody validates
+    // transactions and the coinbase; it does not establish proof of work or
+    // persistent smartnode state. Keep all subsequent writes in a private
+    // overlay and leave the verified block-two tip untouched.
+    CCoinsViewCache replay(static_cast<CCoinsView*>(&f.coins));
+    std::array<uint256, 50> replayHashes;
+    std::array<CBlockIndex, 50> replayIndices;
+    CBlockIndex* parent = &secondIndex;
+
+    auto rejectBody = [&](const CBlock& bad, const std::string& reason) {
+        const auto badHash = bad.GetHash();
+        CBlockIndex badIndex;
+        Index(badIndex, bad, badHash, parent->nHeight + 1, parent);
+        X::PreparedBody rejected;
+        CValidationState state;
+        BOOST_CHECK(!X::PrepareBody(f.params, bad, badIndex, replay, rejected, state));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), reason);
+        BOOST_CHECK(!rejected.coins);
+        BOOST_CHECK(replay.GetBestBlock() == parent->GetBlockHash());
+    };
+    auto acceptBody = [&](const CBlock& body, CAmount expectedFees) {
+        const int height = parent->nHeight + 1;
+        const size_t slot = static_cast<size_t>(height - 3);
+        BOOST_REQUIRE(slot < replayIndices.size());
+        replayHashes[slot] = body.GetHash();
+        auto& index = replayIndices[slot];
+        Index(index, body, replayHashes[slot], height, parent);
+        X::PreparedBody prepared;
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(X::PrepareBody(f.params, body, index, replay, prepared, state),
+                              state.GetRejectReason());
+        BOOST_REQUIRE(prepared.coins);
+        BOOST_CHECK_EQUAL(prepared.fees, expectedFees);
+        BOOST_CHECK_EQUAL(body.vtx[0]->vout[0].nValue, 2700 * A::COIN + expectedFees);
+        BOOST_CHECK_EQUAL(body.vtx[0]->vout[1].nValue, 150 * A::COIN);
+        BOOST_CHECK_EQUAL(body.vtx[0]->vout[2].nValue, 150 * A::COIN);
+        const auto cbid = body.vtx[0]->GetHash();
+        BOOST_CHECK(prepared.coins->HaveCoin(COutPoint(cbid, 0)));
+        BOOST_CHECK(!prepared.coins->HaveCoin(COutPoint(cbid, 1)));
+        BOOST_CHECK(prepared.coins->HaveCoin(COutPoint(cbid, 2)));
+        BOOST_CHECK(replay.GetBestBlock() == parent->GetBlockHash());
+        BOOST_REQUIRE(prepared.coins->Flush());
+        BOOST_CHECK(replay.GetBestBlock() == index.GetBlockHash());
+        parent = &index;
+    };
+
+    // Reject spending the block-one coinbase at every remaining immature
+    // height, then advance the body-only UTXO view by one block.
+    CKey recipientKey;
+    recipientKey.MakeNewKey(true);
+    const auto recipientLock = GetScriptForRawPubKey(recipientKey.GetPubKey());
+    const auto spendFirst = Spend(firstReward, 2699 * A::COIN, recipientLock);
+    const auto spendSecond = Spend(secondReward, 2699 * A::COIN);
+    for (int height = 3; height <= 50; ++height) {
+        BOOST_TEST_CONTEXT("immature coinbase at candidate height " << height) {
+            BOOST_REQUIRE_EQUAL(parent->nHeight + 1, height);
+            rejectBody(BodyCandidate(f.params, *parent, {spendFirst}, A::COIN),
+                       "bad-txns-premature-spend-of-coinbase");
+            BOOST_REQUIRE(replay.HaveCoin(firstReward));
+            acceptBody(BodyCandidate(f.params, *parent, {}, 0), 0);
+        }
+    }
+
+    // At candidate height 51, block one has depth 50 but block two has 49.
+    BOOST_REQUIRE_EQUAL(parent->nHeight, 50);
+    rejectBody(BodyCandidate(f.params, *parent, {spendSecond}, A::COIN),
+               "bad-txns-premature-spend-of-coinbase");
+    acceptBody(BodyCandidate(f.params, *parent, {spendFirst}, A::COIN), A::COIN);
+    BOOST_REQUIRE_EQUAL(parent->nHeight, 51);
+    BOOST_CHECK(!replay.HaveCoin(firstReward));
+    BOOST_REQUIRE(replay.HaveCoin(secondReward));
+    const COutPoint received(spendFirst.GetHash(), 0);
+    BOOST_REQUIRE(replay.HaveCoin(received));
+    BOOST_CHECK_EQUAL(replay.AccessCoin(received).out.nValue, 2699 * A::COIN);
+    BOOST_CHECK(!replay.AccessCoin(received).IsCoinBase());
+    BOOST_CHECK_EQUAL(replay.AccessCoin(received).nHeight, 51U);
+
+    // Spending a matured reward does not make it available a second time.
+    rejectBody(BodyCandidate(f.params, *parent, {spendFirst}, A::COIN),
+               "bad-txns-inputs-missingorspent");
+
+    // At height 52, spend block two and the ordinary output from height 51.
+    // The latter must pass real signature verification but is not subject
+    // to coinbase maturity. Fees from both transactions go to the miner.
+    auto spendReceived = Spend(received, 2698 * A::COIN);
+    std::vector<unsigned char> signature;
+    BOOST_REQUIRE(recipientKey.Sign(SignatureHash(recipientLock, CTransaction(spendReceived), 0,
+        SIGHASH_ALL, 2699 * A::COIN, SIGVERSION_BASE), signature));
+    signature.push_back(SIGHASH_ALL);
+    spendReceived.vin[0].scriptSig = CScript() << signature;
+    auto forged = spendReceived;
+    --forged.vout[0].nValue;
+    rejectBody(BodyCandidate(f.params, *parent, {forged}, A::COIN + 1),
+               "bad-abyte-input-script");
+    BOOST_REQUIRE(replay.HaveCoin(received));
+    acceptBody(BodyCandidate(f.params, *parent, {spendSecond, spendReceived}, 2 * A::COIN),
+               2 * A::COIN);
+    BOOST_REQUIRE_EQUAL(parent->nHeight, 52);
+    BOOST_CHECK(!replay.HaveCoin(secondReward));
+    BOOST_CHECK(!replay.HaveCoin(received));
+    const COutPoint finalOutput(spendReceived.GetHash(), 0);
+    BOOST_REQUIRE(replay.HaveCoin(finalOutput));
+    BOOST_CHECK_EQUAL(replay.AccessCoin(finalOutput).out.nValue, 2698 * A::COIN);
+    BOOST_CHECK(replay.HaveCoin(COutPoint(spendSecond.GetHash(), 0)));
+
+    // The replay must not publish an unmined header or modify the real
+    // offline tip, its reward records, or its UTXOs.
+    BOOST_CHECK(f.coins.GetBestBlock() == secondHash);
+    BOOST_CHECK(f.coins.HaveCoin(firstReward));
+    BOOST_CHECK(f.coins.HaveCoin(secondReward));
+    BOOST_CHECK(!f.coins.HaveCoin(received));
+    BOOST_CHECK(!f.coins.HaveCoin(finalOutput));
+    BOOST_REQUIRE(D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+    BOOST_REQUIRE(D::AuditAncestry(f.db, secondIndex));
+    for (const auto& replayHash : replayHashes) {
+        BOOST_CHECK(!f.db.Exists(D::StateKey(replayHash)));
+        BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(replayHash)));
+    }
+    std::cout << "AUSTRABYTE_MATURITY_BODY_REPLAY=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
