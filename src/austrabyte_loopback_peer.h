@@ -5,7 +5,13 @@
 // Bounded, read-only Linux loopback peer transport. Not the public P2P
 // protocol, not authenticated RPC, and never a configurable bind address.
 #include "austrabyte_local_control.h"
+#include <algorithm>
 #include <atomic>
+#include <memory>
+#include <set>
+#include <sstream>
+#include <vector>
+#include <univalue.h>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -15,8 +21,94 @@
 namespace AustrabyteLoopback {
 namespace L = AustrabyteLocal;
 using Clock = std::chrono::steady_clock;
-constexpr char REQUEST[] = "abyte-dev-v1 getchain\n";
+constexpr char REQUEST_PREFIX[] = "abyte-dev-v2 getblocks ";
+constexpr size_t MAX_LOCATOR_HASHES = 256;
+constexpr size_t MAX_LOCATOR_REQUEST = 65 * MAX_LOCATOR_HASHES + 64;
+constexpr size_t MAX_PEERS = 4;
 constexpr int IO_SECONDS = 2;
+
+inline bool CanonicalHash(const std::string& value)
+{
+    return value.size() == 64 && std::all_of(value.begin(), value.end(), [](char c) {
+        return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
+    });
+}
+
+inline std::string MakeRequest(const std::vector<std::string>& locator)
+{
+    if (locator.empty() || locator.size() > MAX_LOCATOR_HASHES)
+        throw std::runtime_error("Development locator size invalid");
+    std::set<std::string> seen;
+    std::string request(REQUEST_PREFIX);
+    for (size_t i = 0; i < locator.size(); ++i) {
+        if (!CanonicalHash(locator[i]) || !seen.insert(locator[i]).second)
+            throw std::runtime_error("Development locator hash invalid or repeated");
+        if (i) request += ' ';
+        request += locator[i];
+    }
+    return request + "\n";
+}
+
+inline std::vector<std::string> ParseLocator(const std::string& request)
+{
+    const std::string prefix(REQUEST_PREFIX);
+    if (request.size() > MAX_LOCATOR_REQUEST ||
+        request.compare(0, prefix.size(), prefix) != 0)
+        throw std::runtime_error("Unsupported development peer request");
+    std::istringstream input(request.substr(prefix.size()));
+    std::vector<std::string> locator;
+    std::string hash;
+    while (input >> hash) {
+        if (locator.size() >= MAX_LOCATOR_HASHES)
+            throw std::runtime_error("Development locator exceeds limit");
+        locator.push_back(hash);
+    }
+    if (MakeRequest(locator) != request)
+        throw std::runtime_error("Noncanonical development locator");
+    return locator;
+}
+
+// Immutable active-path snapshot. Hashes include genesis; serialized
+// blocks exclude genesis. Only the main thread constructs a snapshot.
+struct Snapshot {
+    std::string chain;
+    std::vector<std::string> hashes;
+    std::vector<std::string> blocks;
+
+    std::string Reply(const std::string& request) const
+    {
+        const auto locator = ParseLocator(request);
+        if (hashes.empty() || hashes.size() > MAX_LOCATOR_HASHES ||
+            blocks.size() + 1 != hashes.size() || locator.back() != hashes.front())
+            throw std::runtime_error("Development peer identity or genesis mismatch");
+        // Locators are ordered newest first. Use the highest common block
+        // in our own validated path, never a claimed remote height or work.
+        const std::set<std::string> known(locator.begin(), locator.end());
+        size_t common = hashes.size() - 1;
+        while (common && !known.count(hashes[common])) --common;
+        UniValue result(UniValue::VOBJ), suffix(UniValue::VARR);
+        size_t total = 0;
+        for (size_t i = common; i < blocks.size(); ++i) {
+            if (blocks[i].size() > L::MAX_BLOCK_HEX ||
+                blocks[i].size() > L::MAX_CHAIN_HEX - total)
+                throw std::runtime_error("Development peer suffix exceeds budget");
+            total += blocks[i].size();
+            suffix.push_back(blocks[i]);
+        }
+        result.push_back(Pair("protocol", 2));
+        result.push_back(Pair("chain", chain));
+        result.push_back(Pair("genesis", hashes.front()));
+        result.push_back(Pair("ancestor", hashes[common]));
+        result.push_back(Pair("tip", hashes.back()));
+        result.push_back(Pair("blocks", suffix));
+        UniValue reply(UniValue::VOBJ);
+        reply.push_back(Pair("result", result));
+        auto encoded = reply.write() + "\n";
+        if (encoded.size() > L::MAX_RESPONSE)
+            throw std::runtime_error("Development peer response exceeds limit");
+        return encoded;
+    }
+};
 
 inline int ParsePort(const std::string& text, bool allowZero)
 {
@@ -97,7 +189,7 @@ inline std::string Receive(int fd, size_t maximum, Clock::time_point deadline)
     return message;
 }
 
-inline std::string Fetch(int port)
+inline std::string Fetch(int port, const std::vector<std::string>& locator)
 {
     if (port < 1024 || port > 65535) throw std::runtime_error("Invalid development peer port");
     L::FD fd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
@@ -116,7 +208,7 @@ inline std::string Fetch(int port)
             throw L::SystemError("connect development peer");
         }
     }
-    Send(fd.Get(), REQUEST, deadline);
+    Send(fd.Get(), MakeRequest(locator), deadline);
     return Receive(fd.Get(), L::MAX_RESPONSE, deadline);
 }
 
@@ -125,7 +217,7 @@ inline std::string Fetch(int port)
 class Server {
     L::FD fd;
     std::mutex mutex;
-    std::string snapshot;
+    std::shared_ptr<const Snapshot> snapshot;
     std::atomic<bool> done{false};
     std::atomic<bool> healthy{true};
     std::thread worker;
@@ -156,14 +248,19 @@ class Server {
                     peer.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
                     continue;
                 const auto deadline = Clock::now() + std::chrono::seconds(IO_SECONDS);
-                if (Receive(client.Get(), 128, deadline) != REQUEST) {
-                    Send(client.Get(), "{\"error\":\"unsupported development peer request\"}\n", deadline);
-                    continue;
-                }
-                std::string reply;
+                const auto request = Receive(client.Get(), MAX_LOCATOR_REQUEST, deadline);
+                std::shared_ptr<const Snapshot> current;
                 {
                     std::lock_guard<std::mutex> guard(mutex);
-                    reply = snapshot;
+                    current = snapshot;
+                }
+                std::string reply;
+                try {
+                    reply = current->Reply(request);
+                } catch (const std::exception& e) {
+                    UniValue error(UniValue::VOBJ);
+                    error.push_back(Pair("error", std::string(e.what())));
+                    reply = error.write() + "\n";
                 }
                 Send(client.Get(), reply, deadline);
             } catch (const std::exception&) {
@@ -173,7 +270,8 @@ class Server {
     }
 
 public:
-    Server(int listenPort, std::string initial) : snapshot(std::move(initial))
+    Server(int listenPort, Snapshot initial)
+        : snapshot(std::make_shared<const Snapshot>(std::move(initial)))
     {
         fd.Reset(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
         if (fd.Get() < 0) throw L::SystemError("create development peer listener");
@@ -201,12 +299,11 @@ public:
     int Port() const { return port; }
     bool Healthy() const { return healthy.load(); }
 
-    void Publish(std::string value)
+    void Publish(Snapshot value)
     {
-        if (value.size() > L::MAX_RESPONSE)
-            throw std::runtime_error("Development peer snapshot exceeds limit");
+        auto next = std::make_shared<const Snapshot>(std::move(value));
         std::lock_guard<std::mutex> guard(mutex);
-        snapshot = std::move(value);
+        snapshot = std::move(next);
     }
 };
 

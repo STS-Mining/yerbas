@@ -247,3 +247,42 @@ incremental sync, discovery, peer management, production resource limits,
 wallets, mining and public network activation remain outstanding.
 The existing bounded development transport and consensus settings are
 unchanged.
+
+
+## Incremental loopback peer protocol v2
+
+This update replaces the previous TCP whole-chain request with a bounded
+block locator (up to 256 canonical block IDs, newest to genesis) and a
+response containing protocol version, chain identity, genesis, common
+ancestor, tip, and only the block suffix after that ancestor. The receiver
+requires the ancestor in its current validated path, independently checks
+the suffix's encoding, linkage and tip, and passes the reconstructed
+candidate through the existing best-work connector. A fully synchronized
+node receives no block bodies. No remote height, work, UTXO state or undo
+is trusted. This is suffix-based synchronization, not a header-first public
+P2P implementation. Both TCP peers must run protocol v2; the old TCP
+request is rejected. Private Unix-socket getchain/syncfrom remain unchanged.
+
+Repeat -peerport up to four times to configure independent local peers:
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-a -peerport=17420 -peerport=17421
+src/austrabyte-cli -datadir=/tmp/abyte-node-a getpeerinfo
+```
+
+Attempts rotate round-robin, with one bounded connection attempt followed
+by a one-second interval. Duplicate ports, the node's own port, and excess
+peers are refused. getpeerinfo includes per-peer success/failure totals,
+last error, common ancestor, last received block count, and cumulative
+accepted-response block and hex-byte counts (these are not total wire
+traffic, nor a claim that equal-work candidate bodies were validated).
+Counters are in-memory only. The TCP worker still serves immutable
+snapshots and cannot dispatch control commands or write chain state.
+
+The integration test checks exact suffix contents and zero-block replies
+at equal tip, malformed locators, obsolete protocol refusal, and a third
+node catching up despite an incompatible configured peer. All current
+development size limits, loopback-only restrictions, fixture fund and
+consensus parameters are unchanged. General header-first synchronization,
+persistent peer management, discovery and public networking are not yet
+implemented.

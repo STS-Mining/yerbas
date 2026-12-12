@@ -253,14 +253,17 @@ def loopback_sync_test():
             self.request.settimeout(2)
             data = bytearray()
             while True:
-                chunk = self.request.recv(256)
+                chunk = self.request.recv(4096)
                 if not chunk:
                     break
                 data += chunk
-                assert len(data) <= 128
-            assert data == b"abyte-dev-v1 getchain\n"
-            reply = {"result": {"protocol": 1, "chain": "austrabyte-dev",
-                                "genesis": "00" * 32, "blocks": []}}
+                assert len(data) <= 65 * 256 + 64
+            fields = bytes(data).decode().split()
+            assert fields[:2] == ["abyte-dev-v2", "getblocks"]
+            assert fields[-1] == GENESIS
+            reply = {"result": {"protocol": 2, "chain": "austrabyte-dev",
+                                "genesis": "00" * 32, "ancestor": GENESIS,
+                                "tip": GENESIS, "blocks": []}}
             self.request.sendall(json.dumps(reply).encode() + b"\n")
             self.request.shutdown(socket.SHUT_WR)
 
@@ -275,6 +278,8 @@ def loopback_sync_test():
         call(DAEMON, arg_a, "-peerport=8.8.8.8:17420", ok=False)
         call(DAEMON, arg_a, "-check", "-peerlisten=0", ok=False)
         call(DAEMON, arg_a, "-peerlisten=17420", "-peerport=17420", ok=False)
+        call(DAEMON, arg_a, "-peerport=17420", "-peerport=17420", ok=False)
+        call(DAEMON, arg_a, *[f"-peerport={p}" for p in range(17420, 17425)], ok=False)
 
         def info(arg):
             return json.loads(call(CLI, arg, "getblockchaininfo").stdout)
@@ -346,6 +351,71 @@ def loopback_sync_test():
             assert checked["blocks"] == 3
             assert checked["bestblockhash"] == THIRD_ID
             assert not checked["recovered"]
+
+        # Wire-level assertions: the common ancestor determines the exact
+        # returned suffix, and an already-current peer gets zero blocks.
+        def request(port, message):
+            with socket.create_connection(("127.0.0.1", port), timeout=3) as sock:
+                sock.sendall(message.encode())
+                sock.shutdown(socket.SHUT_WR)
+                with sock.makefile("rb") as response:
+                    return json.loads(response.read())
+
+        def locator(port, hashes):
+            return request(port, "abyte-dev-v2 getblocks " + " ".join(hashes) + "\n")
+
+        # A third independent process can catch up while one configured
+        # peer persistently returns incompatible chain identity.
+        c = root / "c"
+        c.mkdir(mode=0o700)
+        arg_c = "-datadir=" + str(c)
+        call(DAEMON, arg_c, "-init")
+        with running_node(arg_c):
+            call(CLI, arg_c, "submitblock", FIRST.hex())
+        with running_node(arg_b, "-peerlisten=0"):
+            good_port = peers(arg_b)["listen_port"]
+            fork = locator(good_port, [SECOND_ID, FIRST_ID, GENESIS])["result"]
+            assert fork["protocol"] == 2 and fork["genesis"] == GENESIS
+            assert fork["ancestor"] == FIRST_ID and fork["tip"] == THIRD_ID
+            assert fork["blocks"] == [sibling.hex(), third.hex()]
+            current = locator(good_port, [THIRD_ID, SIBLING_ID, FIRST_ID, GENESIS])["result"]
+            assert current["ancestor"] == current["tip"] == THIRD_ID
+            assert current["blocks"] == []
+            assert locator(good_port, [GENESIS])["result"]["blocks"] == [
+                FIRST.hex(), sibling.hex(), third.hex()]
+            assert "error" in locator(good_port, ["00" * 32])
+            assert "error" in locator(good_port, [GENESIS, GENESIS])
+            assert "error" in request(good_port, "abyte-dev-v1 getchain\n")
+            with socketserver.TCPServer(("127.0.0.1", 0), WrongGenesis) as fake:
+                bad_port = fake.server_address[1]
+                worker = threading.Thread(target=fake.serve_forever, daemon=True)
+                worker.start()
+                try:
+                    with running_node(arg_c, f"-peerport={bad_port}", f"-peerport={good_port}"):
+                        wait_for(lambda: info(arg_c)["bestblockhash"] == THIRD_ID,
+                                 "multi-peer automatic incremental sync")
+
+                        def by_port():
+                            return {entry["port"]: entry for entry in peers(arg_c)["peers"]}
+
+                        wait_for(lambda: by_port()[good_port]["sync_successes"] >= 2,
+                                 "already-current incremental poll")
+                        status = peers(arg_c)
+                        entries = {entry["port"]: entry for entry in status["peers"]}
+                        assert status["protocol"] == 2 and status["sync_port"] is None
+                        assert entries[bad_port]["sync_failures"] > 0
+                        assert "identity" in entries[bad_port]["last_error"]
+                        assert entries[good_port]["downloaded_blocks"] == 2
+                        assert entries[good_port]["downloaded_hex_bytes"] == 2 * (len(sibling) + len(third))
+                        assert entries[good_port]["last_downloaded_blocks"] == 0
+                        assert entries[good_port]["last_common_ancestor"] == THIRD_ID
+                        assert info(arg_c)["chainwork"] == info(arg_b)["chainwork"]
+                finally:
+                    fake.shutdown()
+                    worker.join()
+        checked = json.loads(call(DAEMON, arg_c, "-check").stdout)
+        assert checked["bestblockhash"] == THIRD_ID and not checked["recovered"]
+    print("AUSTRABYTE_INCREMENTAL_MULTI_PEER_SYNC=1")
 
 
 if __name__ == "__main__":
