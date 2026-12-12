@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build and verify the development checkout. Never install or launch a daemon.
+# Build and verify the development checkout. Never install or launch a public/inherited daemon.
 set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
 cd "$root"
@@ -61,7 +61,7 @@ run build make -j"$jobs"
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
     run ccache-stats ccache --show-stats
 fi
-for binary in src/yerbasd src/yerbas-cli src/test/test_yerbas; do
+for binary in src/yerbasd src/yerbas-cli src/austrabyted src/austrabyte-cli src/test/test_yerbas; do
     test -x "$binary"
 done
 # No test sees the user's existing wallets, configuration or data directory.
@@ -88,6 +88,9 @@ done
 run native-all src/test/test_yerbas --log_level=test_suite --report_format=XML \
     --report_level=detailed --report_sink="$logs/native-all.xml"
 run native-all-verify python3 ci/verify_austrabyte_report.py "$logs/native-all.xml"
+# Only the new local-only development binaries, with disposable private dirs.
+run standalone-local-runtime python3 ci/test_austrabyte_local_runtime.py
+grep -Fq 'AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1' "$logs/standalone-local-runtime.log"
 # One explicit mining smoke run, separate from the fast regression suite.
 # Once its verified nonce is captured, replace the search with a fixed fixture.
 if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
@@ -97,4 +100,4 @@ if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
         --report_sink="$logs/first-block-smoke.xml"
     grep -Fq 'AUSTRABYTE_FIRST_BLOCK_CONNECTED=1' "$logs/first-block-smoke.log"
 fi
-printf 'PASS: headless build and required native unit tests; runtime activation remains disabled.\n' | tee "$logs/result.txt"
+printf 'PASS: headless build, native tests and private local runtime; public runtime activation remains disabled.\n' | tee "$logs/result.txt"

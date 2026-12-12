@@ -107,10 +107,16 @@ BENCHMARKS =
 
 if BUILD_BITCOIND
   bin_PROGRAMS += yerbasd
+if TARGET_LINUX
+  noinst_PROGRAMS += austrabyted
+endif
 endif
 
 if BUILD_BITCOIN_UTILS
   bin_PROGRAMS += yerbas-cli yerbas-tx
+if TARGET_LINUX
+  noinst_PROGRAMS += austrabyte-cli
+endif
 endif
 
 .PHONY: FORCE check-symbols check-security
@@ -699,6 +705,21 @@ yerbas_cli_LDADD = \
   $(LIBBITCOIN_CRYPTO)
 yerbas_cli_LDADD += $(BACKTRACE_LIB) $(BOOST_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(EVENT_LIBS) $(BLS_LIBS)
 #
+
+# Private Linux development binaries; never installed with legacy binaries.
+if TARGET_LINUX
+austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h
+austrabyted_CPPFLAGS = $(yerbasd_CPPFLAGS)
+austrabyted_CXXFLAGS = $(yerbasd_CXXFLAGS)
+austrabyted_LDFLAGS = $(yerbasd_LDFLAGS)
+austrabyted_LDADD = $(yerbasd_LDADD)
+
+austrabyte_cli_SOURCES = austrabyte-cli.cpp austrabyte_local_control.h
+austrabyte_cli_CPPFLAGS = $(yerbas_cli_CPPFLAGS)
+austrabyte_cli_CXXFLAGS = $(yerbas_cli_CXXFLAGS)
+austrabyte_cli_LDFLAGS = $(yerbas_cli_LDFLAGS)
+austrabyte_cli_LDADD = $(yerbas_cli_LDADD)
+endif
 
 # yerbas-tx binary #
 yerbas_tx_SOURCES = yerbas-tx.cpp

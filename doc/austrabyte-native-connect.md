@@ -127,3 +127,50 @@ uncommitted state rejection, verified selection across restarts, and a missing
 selected generation. Directory metadata fsync ordering, actual process-kill
 and power-loss testing, process locking and daemon integration remain open.
 The existing network activation guard is unchanged.
+
+
+## Standalone private Linux development process
+
+The Linux build now includes non-installed `src/austrabyted` and
+`src/austrabyte-cli` programs. They do not invoke the inherited node or
+HTTP JSON-RPC startup, load a wallet or config, start P2P, or enable mining.
+A private Unix-domain socket accepts only a small allowlist of local
+status and stop commands. The directory and socket are accessible only
+to the owning user; the daemon holds a process lock for its lifetime.
+The initial implementation is bounded to 256 stored blocks including
+genesis and uses the existing **insecure public development fixture
+fund keys**, never for real-value funds.
+
+After a successful build, create a NEW directory (mode 0700) with a
+short absolute canonical path, then initialise and run in the foreground:
+
+```sh
+mkdir -m 700 /tmp/abyte-my-dev
+src/austrabyted -datadir=/tmp/abyte-my-dev -init
+src/austrabyted -datadir=/tmp/abyte-my-dev
+```
+
+From another terminal:
+
+```sh
+src/austrabyte-cli -datadir=/tmp/abyte-my-dev getblockchaininfo
+src/austrabyte-cli -datadir=/tmp/abyte-my-dev getblockcount
+src/austrabyte-cli -datadir=/tmp/abyte-my-dev getbestblockhash
+src/austrabyte-cli -datadir=/tmp/abyte-my-dev stop
+src/austrabyted -datadir=/tmp/abyte-my-dev -check
+```
+
+Do not use any existing Yerbas or other wallet/coin data directory.
+The runtime refuses unmarked directories on normal startup and
+nonempty directories on initialization (except its own lock file).
+An interrupted first initialization is not overwritten automatically.
+Startup verifies committed history and can select a recovered
+chainstate generation while retaining earlier generations.
+The process smoke test uses temporary private paths, checks both
+binaries, duplicate-process locking, command refusal, restart and
+clean stop. No external interfaces, HTTP RPC, block submission or
+network selection are exposed. The legacy `RUNTIME_ENABLED` guard
+remains false. The standalone CLI does not yet expose the existing
+legacy smartnode collateral preview RPC. Actual process crash/power-loss
+durability, full RPC/P2P, wallet and mining integration remain future
+work. This is not a public network or launch artifact.
