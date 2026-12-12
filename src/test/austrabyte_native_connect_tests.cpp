@@ -549,9 +549,20 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
     BOOST_CHECK(!replay.AccessCoin(received).IsCoinBase());
     BOOST_CHECK_EQUAL(replay.AccessCoin(received).nHeight, 51U);
 
-    // Spending a matured reward does not make it available a second time.
+    // Replaying the identical transaction hits the duplicate-output guard
+    // before input validation, because its output is still unspent.
     rejectBody(BodyCandidate(f.params, *parent, {spendFirst}, A::COIN),
+               "bad-abyte-duplicate-utxo");
+    // A distinct transaction spending the same consumed coinbase must
+    // reach the missing/spent-input guard, independently of duplicate IDs.
+    auto conflictingSpend = spendFirst;
+    conflictingSpend.vout[0].nValue -= A::COIN;
+    BOOST_REQUIRE(conflictingSpend.GetHash() != spendFirst.GetHash());
+    rejectBody(BodyCandidate(f.params, *parent, {conflictingSpend}, 2 * A::COIN),
                "bad-txns-inputs-missingorspent");
+    BOOST_CHECK(!replay.HaveCoin(firstReward));
+    BOOST_REQUIRE(replay.HaveCoin(received));
+    BOOST_CHECK_EQUAL(replay.AccessCoin(received).out.nValue, 2699 * A::COIN);
 
     // At height 52, spend block two and the ordinary output from height 51.
     // The latter must pass real signature verification but is not subject
