@@ -4,8 +4,10 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+if ENABLE_QT
 bin_PROGRAMS += qt/yerbas-qt
 EXTRA_LIBRARIES += qt/libaustrabyteqt.a
+endif
 
 # yerbas qt core #
 QT_TS = \
@@ -218,6 +220,7 @@ BITCOIN_QT_H = \
 
 
 RES_ICONS = \
+  qt/res/icons/yerbas.png \
   qt/res/icons/bitcoin.ico \
   qt/res/icons/bitcoin_testnet.ico \
   qt/res/icons/bitcoin.png \

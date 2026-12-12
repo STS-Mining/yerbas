@@ -1,5 +1,6 @@
 """Reject incomplete optional-build evidence and stale source packages."""
 import importlib.util
+import contextlib
 import io
 import pathlib
 import tarfile
@@ -25,7 +26,8 @@ class OptionalEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             root = pathlib.Path(name)
             self.reports(root)
-            VERIFY.verify_qt(root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                VERIFY.verify_qt(root)
 
     def test_qt_missing_report(self):
         with tempfile.TemporaryDirectory() as name:
@@ -68,12 +70,23 @@ class OptionalEvidenceTests(unittest.TestCase):
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(path.encode())
+        (root / "src/qt/yerbas.qrc").write_text(
+            '<RCC><qresource><file>res/icons/fixture.png</file></qresource></RCC>')
+        (root / "src/qt/yerbas_locale.qrc").write_text(
+            '<RCC><qresource><file>locale/fixture.qm</file></qresource></RCC>')
+        for path in ("src/qt/res/icons/fixture.png", "src/qt/locale/fixture.ts"):
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(b"resource fixture")
         with tarfile.open(archive, "w:gz") as package:
-            for index, path in enumerate(VERIFY.DIST_FILES):
+            files = list(VERIFY.DIST_FILES) + sorted(VERIFY.resource_sources(root))
+            for index, path in enumerate(files):
                 if mutation == "missing" and index == 0:
                     continue
+                if mutation == "missing_resource" and path.endswith("fixture.png"):
+                    continue
                 content = (root / path).read_bytes()
-                if mutation == "stale" and index == 0:
+                if (mutation == "stale" and index == 0) or (mutation == "stale_resource" and path.endswith("fixture.ts")):
                     content = b"stale data"
                 prefix = "wrong" if mutation == "root" else "austrabyte-development-1.2.3"
                 member = tarfile.TarInfo(prefix + "/" + path)
@@ -86,10 +99,11 @@ class OptionalEvidenceTests(unittest.TestCase):
     def test_distribution_complete(self):
         with tempfile.TemporaryDirectory() as name:
             root = pathlib.Path(name)
-            VERIFY.verify_dist(self.archive(root), root)
+            with contextlib.redirect_stdout(io.StringIO()):
+                VERIFY.verify_dist(self.archive(root), root)
 
     def test_distribution_invalid(self):
-        for mutation in ("missing", "stale", "root", "duplicate", "identity"):
+        for mutation in ("missing", "stale", "root", "duplicate", "identity", "missing_resource", "stale_resource"):
             with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as name:
                 root = pathlib.Path(name)
                 archive = self.archive(root, mutation)

@@ -209,3 +209,40 @@ icon, scope Git trust to the selected CI checkout across disposable HOME
 changes, and use checkout-relative Qt evidence paths. The native and
 private-runtime gates passed before the distribution failure; the overall
 run failed. Keep all checks enabled and require a fresh successful run.
+
+Build #51 progressed past the icon failure and found the missing UniValue
+generator source `src/univalue/gen/gen.cpp` referenced by its existing
+distribution recipe. Restore it from the MIT-licensed upstream
+[UniValue source](https://github.com/jgarzik/univalue/blob/a31231b51965effa6f2d7be1ba8392d652b9f971/gen/gen.cpp),
+retaining the BitPay copyright. Its compiled output matches the existing
+tracked escape table byte for byte; CI now requires that equality without
+rewriting the table. Narrow the ignore rule to the generator executable.
+No parser table, transaction or consensus behavior is changed.
+The completed Qt job passed all 404 executed native cases, all 77 required
+AustraByte cases / 13,864 assertions, all private runtime checks, and all
+seven Qt suites / 35 cases. Downloaded XML evidence was independently
+checked. Both jobs still failed overall at the missing distribution source;
+these passing tests do not establish a successful archive build.
+
+The resource audit also found the inherited application's resource PNG
+omitted from its source list. Include it and compare every referenced
+Qt resource and translation source inside the real archive, including
+negative tests for missing artwork and stale translations. These checks
+verify completeness, not approval of inherited artwork as AustraByte art.
+Keep Qt source/resource declarations available to Automake's distribution
+recipe in headless configurations, while retaining the existing Qt and
+Qt-test conditions on compiled targets. A headless source archive must
+include the sources needed to build its optional GUI configuration.
+
+The user selected adapting Qt to the private AustraByte backend. Implement
+that through the explicit private directory and same-user socket; do not
+redirect the inherited application into a renamed public network. Preserve
+the private runtime's current wallet spending and networking restrictions.
+
+The optional job now explicitly saves its verified dependency packages and
+compiler-object cache even when a later test or archive check fails. Saving
+is allowed only after the unchanged dependency build succeeds and its site
+file exists; it never saves final binaries, test state or wallets. Exact
+toolchain-scoped keys, compiler-content checks and all fresh tests remain
+required. This avoids repeating the first cold dependency build for every
+later packaging correction.

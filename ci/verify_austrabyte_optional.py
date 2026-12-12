@@ -26,7 +26,22 @@ DIST_FILES = (
     "src/chainparams_austrabyte.h", "src/test/test_austrabyte.cpp", "src/test/test_austrabyte.h",
     "src/test/test_austrabyte_main.cpp", "src/test/test_austrabyte_fuzzy.cpp",
     "src/bench/bench_austrabyte.cpp", "doc/austrabyte-rebranding.md",
+    "src/qt/yerbas.qrc", "src/qt/yerbas_locale.qrc", "share/setup.nsi.in",
+    "src/univalue/COPYING", "src/univalue/gen/gen.cpp", "src/univalue/lib/univalue_escapes.h",
 )
+
+
+def resource_sources(source):
+    resources = set()
+    for name in ("yerbas.qrc", "yerbas_locale.qrc"):
+        qrc = source / "src/qt" / name
+        for entry in ET.parse(qrc).iter("file"):
+            path = (qrc.parent / entry.text).resolve()
+            # Translation binaries are generated from distributed sources.
+            if path.suffix == ".qm":
+                path = path.with_suffix(".ts")
+            resources.add(path.relative_to(source.resolve()).as_posix())
+    return resources
 
 
 def verify_qt(directory):
@@ -76,7 +91,7 @@ def verify_dist(archive, source=ROOT):
             path = pathlib.PurePosixPath(name)
             if path.is_absolute() or ".." in path.parts or path.parts[0] != prefix:
                 raise ValueError("Invalid source archive root or path")
-        for path in DIST_FILES:
+        for path in sorted(set(DIST_FILES) | resource_sources(source)):
             member = package.getmember(prefix + "/" + path)
             if not member.isfile() or package.extractfile(member).read() != (source / path).read_bytes():
                 raise ValueError("Missing, stale or substituted distribution source: " + path)

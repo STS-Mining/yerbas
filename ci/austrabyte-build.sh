@@ -46,6 +46,7 @@ trap 'rc=$?; printf "Build gate exit=%s; logs: %s\n" "$rc" "$logs"' EXIT
     uname -a
     g++ --version
     printf 'BUILD_JOBS=%s\n' "$jobs"
+    printf 'AUSTRA_QT_MODE=%s\n' "$qt_mode"
 } > "$logs/environment.txt"
 run() {
     local stage=$1
@@ -113,6 +114,9 @@ host=x86_64-pc-linux-gnu
 run depends make -C depends -j"$jobs" HOST="$host" "${depends_qt[@]}" NO_UPNP=1 NO_WALLET=
 site="$root/depends/$host/share/config.site"
 test -f "$site"
+if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+    printf 'depends_verified=true\n' >> "$GITHUB_OUTPUT"
+fi
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
     "${configure_qt[@]}" --without-miniupnpc --enable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
@@ -257,9 +261,12 @@ if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
         --report_sink="$logs/first-block-smoke.xml"
     grep -Fq 'AUSTRABYTE_FIRST_BLOCK_CONNECTED=1' "$logs/first-block-smoke.log"
 fi
+run univalue-generator make -C src/univalue gen/gen
+run univalue-generator-verify python3 -c 'import pathlib, subprocess, sys; assert subprocess.check_output([sys.argv[1]]) == pathlib.Path(sys.argv[2]).read_bytes(); print("AUSTRABYTE_UNIVALUE_GENERATOR=1")' \
+    "$root/src/univalue/gen/gen" "$root/src/univalue/lib/univalue_escapes.h"
 run source-dist make -j"$jobs" dist
 archives=(austrabyte-development-*.tar.gz)
 [[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
 run source-dist-verify python3 ci/verify_austrabyte_optional.py --archive "${archives[0]}"
 grep -Fq 'AUSTRABYTE_SOURCE_DISTRIBUTION=1' "$logs/source-dist-verify.log"
-printf 'PASS: headless build, native tests and private local runtime; public runtime activation remains disabled.\n' | tee "$logs/result.txt"
+printf 'PASS: native build (%s), required tests, private runtime and selected optional checks; public runtime activation remains disabled.\n' "$qt_mode" | tee "$logs/result.txt"

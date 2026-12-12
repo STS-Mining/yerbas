@@ -4,8 +4,10 @@
 # Distributed under the MIT software license, see the accompanying
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
+if ENABLE_QT_TESTS
 bin_PROGRAMS += qt/test/test_austrabyte-qt
 TESTS += qt/test/test_austrabyte-qt
+endif
 
 TEST_QT_MOC_CPP = \
   qt/test/moc_assetviewtests.cpp \
