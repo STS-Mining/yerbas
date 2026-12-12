@@ -1,0 +1,377 @@
+// Distributed under the MIT software license, see COPYING.
+#include "consensus/austrabyte_native_connect.h"
+#include "key.h"
+#include "test/test_yerbas.h"
+#include "utilstrencodings.h"
+
+#include <boost/test/unit_test.hpp>
+#include <cstdlib>
+#include <iostream>
+
+namespace A = AustrabyteConsensus;
+namespace X = AustrabyteConsensus::Development;
+namespace D = AustrabyteConsensus::Smartnodes::Persistence;
+
+namespace {
+// Public known-key fixture only. Never use for public or real-value funds.
+// Fixed keys and OP_TRUE miner script make the smoke candidate reproducible.
+A::Coinbase::Script TestFund()
+{
+    const std::vector<CPubKey> keys{
+        CPubKey(ParseHex("0279be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798")),
+        CPubKey(ParseHex("02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5")),
+        CPubKey(ParseHex("02f9308a019258c31049344f85f89d5229b531c845836f99b08601f113bce036f9"))
+    };
+    CScript redeem, output;
+    BOOST_REQUIRE(A::Fund::BuildScripts(keys, redeem, output));
+    return A::Coinbase::ScriptBytes(redeem);
+}
+
+void Index(CBlockIndex& index, const CBlock& block, const uint256& hash, int height, CBlockIndex* prev)
+{
+    index = CBlockIndex(block.GetBlockHeader());
+    index.phashBlock = &hash;
+    index.nHeight = height;
+    index.pprev = prev;
+}
+
+CBlock BodyCandidate(const Consensus::Params& params, const CBlockIndex& parent,
+                     const std::vector<CMutableTransaction>& txs, CAmount claimedFees)
+{
+    A::Coinbase::Script fund;
+    BOOST_REQUIRE(A::Payments::ResolveFund(params, fund));
+    const int height = parent.nHeight + 1;
+    CMutableTransaction cb;
+    cb.nVersion = 1;
+    cb.nType = TRANSACTION_NORMAL;
+    cb.vin.resize(1);
+    cb.vin[0].prevout.SetNull();
+    cb.vin[0].scriptSig = CScript() << height << OP_0;
+    cb.vout.emplace_back(2700 * A::COIN + claimedFees, CScript() << OP_TRUE);
+    cb.vout.emplace_back(150 * A::COIN, CScript() << OP_RETURN);
+    cb.vout.emplace_back(150 * A::COIN, CScript(fund.begin(), fund.end()));
+    CBlock block;
+    block.nVersion = 4;
+    block.hashPrevBlock = parent.GetBlockHash();
+    block.nTime = A::DEVELOPMENT_GENESIS_TIME + height * 120;
+    block.nBits = A::DEVELOPMENT_GENESIS_BITS;
+    block.vtx.push_back(MakeTransactionRef(cb));
+    for (const auto& tx : txs) block.vtx.push_back(MakeTransactionRef(tx));
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    return block;
+}
+
+CMutableTransaction Spend(const COutPoint& input, CAmount amount,
+                          const CScript& destination = CScript() << OP_TRUE)
+{
+    CMutableTransaction tx;
+    tx.nVersion = 2;
+    tx.nType = TRANSACTION_NORMAL;
+    tx.vin.emplace_back(input);
+    tx.vout.emplace_back(amount, destination);
+    return tx;
+}
+
+struct BodyFixture {
+    Consensus::Params params{X::Parameters(TestFund())};
+    const uint256 priorHash{uint256S("e1")}, parentHash{uint256S("e2")};
+    CBlockIndex prior, parent;
+    CCoinsView base;
+    CCoinsViewCache coins{&base};
+    explicit BodyFixture(int parentHeight = 50)
+    {
+        prior.phashBlock = &priorHash;
+        prior.nHeight = parentHeight - 1;
+        prior.nTime = A::DEVELOPMENT_GENESIS_TIME + (parentHeight - 1) * 120;
+        parent.phashBlock = &parentHash;
+        parent.nHeight = parentHeight;
+        parent.pprev = &prior;
+        parent.nTime = A::DEVELOPMENT_GENESIS_TIME + parentHeight * 120;
+        coins.SetBestBlock(parentHash);
+    }
+    bool Prepare(const CBlock& block, X::PreparedBody& result, CValidationState& state)
+    {
+        const auto hash = block.GetHash();
+        CBlockIndex child;
+        Index(child, block, hash, parent.nHeight + 1, &parent);
+        return X::PrepareBody(params, block, child, coins, result, state);
+    }
+    bool Prepare(const std::vector<CMutableTransaction>& txs, X::PreparedBody& result, CAmount fee = 0)
+    {
+        CValidationState state;
+        return Prepare(BodyCandidate(params, parent, txs, fee), result, state);
+    }
+};
+
+struct GenesisFixture {
+    const A::Coinbase::Script fund{TestFund()};
+    const Consensus::Params params{X::Parameters(fund)};
+    CEvoDB db{1 << 20, true, true};
+    const CBlock block{A::BuildDevelopmentGenesis()};
+    const uint256 hash{block.GetHash()};
+    CBlockIndex index;
+    CCoinsView base;
+    CCoinsViewCache coins{&base};
+    GenesisFixture()
+    {
+        Index(index, block, hash, 0, nullptr);
+        coins.SetBestBlock(hash);
+    }
+    void Initialize()
+    {
+        auto txn = db.BeginTransaction();
+        CValidationState state;
+        BOOST_REQUIRE(X::Initialize(db, fund, block, index, coins, state));
+        txn->Commit();
+        BOOST_REQUIRE(db.CommitRootTransaction());
+    }
+    CBlock FirstCandidate()
+    {
+        D::StoredState parent;
+        BOOST_REQUIRE(D::ReadTip(db, index, coins, true, parent));
+        A::Payments::ParentContext ctx;
+        BOOST_REQUIRE(ctx.Load(db, index, parent.list, coins, true, true));
+        CMutableTransaction cb;
+        CValidationState state;
+        BOOST_REQUIRE(A::Payments::BuildCandidateCoinbase(params, ctx, 0, 0,
+            CScript() << OP_TRUE, cb, state));
+        CBlock candidate;
+        candidate.nVersion = 4;
+        candidate.hashPrevBlock = hash;
+        candidate.nTime = block.nTime + A::TARGET_SPACING;
+        candidate.nBits = GetNextWorkRequired(&index, &candidate, params);
+        candidate.vtx.push_back(MakeTransactionRef(cb));
+        candidate.hashMerkleRoot = BlockMerkleRoot(candidate);
+        return candidate;
+    }
+};
+} // namespace
+
+BOOST_FIXTURE_TEST_SUITE(austrabyte_native_connect_tests, BasicTestingSetup)
+
+BOOST_AUTO_TEST_CASE(signed_spends_fees_and_private_overlay)
+{
+    BodyFixture f;
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript lock = GetScriptForRawPubKey(key.GetPubKey());
+    const COutPoint input(uint256S("21"), 0);
+    f.coins.AddCoin(input, Coin(CTxOut(100, lock), 20, false), false);
+    auto spend = Spend(input, 90);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(key.Sign(SignatureHash(lock, CTransaction(spend), 0,
+        SIGHASH_ALL, 100, SIGVERSION_BASE), sig));
+    sig.push_back(SIGHASH_ALL);
+    spend.vin[0].scriptSig = CScript() << sig;
+    auto child = Spend(COutPoint(spend.GetHash(), 0), 83);
+    const auto block = BodyCandidate(f.params, f.parent, {spend, child}, 17);
+    X::PreparedBody prepared;
+    CValidationState valid;
+    BOOST_REQUIRE(f.Prepare(block, prepared, valid));
+    BOOST_REQUIRE(prepared.coins);
+    BOOST_CHECK_EQUAL(prepared.fees, 17);
+    BOOST_CHECK(prepared.coins->GetBestBlock() == block.GetHash());
+    BOOST_CHECK(!prepared.coins->HaveCoin(input));
+    BOOST_CHECK(!prepared.coins->HaveCoin(COutPoint(spend.GetHash(), 0)));
+    BOOST_CHECK(prepared.coins->HaveCoin(COutPoint(child.GetHash(), 0)));
+    const auto cbid = block.vtx[0]->GetHash();
+    BOOST_CHECK(prepared.coins->HaveCoin(COutPoint(cbid, 0)));
+    BOOST_CHECK(!prepared.coins->HaveCoin(COutPoint(cbid, 1)));
+    BOOST_CHECK(prepared.coins->HaveCoin(COutPoint(cbid, 2)));
+    BOOST_CHECK(f.coins.HaveCoin(input));
+    BOOST_CHECK(f.coins.GetBestBlock() == f.parentHash);
+    BOOST_CHECK(!f.coins.HaveCoin(COutPoint(child.GetHash(), 0)));
+    BOOST_CHECK(!f.coins.HaveCoin(COutPoint(cbid, 0)));
+
+    auto forged = spend;
+    forged.vout[0].nValue = 89; // signed output changed
+    BOOST_CHECK(!f.Prepare({forged}, prepared, 11));
+    BOOST_CHECK(!prepared.coins && prepared.fees == 0);
+    forged = spend;
+    forged.vin[0].scriptSig.clear();
+    BOOST_CHECK(!f.Prepare({forged}, prepared, 10));
+    BOOST_CHECK(!f.Prepare({child, spend}, prepared, 17));
+    BOOST_CHECK(!f.Prepare({spend, spend}, prepared, 20));
+    auto duplicate = spend;
+    duplicate.vin.push_back(duplicate.vin[0]);
+    BOOST_CHECK(!f.Prepare({duplicate}, prepared, 10));
+    BOOST_CHECK(!f.Prepare({Spend(COutPoint(uint256S("99"), 0), 1)}, prepared));
+    auto inflated = Spend(input, 101);
+    BOOST_CHECK(!f.Prepare({inflated}, prepared));
+    BOOST_CHECK(f.coins.HaveCoin(input));
+    BOOST_CHECK(f.coins.GetBestBlock() == f.parentHash);
+}
+
+BOOST_AUTO_TEST_CASE(maturity_relative_locks_and_asset_exclusion)
+{
+    BodyFixture f;
+    const COutPoint matured(uint256S("31"), 0), immature(uint256S("32"), 0),
+        regular(uint256S("33"), 0);
+    f.coins.AddCoin(matured, Coin(CTxOut(100, CScript() << OP_TRUE), 1, true), false);
+    f.coins.AddCoin(immature, Coin(CTxOut(100, CScript() << OP_TRUE), 2, true), false);
+    f.coins.AddCoin(regular, Coin(CTxOut(100, CScript() << OP_TRUE), 50, false), false);
+    X::PreparedBody out;
+    BOOST_REQUIRE(f.Prepare({Spend(matured, 99)}, out, 1));
+    BOOST_CHECK_EQUAL(out.fees, 1);
+    BOOST_CHECK(!f.Prepare({Spend(immature, 99)}, out, 1));
+    BOOST_CHECK(!out.coins);
+    auto relative = Spend(regular, 99);
+    relative.vin[0].nSequence = 1;
+    BOOST_CHECK(f.Prepare({relative}, out, 1));
+    relative.vin[0].nSequence = 2;
+    BOOST_CHECK(!f.Prepare({relative}, out, 1));
+    relative.nLockTime = 51;
+    relative.vin[0].nSequence = 0;
+    BOOST_CHECK(!f.Prepare({relative}, out, 1));
+    relative.nLockTime = 50;
+    BOOST_CHECK(f.Prepare({relative}, out, 1));
+    relative.nLockTime = 0;
+    relative.vin[0].nSequence = CTxIn::SEQUENCE_LOCKTIME_TYPE_FLAG | 1;
+    BOOST_CHECK(!f.Prepare({relative}, out, 1));
+    relative.vin[0].nSequence = CTxIn::SEQUENCE_LOCKTIME_TYPE_FLAG;
+    BOOST_CHECK(f.Prepare({relative}, out, 1));
+    BOOST_CHECK(!f.Prepare({Spend(regular, 99, CScript() << OP_YERB_ASSET << OP_TRUE)}, out, 1));
+    // Data containing byte 0xc0 is not an executed asset opcode.
+    const CScript data = CScript() << OP_RETURN << std::vector<unsigned char>{0xc0};
+    BOOST_CHECK(f.Prepare({Spend(regular, 99, data)}, out, 1));
+    const CScript redeem = CScript() << OP_YERB_ASSET << OP_TRUE;
+    const COutPoint p2sh(uint256S("34"), 0);
+    f.coins.AddCoin(p2sh, Coin(CTxOut(10, GetScriptForDestination(CScriptID(redeem))), 50, false), false);
+    auto p2shSpend = Spend(p2sh, 9);
+    p2shSpend.vin[0].scriptSig = CScript() << std::vector<unsigned char>(redeem.begin(), redeem.end());
+    BOOST_CHECK(!f.Prepare({p2shSpend}, out, 1));
+    auto unsupported = Spend(regular, 99);
+    unsupported.nVersion = 3;
+    unsupported.nType = TRANSACTION_ASSET_REGISTER;
+    unsupported.vExtraPayload = {1};
+    BOOST_CHECK(!f.Prepare({unsupported}, out, 1));
+    const auto coinbaseOnly = BodyCandidate(f.params, f.parent, {}, 0);
+    const auto cbid = coinbaseOnly.vtx[0]->GetHash();
+    BOOST_CHECK(!f.Prepare({Spend(COutPoint(cbid, 0), 2700 * A::COIN)}, out));
+    auto corrupted = coinbaseOnly;
+    corrupted.hashMerkleRoot.SetNull();
+    CValidationState invalid;
+    BOOST_CHECK(!f.Prepare(corrupted, out, invalid));
+}
+
+BOOST_AUTO_TEST_CASE(isolated_genesis_and_reject_unmined_candidate)
+{
+    GenesisFixture f;
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        BOOST_CHECK(!X::Initialize(f.db, {}, f.block, f.index, f.coins, state));
+        BOOST_CHECK(!f.db.Exists(D::TipKey()));
+        txn->Rollback();
+    }
+    f.Initialize();
+    D::StoredState stored;
+    BOOST_REQUIRE(D::ReadTip(f.db, f.index, f.coins, true, stored));
+    BOOST_CHECK_EQUAL(stored.list.GetAllMNsCount(), 0U);
+    BOOST_CHECK(!f.coins.HaveCoin(COutPoint(f.block.vtx[0]->GetHash(), 0)));
+    auto candidate = f.FirstCandidate();
+    auto checkReject = [&](const CBlock& bad, const std::string& expected) {
+        const auto hash = bad.GetHash();
+        CBlockIndex child;
+        Index(child, bad, hash, 1, &f.index);
+        X::ConnectedCandidate result;
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        BOOST_CHECK(!X::Connect(f.db, f.fund, bad, child, f.coins,
+            f.block.GetBlockTime() + 120, false, result, state));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), expected);
+        BOOST_CHECK(!result.body.coins);
+        BOOST_CHECK(!f.db.Exists(D::StateKey(hash)));
+        BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(hash)));
+        txn->Rollback();
+    };
+    auto badBits = candidate;
+    ++badBits.nBits;
+    checkReject(badBits, "bad-abyte-difficulty");
+    auto badTime = candidate;
+    badTime.nTime = f.block.nTime;
+    checkReject(badTime, "bad-abyte-header-time-or-version");
+    badTime.nTime = f.block.nTime + 8000;
+    checkReject(badTime, "bad-abyte-header-time-or-version");
+    // Deterministically locate an invalid proof. Do not assume nonce zero fails.
+    for (uint32_t i = 0; i < 32; ++i) {
+        candidate.nNonce = i;
+        if (!CheckProofOfWork(candidate.ComputeHash(), candidate.nBits, f.params)) break;
+    }
+    BOOST_REQUIRE(!CheckProofOfWork(candidate.ComputeHash(), candidate.nBits, f.params));
+    checkReject(candidate, "bad-abyte-proof-of-work");
+    BOOST_CHECK(D::ReadTip(f.db, f.index, f.coins, true, stored));
+    BOOST_CHECK(f.coins.GetBestBlock() == f.hash);
+}
+
+BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
+{
+    const char* enabled = std::getenv("AUSTRABYTE_MINE_FIRST_BLOCK");
+    if (!enabled || std::string(enabled) != "1") {
+        BOOST_TEST_MESSAGE("One-off first block search skipped; use AUSTRABYTE_MINE_FIRST_BLOCK=1.");
+        return;
+    }
+    GenesisFixture f;
+    f.Initialize();
+    auto block = f.FirstCandidate();
+    bool found = false;
+    uint256 proof;
+    // Bound the search; this is a reproducible offline fixture, not a daemon,
+    // public mining session, or new spendable network.
+    for (uint32_t nonce = 0; nonce < 32768; ++nonce) {
+        block.nNonce = nonce;
+        proof = block.ComputeHash();
+        if (CheckProofOfWork(proof, block.nBits, f.params)) {
+            found = true;
+            break;
+        }
+    }
+    BOOST_REQUIRE_MESSAGE(found, "No valid development block in bounded search; do not bypass proof of work");
+    const auto hash = block.GetHash();
+    CBlockIndex child;
+    Index(child, block, hash, 1, &f.index);
+    X::ConnectedCandidate result;
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        BOOST_REQUIRE(X::Connect(f.db, f.fund, block, child, f.coins,
+            block.GetBlockTime(), true, result, state));
+        BOOST_REQUIRE(result.body.coins);
+        BOOST_CHECK(!f.db.Exists(D::StateKey(hash)));
+        BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(hash)));
+        txn->Rollback();
+    }
+    result = {};
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        BOOST_REQUIRE(X::Connect(f.db, f.fund, block, child, f.coins,
+            block.GetBlockTime(), false, result, state));
+        BOOST_REQUIRE(result.body.coins);
+        BOOST_CHECK_EQUAL(result.body.fees, 0);
+        BOOST_CHECK_EQUAL(block.vtx[0]->vout[0].nValue, 2700 * A::COIN);
+        BOOST_CHECK_EQUAL(block.vtx[0]->vout[1].nValue, 150 * A::COIN);
+        BOOST_CHECK_EQUAL(block.vtx[0]->vout[2].nValue, 150 * A::COIN);
+        BOOST_CHECK(result.body.coins->HaveCoin(COutPoint(block.vtx[0]->GetHash(), 0)));
+        BOOST_CHECK(!result.body.coins->HaveCoin(COutPoint(block.vtx[0]->GetHash(), 1)));
+        BOOST_CHECK(result.body.coins->HaveCoin(COutPoint(block.vtx[0]->GetHash(), 2)));
+        BOOST_CHECK(f.db.Exists(D::StateKey(hash)));
+        BOOST_CHECK(f.coins.GetBestBlock() == f.hash);
+        BOOST_REQUIRE(result.body.coins->Flush());
+        txn->Commit();
+    }
+    BOOST_REQUIRE(f.db.CommitRootTransaction());
+    D::StoredState stored;
+    BOOST_REQUIRE(D::ReadTip(f.db, child, f.coins, true, stored));
+    BOOST_REQUIRE(D::AuditAncestry(f.db, child));
+    BOOST_CHECK_EQUAL(stored.reward.record.height, 1);
+    BOOST_CHECK_EQUAL(stored.reward.record.firstPaidHeight, 0);
+    CDataStream bytes(SER_NETWORK, PROTOCOL_VERSION);
+    bytes << block;
+    std::cout << "AUSTRABYTE_FIRST_BLOCK_NONCE=" << block.nNonce << std::endl;
+    std::cout << "AUSTRABYTE_FIRST_BLOCK_HASH=" << hash.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_FIRST_BLOCK_GHOSTRIDER=" << proof.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_FIRST_BLOCK_HEX=" << HexStr(bytes.begin(), bytes.end()) << std::endl;
+    std::cout << "AUSTRABYTE_FIRST_BLOCK_CONNECTED=1" << std::endl;
+}
+BOOST_AUTO_TEST_SUITE_END()

@@ -72,6 +72,7 @@ jobs:
         env:
           AUSTRA_BUILD_LOG_DIR: ${{ runner.temp }}/austrabyte-build-logs
           AUSTRA_REQUIRE_CCACHE: '1'
+          AUSTRA_FIRST_BLOCK_SMOKE: '1' # Capture one real development-block PoW fixture
         run: bash ci/austrabyte-build.sh
       - name: Upload build logs and test reports only
         if: always()

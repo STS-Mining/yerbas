@@ -68,7 +68,7 @@ done
 # The upstream unit test binary creates test-specific state below HOME/TMPDIR.
 mkdir -p "$logs/test-home" "$logs/test-tmp" "$logs/test-config" "$logs/test-data" "$logs/test-cache"
 export HOME="$logs/test-home" TMPDIR="$logs/test-tmp" XDG_CONFIG_HOME="$logs/test-config" \
-    XDG_DATA_HOME="$logs/test-data" XDG_CACHE_HOME="$logs/test-cache" AUSTRABYTE_MINE_GENESIS=0
+    XDG_DATA_HOME="$logs/test-data" XDG_CACHE_HOME="$logs/test-cache" AUSTRABYTE_MINE_GENESIS=0 AUSTRABYTE_MINE_FIRST_BLOCK=0
 run report-selftest python3 -m unittest discover -s ci/tests -p test_austrabyte_report.py -v
 run fund-python python3 -m unittest discover -s contrib/austrabyte -p test_development_fund.py -v
 run genesis-serialization python3 contrib/austrabyte/genesis_candidate.py
@@ -79,7 +79,8 @@ for suite in austrabyte_consensus_tests austrabyte_genesis_tests austrabyte_netw
     austrabyte_fund_tests austrabyte_smartnode_tests austrabyte_native_smartnode_tests \
     austrabyte_native_money_tests austrabyte_payment_rules_tests \
     austrabyte_native_payment_tests \
-    austrabyte_native_registration_tests; do
+    austrabyte_native_registration_tests \
+    austrabyte_native_connect_tests; do
     run "$suite" src/test/test_yerbas --run_test="$suite" --log_level=test_suite \
         --report_format=XML --report_level=detailed --report_sink="$logs/$suite.xml"
     run "$suite-verify" python3 ci/verify_austrabyte_report.py "$logs/$suite.xml" --suite "$suite"
@@ -87,4 +88,13 @@ done
 run native-all src/test/test_yerbas --log_level=test_suite --report_format=XML \
     --report_level=detailed --report_sink="$logs/native-all.xml"
 run native-all-verify python3 ci/verify_austrabyte_report.py "$logs/native-all.xml"
+# One explicit mining smoke run, separate from the fast regression suite.
+# Once its verified nonce is captured, replace the search with a fixed fixture.
+if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
+    run first-block-smoke env AUSTRABYTE_MINE_FIRST_BLOCK=1 src/test/test_yerbas \
+        --run_test=austrabyte_native_connect_tests/first_real_ghostrider_block_smoke \
+        --log_level=test_suite --report_format=XML --report_level=detailed \
+        --report_sink="$logs/first-block-smoke.xml"
+    grep -Fq 'AUSTRABYTE_FIRST_BLOCK_CONNECTED=1' "$logs/first-block-smoke.log"
+fi
 printf 'PASS: headless build and required native unit tests; runtime activation remains disabled.\n' | tee "$logs/result.txt"

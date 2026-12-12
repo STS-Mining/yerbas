@@ -55,6 +55,10 @@ REQUIRED = {
         "persistent_genesis_and_atomic_candidate_rollback", "persistent_disk_reopen_and_branch_switch",
         "persistent_missing_corrupt_and_noncanonical_records",
     ),
+    "austrabyte_native_connect_tests": (
+        "signed_spends_fees_and_private_overlay", "maturity_relative_locks_and_asset_exclusion",
+        "isolated_genesis_and_reject_unmined_candidate",
+    ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")
 

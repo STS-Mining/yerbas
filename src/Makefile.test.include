@@ -105,6 +105,7 @@ BITCOIN_TESTS =\
   test/austrabyte_payment_rules_tests.cpp \
   test/austrabyte_native_payment_tests.cpp \
   test/austrabyte_native_registration_tests.cpp \
+  test/austrabyte_native_connect_tests.cpp \
   test/test_yerbas.cpp \
   test/test_yerbas.h \
   test/test_yerbas_main.cpp \

@@ -28,6 +28,8 @@ The [native candidate Smartnode management stage](doc/austrabyte-native-manageme
 
 The [persistent candidate state stage](doc/austrabyte-native-state.md) adds block-hash-keyed Smartnode snapshots and reward history, checked branch transitions and transactional storage. Its new native tests include disk reopen; full live blockchain integration remains disabled.
 
+The [isolated native block connection stage](doc/austrabyte-native-connect.md) composes native input/script/lock checks, exact GhostRider proof of work, candidate payments and transactional state staging. It remains an offline connector, not a selectable node network; a separate one-off native mining smoke test is enabled in the build gate.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).
