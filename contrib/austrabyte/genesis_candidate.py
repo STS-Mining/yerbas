@@ -9,6 +9,8 @@ MESSAGE = "12/Dec/2026 Austrabyte development genesis - zero premine"
 TIME = 1796994000
 BITS = 0x20001FFF
 VERSION = 4
+VERIFIED_NONCE = 4365
+VERIFIED_ID = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
 MERKLE = "a981a0b52e5e5e500df46c873cbeb7b23c1bc57d2dc8b06a585e802bd09d0349"
 UNMINED_ID = "04a02d031aed374b3075dbd8cbbd9ce1f9a62dc94ba87d81ab881ff2ba98bad5"
 
@@ -68,6 +70,7 @@ def self_test():
     new = construct(MESSAGE, b"\x6a", 0, TIME, 0)
     assert new["merkle_root"] == MERKLE
     assert new["block_id"] == UNMINED_ID
+    assert construct(MESSAGE, b"\x6a", 0, TIME, VERIFIED_NONCE)["block_id"] == VERIFIED_ID
     assert len(bytes.fromhex(new["header_hex"])) == 80
     assert new["reward_atomic"] == 0
     assert construct(MESSAGE, b"\x6a", 0, TIME, 1)["merkle_root"] == MERKLE
@@ -83,7 +86,7 @@ def self_test():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nonce", type=int, default=0)
+    parser.add_argument("--nonce", type=int, default=VERIFIED_NONCE)
     args = parser.parse_args()
     self_test()
     print(json.dumps(construct(MESSAGE, b"\x6a", 0, TIME, args.nonce), indent=2))
