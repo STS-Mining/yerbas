@@ -1,5 +1,6 @@
 // Distributed under the MIT software license, see COPYING.
 #include "consensus/austrabyte_native_connect.h"
+#include "consensus/austrabyte_native_startup.h"
 #include "key.h"
 #include "test/test_yerbas.h"
 #include "utilstrencodings.h"
@@ -2248,5 +2249,153 @@ BOOST_AUTO_TEST_CASE(committed_replay_recovers_coin_database)
         BOOST_CHECK(stored.digest == secondDigest);
     }
     std::cout << "AUSTRABYTE_COMMITTED_REPLAY_RECOVERY=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(startup_selects_verified_coin_generation)
+{
+    struct TempDir {
+        const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-startup-%%%%%%%%-%%%%%%%%")};
+        TempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+        ~TempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    const auto evoPath = temp.path / "evodb";
+    const auto initial = X::CoinGenerationPath(temp.path, 0);
+    const auto abandoned = X::CoinGenerationPath(temp.path, 1);
+    const auto replacement = X::CoinGenerationPath(temp.path, 2);
+    const auto missing = X::CoinGenerationPath(temp.path, 3);
+    GenesisFixture f;
+    f.Initialize();
+    auto first = f.FirstCandidate();
+    first.nNonce = 1094;
+    const auto hash = first.GetHash();
+    CBlockIndex child;
+    Index(child, first, hash, 1, &f.index);
+    const auto now = first.GetBlockTime();
+    const COutPoint reward(first.vtx[0]->GetHash(), 0);
+    const COutPoint fake(uint256S("f00d"), 0);
+
+    auto open = [&](CEvoDB& db, size_t budget, X::OpenedChainstate& opened) {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(X::OpenRecoveredChainstate(db, temp.path, f.fund,
+            now, budget, opened, state), state.GetRejectReason());
+        BOOST_REQUIRE(opened.coins);
+        BOOST_REQUIRE_EQUAL(opened.history.size(), 2U);
+        BOOST_CHECK(opened.coins->GetBestBlock() == hash);
+        Coin coin;
+        BOOST_REQUIRE(opened.coins->GetCoin(reward, coin));
+        BOOST_CHECK_EQUAL(coin.out.nValue, 2700 * A::COIN);
+        BOOST_CHECK(!opened.coins->HaveCoin(fake));
+    };
+
+    // Provision initial isolated stores. Start with a valid committed block
+    // and no generation marker (the initial generation is zero).
+    {
+        CEvoDB db(evoPath, 1 << 20, false, true);
+        CCoinsViewDB disk(initial, 1 << 20, false, false);
+        CCoinsViewCache coins(&disk);
+        coins.SetBestBlock(f.hash);
+        BOOST_REQUIRE(coins.Flush());
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            BOOST_REQUIRE(X::Initialize(db, f.fund, f.block, f.index, coins, state));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        {
+            auto txn = db.BeginTransaction();
+            X::ConnectedCandidate connected;
+            CValidationState state;
+            BOOST_REQUIRE(X::Connect(db, f.fund, first, child, coins, now,
+                false, connected, state));
+            BOOST_REQUIRE(connected.body.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        X::OpenedChainstate opened;
+        open(db, 2, opened);
+        BOOST_CHECK_EQUAL(opened.generation, 0U);
+        BOOST_CHECK(!opened.recovered);
+        BOOST_CHECK(!db.Exists(X::ActiveCoinGenerationKey()));
+        BOOST_CHECK(!fs::exists(abandoned));
+        // An incomplete operation from a prior session must not publish.
+        auto txn = db.BeginTransaction();
+        db.Erase(X::BlockKey(hash));
+        X::OpenedChainstate failed;
+        CValidationState state;
+        BOOST_CHECK(!X::OpenRecoveredChainstate(db, temp.path, f.fund, now, 2, failed, state));
+        BOOST_CHECK(!failed.coins);
+        txn->Rollback();
+        // Simulate same-tip coin corruption, then close the store.
+        CCoinsViewCache coins(opened.coins.get());
+        coins.SetBestBlock(hash);
+        BOOST_REQUIRE(coins.SpendCoin(reward));
+        coins.AddCoin(fake, Coin(CTxOut(17, CScript() << OP_TRUE), 1, false), false);
+        BOOST_REQUIRE(coins.Flush());
+    }
+    // Simulate a crashed recovery attempt that left an unpublished directory.
+    BOOST_REQUIRE(fs::create_directory(abandoned));
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        X::OpenedChainstate failed;
+        CValidationState tooSmall;
+        BOOST_CHECK(!X::OpenRecoveredChainstate(db, temp.path, f.fund, now, 1,
+            failed, tooSmall));
+        BOOST_CHECK(!failed.coins);
+        BOOST_CHECK(!fs::exists(replacement));
+        uint64_t selected;
+        BOOST_REQUIRE(X::ReadActiveCoinGeneration(db, selected));
+        BOOST_CHECK_EQUAL(selected, 0U);
+
+        X::OpenedChainstate opened;
+        open(db, 2, opened);
+        BOOST_CHECK(opened.recovered);
+        BOOST_CHECK_EQUAL(opened.generation, 2U);
+        BOOST_REQUIRE(X::ReadActiveCoinGeneration(db, selected));
+        BOOST_CHECK_EQUAL(selected, 2U);
+        BOOST_CHECK(fs::is_directory(abandoned));
+        BOOST_CHECK(fs::is_directory(initial));
+        BOOST_CHECK(fs::is_directory(replacement));
+        CCoinsViewDB old(initial, 1 << 20, false, false);
+        BOOST_CHECK(old.HaveCoin(fake));
+        BOOST_CHECK(!old.HaveCoin(reward));
+    }
+    // A clean restart uses the recorded generation, not the old or the
+    // abandoned directory. No extra generation should be allocated.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        X::OpenedChainstate opened;
+        open(db, 2, opened);
+        BOOST_CHECK(!opened.recovered);
+        BOOST_CHECK_EQUAL(opened.generation, 2U);
+        BOOST_CHECK(!fs::exists(missing));
+    }
+    // Model a marker surviving while its selected directory did not. A
+    // fresh verified generation is selected without touching older ones.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        BOOST_REQUIRE(db.GetRawDB().Write(X::ActiveCoinGenerationKey(), uint64_t{3}, true));
+        X::OpenedChainstate opened;
+        open(db, 2, opened);
+        BOOST_CHECK(opened.recovered);
+        BOOST_CHECK_EQUAL(opened.generation, 4U);
+        BOOST_CHECK(!fs::exists(missing));
+        BOOST_CHECK(fs::is_directory(replacement));
+        uint64_t selected;
+        BOOST_REQUIRE(X::ReadActiveCoinGeneration(db, selected));
+        BOOST_CHECK_EQUAL(selected, 4U);
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        X::OpenedChainstate opened;
+        open(db, 2, opened);
+        BOOST_CHECK(!opened.recovered);
+        BOOST_CHECK_EQUAL(opened.generation, 4U);
+        BOOST_CHECK(!fs::exists(X::CoinGenerationPath(temp.path, 5)));
+    }
+    std::cout << "AUSTRABYTE_STARTUP_RECOVERY_GENERATION=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()

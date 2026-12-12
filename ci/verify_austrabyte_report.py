@@ -62,7 +62,7 @@ REQUIRED = {
         "competing_proof_of_work_branches", "body_undo_restores_spent_inputs",
         "best_work_branch_selection_and_rollback", "independent_nodes_serialized_block_sync",
         "persistent_undo_restart_branch_switch", "persistent_block_history_reconstruction",
-        "committed_replay_recovers_coin_database",
+        "committed_replay_recovers_coin_database", "startup_selects_verified_coin_generation",
     ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")

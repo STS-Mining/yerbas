@@ -158,6 +158,7 @@ BITCOIN_CORE_H = \
   consensus/austrabyte_native_registration.h \
   consensus/austrabyte_native_state.h \
   consensus/austrabyte_native_connect.h \
+  consensus/austrabyte_native_startup.h \
   consensus/austrabyte_genesis.h \
   consensus/austrabyte_network.h \
   consensus/austrabyte_coinbase.h \

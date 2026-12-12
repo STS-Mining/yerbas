@@ -101,3 +101,29 @@ killing a process. Atomic directory publication, fsync ordering and
 recovery of damaged committed block storage still require runtime
 integration. No change to the development network activation guard or
 any agreed consensus parameters.
+
+
+## Isolated startup chainstate selection
+
+`OpenRecoveredChainstate` opens the numbered `abyte-coins-N` generation
+selected by the committed local EvoDB marker `abyte_active_coin_generation_v1`
+(default zero). It requires a committed EvoDB and an existing, exclusively
+owned isolated root. The caller must hold the root's process lock for the
+lifetime of all stores; the helper itself is not a process-lock implementation
+or a selectable daemon. It never resolves a default datadir.
+
+Each startup replays committed blocks and checks the complete selected coin
+set. If replacement is required, allocate a new directory, skipping existing
+abandoned generations, write and sync the recovered coins, close and reopen
+the database, and verify it before synchronously publishing the new marker.
+No old or abandoned generation is deleted or overwritten. A missing selected
+generation can be reconstructed from valid committed history; an unreadable
+or invalid committed state fails closed. Selection is not based on the
+highest directory number.
+
+The required regression tests initial open, clean reopen, same-tip
+corruption, an unpublished scratch directory, insufficient replay budget,
+uncommitted state rejection, verified selection across restarts, and a missing
+selected generation. Directory metadata fsync ordering, actual process-kill
+and power-loss testing, process locking and daemon integration remain open.
+The existing network activation guard is unchanged.
