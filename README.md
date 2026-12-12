@@ -1,14 +1,16 @@
-# Austrabyte
+# STSBIT
 
-**Austrabyte is the working name for a new cryptocurrency project derived from Yerbas Core.** The name may change during development.
+**STSBIT is the working name for a new cryptocurrency project derived from Yerbas Core.** STSBIT supersedes the former working name Austrabyte. The monetary design and previously verified development genesis are unchanged.
 
 ## Development status
 
-This branch contains upstream source, project documentation and an isolated Austrabyte consensus arithmetic module with standalone tests. A zero-issuance [development genesis block](doc/austrabyte-genesis.md) has been mined and verified using native GhostRider, with nonce 4365 and independently verified serialization. It is not yet enabled by a chain profile. An independent Austrabyte blockchain has not yet been implemented or built. See the [consensus implementation and security test record](doc/austrabyte-consensus-testing.md) for results and blockers.
+This branch contains upstream source, project documentation and an isolated STSBIT consensus arithmetic module with standalone tests. A zero-issuance [development genesis block](doc/austrabyte-genesis.md) has been mined and verified using native GhostRider, with nonce 4365 and independently verified serialization. It is not yet enabled by a chain profile. An independent STSBIT blockchain has not yet been implemented or built. See the [consensus implementation and security test record](doc/austrabyte-consensus-testing.md) for results and blockers.
 
 The runtime still uses Yerbas names, network settings and consensus rules. Building this source currently produces Yerbas software; the project name in this README does not change which network it connects to.
 
 See the [project identity and decisions](doc/project-identity.md) for the confirmed working name, current status and implementation steps.
+
+The existing development genesis embeds the original Austrabyte message, which is preserved byte-for-byte to retain its verified proof of work. Internal source paths and test identifiers still use the previous name to preserve tested code and stable references. The eventual independent STSBIT runtime branding and public genesis will be implemented separately.
 
 ## Source baseline
 

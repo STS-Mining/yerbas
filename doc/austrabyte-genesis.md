@@ -1,8 +1,8 @@
-# Austrabyte development genesis
+# STSBIT development genesis (original Austrabyte fixture)
 
 ## Status: mined and verified, not activated
 
-A distinct zero-issuance development genesis block has been mined with the exact GhostRider implementation in the official Yerbas Core v4.0.1.7 build, and its block ID, Merkle root, header serialization and proof are pinned in [genesis-development.json](../contrib/austrabyte/genesis-development.json) and [the C++ constructor](../src/consensus/austrabyte_genesis.h). No active chain has been changed.
+A distinct zero-issuance development genesis block has been mined with the exact GhostRider implementation in the official Yerbas Core v4.0.1.7 build, and its block ID, Merkle root, header serialization and proof are pinned in [genesis-development.json](../contrib/austrabyte/genesis-development.json) and [the C++ constructor](../src/consensus/austrabyte_genesis.h). No active chain has been changed. The project was renamed from Austrabyte to STSBIT on 12 December 2026. The message, serialized bytes, nonce and hashes below are intentionally unchanged; changing the embedded text would invalidate the recorded proof. The final public STSBIT genesis will be generated separately.
 
 ## Verified development parameters
 
@@ -66,4 +66,4 @@ The new fixed-proof test uses the branch's own native CBlockHeader::ComputeHash(
 
 ## Before enabling a network
 
-Do not replace the existing Yerbas genesis or start a daemon from this branch expecting it to be Austrabyte. Next implement a separate development network identity, including independent magic bytes, ports, data directories, seeds, checkpoints, address formats, and administrative keys. Integrate Austrabyte monetary consensus and real coinbase validation, then exercise multi-node isolation, actual mining and transfers. The pinned development genesis is an offline verified artifact, not an active network or a public launch.
+Do not replace the existing Yerbas genesis or start a daemon from this branch expecting it to be STSBIT. Next implement a separate development network identity, including independent magic bytes, ports, data directories, seeds, checkpoints, address formats, and administrative keys. Integrate STSBIT monetary consensus and real coinbase validation, then exercise multi-node isolation, actual mining and transfers. The pinned development genesis is an offline verified artifact, not an active network or a public launch.
