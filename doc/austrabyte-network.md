@@ -31,7 +31,7 @@ The chosen magic, P2SH/WIF/extended key prefixes, development coin type, retarge
 - Eight decimal places; 0.01 ABYTE per kB minimum relay policy (not a mandatory consensus fee).
 - Ordinary transaction fees go entirely to miners, separate from the subsidy split.
 - Smartnode payouts cannot start before height 8,800. If no eligible node has ever qualified for a payout on the candidate chain, miners continue receiving 90%, even beyond that height. At the first eligible payout, the split becomes 60/30/5/5. If no eligible node remains after rewards have started, leave the 30% share unissued (retained post-start policy, subject to review). Eligibility and prior reward-start state must be derived from candidate ancestry. An unresolved state fails closed.
-- 43,200-block collateral grace period, retained for the accelerated deadlines; overlapping grace windows use each tier's own exclusive cutoff. See [Smartnode rules](austrabyte-smartnodes.md). Actual registration, reorg and migration integration remain outstanding.
+- Two-minute target spacing and 21,600-block collateral grace period (30 target days), with a permanent collateral maximum of 1.8 million ABYTE; overlapping grace windows use each tier's own exclusive cutoff. See [Smartnode rules](austrabyte-smartnodes.md). Actual registration, reorg and migration integration remain outstanding.
 - Dedicated 2-of-3 multisig development fund confirmed; public-key derivation helper prepared ([fund design](austrabyte-fund.md)); actual signers, scripts and key custody remain pending.
 - No governance superblock issuance. Asset creation remains deferred until validated. ChainLocks and InstantSend remain disabled in this fixture until adequate quorums and integration.
 
@@ -60,7 +60,7 @@ g++ -std=c++11 -Wall -Wextra -Werror -pedantic -O0 -g0 -fsanitize=undefined -fno
 /tmp/austrabyte-reward-transition-tests --report_level=detailed
 ```
 
-The native suite is registered but the full node has not been built. Real candidate-chain eligibility and activation history, reorgs, and actual coinbase validation remain outstanding.
+The standalone suites were rerun after the two-minute spacing and lower collateral revision. The native suite is registered but the full node has not been built. Real candidate-chain eligibility and activation history, reorgs, and actual coinbase validation remain outstanding.
 
 ## Coinbase implementation progress
 
@@ -68,7 +68,7 @@ The shared coinbase output builder and validator are now implemented and tested 
 
 ## Smartnode implementation progress
 
-The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 171 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
+The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 160 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
 
 ## Next implementation gate
 

@@ -6,17 +6,16 @@ Implemented and tested the pure candidate-parent rules in [austrabyte_smartnodes
 
 ## Collateral and registration
 
-The user supplied six replacement upgrade blocks (68,800; 86,800; 107,800; 134,800; 168,800; 209,800) in response to a table of upgrade deadlines. Interpret them as exclusive deadlines for the outgoing collateral tier, not the first block of the grace period. Retain the approved 43,200-block grace period; consequently each new-registration tier starts 43,200 blocks before its deadline. This is an explicit interpretation for review. The shortened intervals cause overlapping grace periods: each old registration retains eligibility only until its own tier's deadline, provided all other eligibility conditions remain satisfied. New registrations must use the current registration tier; they cannot restart an expired grace period. For example, at height 68,800, 200,000 ABYTE collateral ceases qualifying, existing 300,000 and 500,000 collateral may still qualify, and new registrations require 800,000 ABYTE. The 3-million cap is permanent. The original annual schedule is superseded.
+The user supplied six amounts (200,000; 350,000; 500,000; 800,000; 1,200,000; 1,800,000) and changed target spacing to 120 seconds. Align these with the six previously supplied deadline milestones (68,800; 86,800; 107,800; 134,800; 168,800; 209,800), retaining the previously confirmed starting collateral of 200,000. Thus height 68,800 is a no-change milestone for existing starting-tier nodes; there are five actual increases, with the permanent maximum of 1,800,000. The five actual deadlines are exclusive, and each new-registration tier starts 21,600 blocks before its deadline, preserving the previously approved 30 target days rather than preserving the old 43,200-block count. This mapping and grace interpretation are implementation decisions for review. Each registered tier retains its own deadline, even during an overlapping grace window; at 68,800 new registrations already require 350,000 while existing eligible 200,000 registrations can continue through 86,799. At 86,200 new registrations require 500,000, while both older tiers may still qualify until their own deadlines. Actual registration and migration enforcement remain outstanding. All height thresholds and target-time estimates are independent of actual wall-clock arrivals.
 
-| Collateral (ABYTE) | Required for new registrations from height | Existing preceding-tier deadline (exclusive) |
+| Collateral (ABYTE) | Required for new registrations from height | Deadline for outgoing collateral (exclusive) |
 | ---: | ---: | ---: |
-| 200,000 | 0 | N/A |
-| 300,000 | 25,600 | 68,800 |
-| 500,000 | 43,600 | 86,800 |
-| 800,000 | 64,600 | 107,800 |
-| 1,300,000 | 91,600 | 134,800 |
-| 2,100,000 | 125,600 | 168,800 |
-| 3,000,000 | 166,600 | 209,800 |
+| 200,000 | 0 | N/A (68,800 is a no-change milestone) |
+| 350,000 | 65,200 | 86,800 |
+| 500,000 | 86,200 | 107,800 |
+| 800,000 | 113,200 | 134,800 |
+| 1,200,000 | 147,200 | 168,800 |
+| 1,800,000 | 188,200 | 209,800 |
 
 The new collateral must be registered and reach 50 inclusive UTXO confirmations on the candidate parent before it can qualify for a reward. It need not wait an additional 50 blocks after registration if its collateral was already mature. Existing PoSe bans exclude candidates. Actual registration transaction validation, owner authorization, single-UTXO collateral replacement/re-registration, wallet workflows and migration rules remain to be integrated. This exact grace and registration interpretation is an implementation decision for review.
 
@@ -36,11 +35,11 @@ The versioned EvoDB record is stored under a separate abyte_reward_v1 namespace,
 
 ## Executed tests
 
-Rebuilt and reran after the revised deadline/activation change: GCC 14.2.0 / C++11, warnings as errors, UBSan with recovery disabled: **6/6 cases and 171/171 assertions passed**.
+Rebuilt and reran after the two-minute spacing and lower collateral change: GCC 14.2.0 / C++11, warnings as errors, UBSan with recovery disabled: **6/6 cases and 160/160 assertions passed**.
 
 | Case | Assertions |
 | --- | ---: |
-| All collateral tiers and exact grace boundaries | 94 |
+| All collateral tiers and exact grace boundaries | 83 |
 | Activation and 50 confirmations | 10 |
 | Payee order and grace in selection | 12 |
 | Incomplete/inconsistent parent state | 15 |
