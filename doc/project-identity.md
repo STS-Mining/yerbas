@@ -27,8 +27,8 @@
 | ChainLocks | **Retain**; activate only after safe quorum formation |
 | InstantSend | **Retain**; activate only after safe quorum formation |
 | Asset creation | **Retain**; creation and reissuance burn charges confirmed; activation pending |
-| Software label | AustraByte Core (approved; runtime branding pending) |
-| Executables | `austrabyted`, `austrabyte-cli`, `austrabyte-qt` (approved names; not built) |
+| Software label | AustraByte Core (approved; staged rebranding in progress) |
+| Executables | `austrabyted`, `austrabyte-cli` (verified isolated Linux development binaries); `austrabyte-qt` (approved name; GUI not built) |
 | Linux data directory / config | `~/.austrabyte` / `austrabyte.conf` (approved; runtime wiring pending) |
 | P2P / RPC ports | 17420 / 17419 (approved defaults; host availability unverified) |
 | P2PKH address prefix | A (development version byte 23) |
@@ -180,3 +180,7 @@ A successful upstream build does not by itself validate these new-network change
 Use this document as the record of the current working name. A later rename must update user-visible branding and the affected software identifiers together, while preserving upstream attribution.
 
 During initial development, changing the working name is straightforward. Once software, wallets or nodes are in use, a rename needs a compatibility and migration plan. Network identifiers and the genesis block should not be changed merely to update a display name.
+
+## Current implementation and rebranding status (12 December 2026)
+
+The private development daemon and CLI, isolated chain validation, persistent local mempool, encrypted offline wallet, transaction signing and opt-in read-only local wallet RPC are implemented and verified through build #40. Earlier entries above describe their original milestones and are historical records, not the present runtime status. Public runtime activation, real-value spending and mining/GUI release integration remain disabled. The staged [rebranding migration](austrabyte-rebranding.md) follows this verified milestone; it preserves the pinned genesis and all agreed consensus parameters.

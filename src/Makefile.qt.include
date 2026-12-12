@@ -5,7 +5,7 @@
 # file COPYING or http://www.opensource.org/licenses/mit-license.php.
 
 bin_PROGRAMS += qt/yerbas-qt
-EXTRA_LIBRARIES += qt/libyerbasqt.a
+EXTRA_LIBRARIES += qt/libaustrabyteqt.a
 
 # yerbas qt core #
 QT_TS = \
@@ -381,15 +381,15 @@ BITCOIN_RC = qt/res/yerbas-qt-res.rc
 BITCOIN_QT_INCLUDES = -I$(builddir)/qt -I$(srcdir)/qt -I$(srcdir)/qt/forms \
   -I$(builddir)/qt/forms -DQT_NO_KEYWORDS
 
-qt_libyerbasqt_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BITCOIN_QT_INCLUDES) \
+qt_libaustrabyteqt_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(BITCOIN_QT_INCLUDES) \
   $(QT_INCLUDES) $(QT_DBUS_INCLUDES) $(QR_CFLAGS)
-qt_libyerbasqt_a_CXXFLAGS = $(AM_CXXFLAGS) $(QT_PIE_FLAGS)
-qt_libyerbasqt_a_OBJCXXFLAGS = $(AM_OBJCXXFLAGS) $(QT_PIE_FLAGS)
+qt_libaustrabyteqt_a_CXXFLAGS = $(AM_CXXFLAGS) $(QT_PIE_FLAGS)
+qt_libaustrabyteqt_a_OBJCXXFLAGS = $(AM_OBJCXXFLAGS) $(QT_PIE_FLAGS)
 
-qt_libyerbasqt_a_SOURCES = $(BITCOIN_QT_CPP) $(BITCOIN_QT_H) $(QT_FORMS_UI) \
+qt_libaustrabyteqt_a_SOURCES = $(BITCOIN_QT_CPP) $(BITCOIN_QT_H) $(QT_FORMS_UI) \
   $(QT_QRC) $(QT_QRC_LOCALE) $(QT_TS) $(RES_ICONS) $(RES_IMAGES) $(RES_CSS) $(RES_FONTS) $(RES_MOVIES)
 
-nodist_qt_libyerbasqt_a_SOURCES = $(QT_MOC_CPP) $(QT_MOC) \
+nodist_qt_libaustrabyteqt_a_SOURCES = $(QT_MOC_CPP) $(QT_MOC) \
   $(QT_QRC_CPP) $(QT_QRC_LOCALE_CPP)
 
 # forms/foo.h -> forms/ui_foo.h
@@ -398,7 +398,7 @@ QT_FORMS_H=$(join $(dir $(QT_FORMS_UI)),$(addprefix ui_, $(notdir $(QT_FORMS_UI:
 # Most files will depend on the forms and moc files as includes. Generate them
 # before anything else.
 $(QT_MOC): $(QT_FORMS_H)
-$(qt_libyerbasqt_a_OBJECTS) $(qt_yerbas_qt_OBJECTS) : | $(QT_MOC)
+$(qt_libaustrabyteqt_a_OBJECTS) $(qt_yerbas_qt_OBJECTS) : | $(QT_MOC)
 
 
 # yerbas-qt binary #
@@ -413,7 +413,7 @@ endif
 if TARGET_WINDOWS
   qt_yerbas_qt_SOURCES += $(BITCOIN_RC)
 endif
-qt_yerbas_qt_LDADD = qt/libyerbasqt.a $(LIBBITCOIN_SERVER)
+qt_yerbas_qt_LDADD = qt/libaustrabyteqt.a $(LIBBITCOIN_SERVER)
 if ENABLE_WALLET
 qt_yerbas_qt_LDADD += $(LIBBITCOIN_UTIL) $(LIBBITCOIN_WALLET)
 endif
@@ -451,12 +451,12 @@ $(QT_QRC_CPP): $(QT_QRC) $(QT_FORMS_H) $(RES_ICONS) $(RES_IMAGES) $(RES_CSS) $(R
 	$(AM_V_GEN) QT_SELECT=$(QT_SELECT) $(RCC) $(RCCFLAGS) -name yerbas $< | \
 	  $(SED) -e '/^\*\*.*Created:/d' -e '/^\*\*.*by:/d' > $@
 
-CLEAN_QT = $(nodist_qt_libyerbasqt_a_SOURCES) $(QT_QM) $(QT_FORMS_H) qt/*.gcda qt/*.gcno qt/temp_yerbas_locale.qrc qt/res/css/colors/*
+CLEAN_QT = $(nodist_qt_libaustrabyteqt_a_SOURCES) $(QT_QM) $(QT_FORMS_H) qt/*.gcda qt/*.gcno qt/temp_yerbas_locale.qrc qt/res/css/colors/*
 
 CLEANFILES += $(CLEAN_QT)
 
 yerbas_qt_clean: FORCE
-	rm -f $(CLEAN_QT) $(qt_libyerbasqt_a_OBJECTS) $(qt_yerbas_qt_OBJECTS) qt/yerbas-qt$(EXEEXT) $(LIBBITCOINQT)
+	rm -f $(CLEAN_QT) $(qt_libaustrabyteqt_a_OBJECTS) $(qt_yerbas_qt_OBJECTS) qt/yerbas-qt$(EXEEXT) $(LIBBITCOINQT)
 
 yerbas_qt : qt/yerbas-qt$(EXEEXT)
 

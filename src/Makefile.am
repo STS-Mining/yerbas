@@ -50,36 +50,36 @@ BITCOIN_INCLUDES += $(UNIVALUE_CFLAGS)
 
 BLS_LIBS=@BLS_LIBS@
 
-LIBBITCOIN_SERVER=libyerbas_server.a
-LIBBITCOIN_COMMON=libyerbas_common.a
-LIBBITCOIN_CONSENSUS=libyerbas_consensus.a
-LIBBITCOIN_CLI=libyerbas_cli.a
-LIBBITCOIN_UTIL=libyerbas_util.a
-LIBBITCOIN_CRYPTO_BASE=crypto/libyerbas_crypto_base.a
-LIBBITCOINQT=qt/libyerbasqt.a
+LIBBITCOIN_SERVER=libaustrabyte_server.a
+LIBBITCOIN_COMMON=libaustrabyte_common.a
+LIBBITCOIN_CONSENSUS=libaustrabyte_consensus.a
+LIBBITCOIN_CLI=libaustrabyte_cli.a
+LIBBITCOIN_UTIL=libaustrabyte_util.a
+LIBBITCOIN_CRYPTO_BASE=crypto/libaustrabyte_crypto_base.a
+LIBBITCOINQT=qt/libaustrabyteqt.a
 LIBSECP256K1=secp256k1/libsecp256k1.la
 
 if ENABLE_ZMQ
-LIBBITCOIN_ZMQ=libyerbas_zmq.a
+LIBBITCOIN_ZMQ=libaustrabyte_zmq.a
 endif
 if BUILD_BITCOIN_LIBS
 LIBBITCOINCONSENSUS=libyerbasconsensus.la
 endif
 if ENABLE_WALLET
-LIBBITCOIN_WALLET=libyerbas_wallet.a
+LIBBITCOIN_WALLET=libaustrabyte_wallet.a
 endif
 
 LIBBITCOIN_CRYPTO= $(LIBBITCOIN_CRYPTO_BASE)
 if ENABLE_SSE41
-LIBBITCOIN_CRYPTO_SSE41 = crypto/libyerbas_crypto_sse41.a
+LIBBITCOIN_CRYPTO_SSE41 = crypto/libaustrabyte_crypto_sse41.a
 LIBBITCOIN_CRYPTO += $(LIBBITCOIN_CRYPTO_SSE41)
 endif
 if ENABLE_AVX2
-LIBBITCOIN_CRYPTO_AVX2 = crypto/libyerbas_crypto_avx2.a
+LIBBITCOIN_CRYPTO_AVX2 = crypto/libaustrabyte_crypto_avx2.a
 LIBBITCOIN_CRYPTO += $(LIBBITCOIN_CRYPTO_AVX2)
 endif
 if ENABLE_SHANI
-LIBBITCOIN_CRYPTO_SHANI = crypto/libyerbas_crypto_shani.a
+LIBBITCOIN_CRYPTO_SHANI = crypto/libaustrabyte_crypto_shani.a
 LIBBITCOIN_CRYPTO += $(LIBBITCOIN_CRYPTO_SHANI)
 endif
 
@@ -310,12 +310,12 @@ obj/build.h: FORCE
 	@$(MKDIR_P) $(builddir)/obj
 	@$(top_srcdir)/share/genbuild.sh "$(abs_top_builddir)/src/obj/build.h" \
 	  "$(abs_top_srcdir)"
-libyerbas_util_a-clientversion.$(OBJEXT): obj/build.h
+libaustrabyte_util_a-clientversion.$(OBJEXT): obj/build.h
 
 # server: shared between yerbasd and yerbas-qt
-libyerbas_server_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(MINIUPNPC_CPPFLAGS) $(EVENT_CFLAGS) $(EVENT_PTHREADS_CFLAGS)
-libyerbas_server_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_server_a_SOURCES = \
+libaustrabyte_server_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES) $(MINIUPNPC_CPPFLAGS) $(EVENT_CFLAGS) $(EVENT_PTHREADS_CFLAGS)
+libaustrabyte_server_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_server_a_SOURCES = \
   addrdb.cpp \
   addrman.cpp \
   assets/assets.cpp \
@@ -411,9 +411,9 @@ libyerbas_server_a_SOURCES = \
   $(BITCOIN_CORE_H)
 
 if ENABLE_ZMQ
-libyerbas_zmq_a_CPPFLAGS = $(BITCOIN_INCLUDES) $(ZMQ_CFLAGS)
-libyerbas_zmq_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_zmq_a_SOURCES = \
+libaustrabyte_zmq_a_CPPFLAGS = $(BITCOIN_INCLUDES) $(ZMQ_CFLAGS)
+libaustrabyte_zmq_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_zmq_a_SOURCES = \
   zmq/zmqabstractnotifier.cpp \
   zmq/zmqnotificationinterface.cpp \
   zmq/zmqpublishnotifier.cpp
@@ -422,9 +422,9 @@ endif
 
 # wallet: shared between yerbasd and yerbas-qt, but only linked
 # when wallet enabled
-libyerbas_wallet_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-libyerbas_wallet_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_wallet_a_SOURCES = \
+libaustrabyte_wallet_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+libaustrabyte_wallet_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_wallet_a_SOURCES = \
   keepass.cpp \
   privatesend/privatesend-client.cpp \
   privatesend/privatesend-util.cpp \
@@ -437,9 +437,9 @@ libyerbas_wallet_a_SOURCES = \
   $(BITCOIN_CORE_H)
 
 # crypto primitives library
-crypto_libyerbas_crypto_base_a_CPPFLAGS = $(AM_CPPFLAGS) $(PIC_FLAGS)
-crypto_libyerbas_crypto_base_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS) $(PIC_FLAGS)
-crypto_libyerbas_crypto_base_a_SOURCES = \
+crypto_libaustrabyte_crypto_base_a_CPPFLAGS = $(AM_CPPFLAGS) $(PIC_FLAGS)
+crypto_libaustrabyte_crypto_base_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS) $(PIC_FLAGS)
+crypto_libaustrabyte_crypto_base_a_SOURCES = \
   crypto/aes.cpp \
   crypto/aes.h \
   crypto/chacha_poly_aead.h \
@@ -500,28 +500,28 @@ crypto_libyerbas_crypto_base_a_SOURCES = \
   crypto/sha512.h
 
 if USE_ASM
-crypto_libyerbas_crypto_base_a_SOURCES += crypto/sha256_sse4.cpp
+crypto_libaustrabyte_crypto_base_a_SOURCES += crypto/sha256_sse4.cpp
 endif
 
-crypto_libyerbas_crypto_sse41_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-crypto_libyerbas_crypto_sse41_a_CPPFLAGS = $(AM_CPPFLAGS)
-crypto_libyerbas_crypto_sse41_a_CXXFLAGS += $(SSE41_CXXFLAGS)
-crypto_libyerbas_crypto_sse41_a_CPPFLAGS += -DENABLE_SSE41
-crypto_libyerbas_crypto_sse41_a_SOURCES = crypto/sha256_sse41.cpp
+crypto_libaustrabyte_crypto_sse41_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+crypto_libaustrabyte_crypto_sse41_a_CPPFLAGS = $(AM_CPPFLAGS)
+crypto_libaustrabyte_crypto_sse41_a_CXXFLAGS += $(SSE41_CXXFLAGS)
+crypto_libaustrabyte_crypto_sse41_a_CPPFLAGS += -DENABLE_SSE41
+crypto_libaustrabyte_crypto_sse41_a_SOURCES = crypto/sha256_sse41.cpp
 
-crypto_libyerbas_crypto_avx2_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-crypto_libyerbas_crypto_avx2_a_CPPFLAGS = $(AM_CPPFLAGS)
-crypto_libyerbas_crypto_avx2_a_CXXFLAGS += $(AVX2_CXXFLAGS)
-crypto_libyerbas_crypto_avx2_a_CPPFLAGS += -DENABLE_AVX2
-crypto_libyerbas_crypto_avx2_a_SOURCES = crypto/sha256_avx2.cpp
+crypto_libaustrabyte_crypto_avx2_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+crypto_libaustrabyte_crypto_avx2_a_CPPFLAGS = $(AM_CPPFLAGS)
+crypto_libaustrabyte_crypto_avx2_a_CXXFLAGS += $(AVX2_CXXFLAGS)
+crypto_libaustrabyte_crypto_avx2_a_CPPFLAGS += -DENABLE_AVX2
+crypto_libaustrabyte_crypto_avx2_a_SOURCES = crypto/sha256_avx2.cpp
 
-crypto_libyerbas_crypto_shani_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-crypto_libyerbas_crypto_shani_a_CPPFLAGS = $(AM_CPPFLAGS)
-crypto_libyerbas_crypto_shani_a_CXXFLAGS += $(SHANI_CXXFLAGS)
-crypto_libyerbas_crypto_shani_a_CPPFLAGS += -DENABLE_SHANI
-crypto_libyerbas_crypto_shani_a_SOURCES = crypto/sha256_shani.cpp
+crypto_libaustrabyte_crypto_shani_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+crypto_libaustrabyte_crypto_shani_a_CPPFLAGS = $(AM_CPPFLAGS)
+crypto_libaustrabyte_crypto_shani_a_CXXFLAGS += $(SHANI_CXXFLAGS)
+crypto_libaustrabyte_crypto_shani_a_CPPFLAGS += -DENABLE_SHANI
+crypto_libaustrabyte_crypto_shani_a_SOURCES = crypto/sha256_shani.cpp
 
-crypto_libyerbas_crypto_base_a_SOURCES += \
+crypto_libaustrabyte_crypto_base_a_SOURCES += \
   cryptonote/aesb.c \
   cryptonote/c_blake256.c \
   cryptonote/c_groestl.c \
@@ -550,9 +550,9 @@ crypto_libyerbas_crypto_base_a_SOURCES += \
   cryptonote/warnings.h
 
 # consensus: shared between all executables that validate any consensus rules.
-libyerbas_consensus_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-libyerbas_consensus_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_consensus_a_SOURCES = \
+libaustrabyte_consensus_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+libaustrabyte_consensus_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_consensus_a_SOURCES = \
   amount.h \
   founder_payment.h \
   arith_uint256.cpp \
@@ -595,9 +595,9 @@ libyerbas_consensus_a_SOURCES = \
   LibBoolEE.h
 
 # common: shared between yerbasd, and yerbas-qt and non-server tools
-libyerbas_common_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-libyerbas_common_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_common_a_SOURCES = \
+libaustrabyte_common_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+libaustrabyte_common_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_common_a_SOURCES = \
   base58.cpp \
   founder_payment.cpp \
   bip39.cpp \
@@ -624,9 +624,9 @@ libyerbas_common_a_SOURCES = \
 # util: shared between all executables.
 # This library *must* be included to make sure that the glibc
 # backward-compatibility objects and their sanity checks are linked.
-libyerbas_util_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-libyerbas_util_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_util_a_SOURCES = \
+libaustrabyte_util_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+libaustrabyte_util_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_util_a_SOURCES = \
   bls/bls_batchverifier.h \
   bls/bls_ies.cpp \
   bls/bls_ies.h \
@@ -652,18 +652,18 @@ libyerbas_util_a_SOURCES = \
   $(BITCOIN_CORE_H)
 
 if GLIBC_BACK_COMPAT
-libyerbas_util_a_SOURCES += compat/glibc_compat.cpp
+libaustrabyte_util_a_SOURCES += compat/glibc_compat.cpp
 AM_LDFLAGS += -Wl,--wrap=log2f -Wl,--wrap=__divmoddi4
 endif
 
 # cli: shared between yerbas-cli and yerbas-qt
-libyerbas_cli_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
-libyerbas_cli_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
-libyerbas_cli_a_SOURCES = \
+libaustrabyte_cli_a_CPPFLAGS = $(AM_CPPFLAGS) $(BITCOIN_INCLUDES)
+libaustrabyte_cli_a_CXXFLAGS = $(AM_CXXFLAGS) $(PIE_FLAGS)
+libaustrabyte_cli_a_SOURCES = \
   rpc/client.cpp \
   $(BITCOIN_CORE_H)
 
-nodist_libyerbas_util_a_SOURCES = $(srcdir)/obj/build.h
+nodist_libaustrabyte_util_a_SOURCES = $(srcdir)/obj/build.h
 #
 
 # yerbasd binary #
@@ -744,7 +744,7 @@ yerbas_tx_LDADD = $(LIBBITCOIN_COMMON) $(yerbasd_LDADD)
 # yerbasconsensus library #
 if BUILD_BITCOIN_LIBS
 include_HEADERS = script/yerbasconsensus.h
-libyerbasconsensus_la_SOURCES = support/cleanse.cpp $(crypto_libyerbas_crypto_base_a_SOURCES) $(libyerbas_consensus_a_SOURCES)
+libyerbasconsensus_la_SOURCES = support/cleanse.cpp $(crypto_libaustrabyte_crypto_base_a_SOURCES) $(libaustrabyte_consensus_a_SOURCES)
 
 if GLIBC_BACK_COMPAT
   libyerbasconsensus_la_SOURCES += compat/glibc_compat.cpp

@@ -42,6 +42,10 @@ run() {
     "$@" 2>&1 | tee "$logs/$stage.log"
 }
 export PYTHONDONTWRITEBYTECODE=1
+# Produce a full tracked-source inventory, including filenames and binary
+# assets requiring manual review. This is not a claim of complete rebranding.
+run branding-inventory python3 ci/audit_austrabyte_branding.py
+grep -Fq 'AUSTRABYTE_BRANDING_INVENTORY=1' "$logs/branding-inventory.log"
 # CI requires ccache; local builds still use configure's automatic detection.
 ccache_args=()
 if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
@@ -64,6 +68,21 @@ fi
 for binary in src/yerbasd src/yerbas-cli src/austrabyted src/austrabyte-cli src/test/test_yerbas; do
     test -x "$binary"
 done
+# Internal archive names have changed, but the inherited executables
+# and shared consensus ABI are intentionally separate from the private
+# AustraByte runtime. Optional ZMQ/Qt/SIMD archives depend on configuration.
+for archive in server common consensus cli util wallet; do
+    test -s "src/libaustrabyte_$archive.a"
+done
+test -s src/crypto/libaustrabyte_crypto_base.a
+# Check the actual Automake target definitions as well as built archives.
+# Existing ignored files in an incremental local build are not evidence
+# of a stale target: the CI checkout is fresh.
+if grep -Eq 'libyerbas_|libyerbasqt' src/Makefile.am src/Makefile.qt.include; then
+    echo 'Old internal library target remains' >&2
+    exit 1
+fi
+printf 'AUSTRABYTE_INTERNAL_ARCHIVES=1\n' | tee "$logs/branding-archives.log"
 # No test sees the user's existing wallets, configuration or data directory.
 # The upstream unit test binary creates test-specific state below HOME/TMPDIR.
 mkdir -p "$logs/test-home" "$logs/test-tmp" "$logs/test-config" "$logs/test-data" "$logs/test-cache"
