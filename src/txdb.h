@@ -72,6 +72,8 @@ protected:
     CDBWrapper db;
 public:
     CCoinsViewDB(size_t nCacheSize, bool fMemory = false, bool fWipe = false);
+    // Explicit path for isolated disk tests; default chainstate path is unchanged.
+    CCoinsViewDB(const fs::path& path, size_t nCacheSize, bool fMemory, bool fWipe);
 
 
     bool GetCoin(const COutPoint &outpoint, Coin &coin) const override;

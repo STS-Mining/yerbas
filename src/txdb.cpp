@@ -62,7 +62,13 @@ struct CoinEntry {
 
 }
 
-CCoinsViewDB::CCoinsViewDB(size_t nCacheSize, bool fMemory, bool fWipe) : db(GetDataDir() / "chainstate", nCacheSize, fMemory, fWipe, true) 
+CCoinsViewDB::CCoinsViewDB(size_t nCacheSize, bool fMemory, bool fWipe) :
+    CCoinsViewDB(GetDataDir() / "chainstate", nCacheSize, fMemory, fWipe)
+{
+}
+
+CCoinsViewDB::CCoinsViewDB(const fs::path& path, size_t nCacheSize, bool fMemory, bool fWipe) :
+    db(path, nCacheSize, fMemory, fWipe, true)
 {
 }
 

@@ -603,4 +603,210 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
     }
     std::cout << "AUSTRABYTE_MATURITY_BODY_REPLAY=1" << std::endl;
 }
+BOOST_AUTO_TEST_CASE(connected_disk_reopen_and_mismatched_tip)
+{
+    // Only disposable directories and the two previously verified offline
+    // blocks are used. No daemon, global data-directory change or P2P.
+    struct TempDir {
+        const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-connect-%%%%%%%%-%%%%%%%%")};
+        TempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+        ~TempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    const auto evoPath = temp.path / "evodb";
+    const auto coinPath = temp.path / "chainstate";
+    GenesisFixture f;
+    f.Initialize();
+    auto first = f.FirstCandidate();
+    first.nNonce = 1094;
+    const auto firstHash = first.GetHash();
+    CBlockIndex firstIndex;
+    Index(firstIndex, first, firstHash, 1, &f.index);
+    auto second = BodyCandidate(f.params, firstIndex, {}, 0);
+    second.nBits = GetNextWorkRequired(&firstIndex, &second, f.params);
+    second.nNonce = 802;
+    const auto secondHash = second.GetHash();
+    CBlockIndex secondIndex;
+    Index(secondIndex, second, secondHash, 2, &firstIndex);
+    BOOST_REQUIRE_EQUAL(firstHash.GetHex(),
+        "9c2fae4bbcf3ab7510d29213d10221f8fb8faefc9a6e9c51b5538035d68322b3");
+    BOOST_REQUIRE_EQUAL(secondHash.GetHex(),
+        "cd8d36f3bdc8a70f8e408531ffdcfc62765b2979ca687fc6800bd9d0e60e9cf8");
+    const COutPoint firstMiner(first.vtx[0]->GetHash(), 0);
+    const COutPoint firstBurn(first.vtx[0]->GetHash(), 1);
+    const COutPoint firstFund(first.vtx[0]->GetHash(), 2);
+    const COutPoint secondMiner(second.vtx[0]->GetHash(), 0);
+    const COutPoint secondBurn(second.vtx[0]->GetHash(), 1);
+    const COutPoint secondFund(second.vtx[0]->GetHash(), 2);
+    const COutPoint genesisOutput(f.block.vtx[0]->GetHash(), 0);
+    uint256 firstDigest, secondDigest;
+    D::StoredState stored;
+    auto checkCoin = [](const CCoinsView& coins, const COutPoint& out, CAmount amount, unsigned int height) {
+        Coin coin;
+        BOOST_REQUIRE(coins.GetCoin(out, coin));
+        BOOST_CHECK(!coin.IsSpent());
+        BOOST_CHECK(coin.IsCoinBase());
+        BOOST_CHECK_EQUAL(coin.nHeight, height);
+        BOOST_CHECK_EQUAL(coin.out.nValue, amount);
+    };
+    auto connectAndPersist = [&](CEvoDB& db, CCoinsViewCache& coins,
+                                const CBlock& block, const CBlockIndex& index) {
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            X::ConnectedCandidate connected;
+            BOOST_REQUIRE_MESSAGE(X::Connect(db, f.fund, block, index, coins,
+                block.GetBlockTime(), false, connected, state), state.GetRejectReason());
+            BOOST_REQUIRE(connected.body.coins);
+            BOOST_REQUIRE(connected.body.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+    };
+
+    // Start both real LevelDB stores from an empty, isolated directory.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, true);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, true);
+        CCoinsViewCache coins(&diskCoins);
+        coins.SetBestBlock(f.hash);
+        BOOST_REQUIRE(coins.Flush());
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            BOOST_REQUIRE(X::Initialize(db, f.fund, f.block, f.index, coins, state));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        connectAndPersist(db, coins, first, firstIndex);
+        BOOST_REQUIRE(D::ReadTip(db, firstIndex, diskCoins, true, stored));
+        firstDigest = stored.digest;
+        BOOST_REQUIRE(D::AuditAncestry(db, firstIndex));
+        BOOST_CHECK(diskCoins.GetBestBlock() == firstHash);
+        checkCoin(diskCoins, firstMiner, 2700 * A::COIN, 1);
+        checkCoin(diskCoins, firstFund, 150 * A::COIN, 1);
+        BOOST_CHECK(!diskCoins.HaveCoin(firstBurn));
+        BOOST_CHECK(!diskCoins.HaveCoin(genesisOutput));
+    }
+
+    // Reopen both stores without wiping them. A second valid block can be
+    // staged, but a rollback without flushing must leave no persisted child.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, false);
+        CCoinsViewCache coins(&diskCoins);
+        BOOST_REQUIRE(D::ReadTip(db, firstIndex, coins, true, stored));
+        BOOST_CHECK(stored.digest == firstDigest);
+        BOOST_REQUIRE(D::AuditAncestry(db, firstIndex));
+        checkCoin(diskCoins, firstMiner, 2700 * A::COIN, 1);
+        checkCoin(diskCoins, firstFund, 150 * A::COIN, 1);
+        BOOST_CHECK(!diskCoins.HaveCoin(firstBurn));
+        BOOST_CHECK(!diskCoins.HaveCoin(genesisOutput));
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            X::ConnectedCandidate staged;
+            BOOST_REQUIRE(X::Connect(db, f.fund, second, secondIndex, coins,
+                second.GetBlockTime(), false, staged, state));
+            BOOST_REQUIRE(staged.body.coins);
+            BOOST_CHECK(staged.body.coins->HaveCoin(secondMiner));
+            BOOST_CHECK(!diskCoins.HaveCoin(secondMiner));
+            txn->Rollback();
+        }
+        BOOST_REQUIRE(D::ReadTip(db, firstIndex, coins, true, stored));
+        BOOST_CHECK(!db.Exists(D::StateKey(secondHash)));
+        BOOST_CHECK(!db.Exists(A::Smartnodes::RewardRecordKey(secondHash)));
+
+        // Deliberately persist ONLY the UTXO side of the second connection.
+        // This models an interrupted cross-database update, not an actual
+        // process kill or a power-loss durability guarantee.
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            X::ConnectedCandidate staged;
+            BOOST_REQUIRE(X::Connect(db, f.fund, second, secondIndex, coins,
+                second.GetBlockTime(), false, staged, state));
+            BOOST_REQUIRE(staged.body.coins);
+            secondDigest = staged.state.digest;
+            BOOST_REQUIRE(staged.body.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Rollback();
+        }
+        BOOST_CHECK(diskCoins.GetBestBlock() == secondHash);
+        BOOST_CHECK(!db.Exists(D::StateKey(secondHash)));
+        BOOST_CHECK(!db.Exists(A::Smartnodes::RewardRecordKey(secondHash)));
+    }
+
+    // Reopen the deliberately inconsistent databases. The connector must
+    // refuse both tips and a further connection rather than silently repair.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, false);
+        CCoinsViewCache coins(&diskCoins);
+        uint256 evoTip;
+        BOOST_REQUIRE(db.Read(D::TipKey(), evoTip));
+        BOOST_CHECK(evoTip == firstHash);
+        BOOST_CHECK(diskCoins.GetBestBlock() == secondHash);
+        BOOST_CHECK(!D::ReadTip(db, firstIndex, coins, true, stored));
+        BOOST_CHECK(!D::ReadTip(db, secondIndex, coins, true, stored));
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            X::ConnectedCandidate rejected;
+            BOOST_CHECK(!X::Connect(db, f.fund, second, secondIndex, coins,
+                second.GetBlockTime(), false, rejected, state));
+            BOOST_CHECK(!rejected.body.coins);
+            txn->Rollback();
+        }
+        BOOST_CHECK(!db.Exists(D::StateKey(secondHash)));
+        BOOST_CHECK(!db.Exists(A::Smartnodes::RewardRecordKey(secondHash)));
+        checkCoin(diskCoins, secondMiner, 2700 * A::COIN, 2);
+        checkCoin(diskCoins, secondFund, 150 * A::COIN, 2);
+        BOOST_CHECK(!diskCoins.HaveCoin(secondBurn));
+
+        // Fixture-only rewind: the known second block contains only its
+        // coinbase. Remove precisely its two spendable outputs and restore
+        // the known parent. A general undo/replay recovery engine remains
+        // to be implemented; never use this shortcut for arbitrary blocks.
+        BOOST_REQUIRE_EQUAL(second.vtx.size(), 1U);
+        BOOST_REQUIRE(second.vtx[0]->IsCoinBase());
+        BOOST_REQUIRE(coins.SpendCoin(secondMiner));
+        BOOST_REQUIRE(coins.SpendCoin(secondFund));
+        coins.SetBestBlock(firstHash);
+        BOOST_REQUIRE(coins.Flush());
+        BOOST_REQUIRE(D::ReadTip(db, firstIndex, diskCoins, true, stored));
+        BOOST_CHECK(stored.digest == firstDigest);
+        BOOST_CHECK(!diskCoins.HaveCoin(secondMiner));
+        BOOST_CHECK(!diskCoins.HaveCoin(secondFund));
+        checkCoin(diskCoins, firstMiner, 2700 * A::COIN, 1);
+
+        // Replay the real proof and normal connector; it must reproduce
+        // exactly the state digest computed before the interrupted update.
+        connectAndPersist(db, coins, second, secondIndex);
+        BOOST_REQUIRE(D::ReadTip(db, secondIndex, diskCoins, true, stored));
+        BOOST_CHECK(stored.digest == secondDigest);
+    }
+
+    // A second clean reopen must see the matching, recovered child state.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, false);
+        BOOST_REQUIRE(D::ReadTip(db, secondIndex, diskCoins, true, stored));
+        BOOST_REQUIRE(D::AuditAncestry(db, secondIndex));
+        BOOST_CHECK(stored.digest == secondDigest);
+        BOOST_CHECK(stored.previousDigest == firstDigest);
+        BOOST_CHECK_EQUAL(stored.reward.record.height, 2);
+        BOOST_CHECK_EQUAL(stored.reward.record.firstPaidHeight, 0);
+        BOOST_CHECK_EQUAL(stored.list.GetAllMNsCount(), 0U);
+        BOOST_CHECK(diskCoins.GetBestBlock() == secondHash);
+        checkCoin(diskCoins, firstMiner, 2700 * A::COIN, 1);
+        checkCoin(diskCoins, firstFund, 150 * A::COIN, 1);
+        checkCoin(diskCoins, secondMiner, 2700 * A::COIN, 2);
+        checkCoin(diskCoins, secondFund, 150 * A::COIN, 2);
+        BOOST_CHECK(!diskCoins.HaveCoin(firstBurn));
+        BOOST_CHECK(!diskCoins.HaveCoin(secondBurn));
+        BOOST_CHECK(!diskCoins.HaveCoin(genesisOutput));
+    }
+    std::cout << "AUSTRABYTE_CONNECTED_DISK_REOPEN=1" << std::endl;
+}
 BOOST_AUTO_TEST_SUITE_END()
