@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise only the new private development binaries in disposable directories."""
+import contextlib
+import hashlib
 import json
+import struct
 import os
 import pathlib
 import subprocess
@@ -98,6 +101,141 @@ def main():
         assert not (node / "wallet.dat").exists()
         assert not (node / "yerbas.conf").exists()
     print("AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1")
+    peer_sync_test()
+    print("AUSTRABYTE_PRIVATE_PROCESS_SYNC=1")
+
+
+# Exact pinned first block from successful native GhostRider tests.
+# Derive the three other previously verified fixtures, and check all block
+# IDs before submission. No nonce search, live mining or public funds.
+FIRST = bytes.fromhex(
+    "04000000e7627856c6a2ed0bcc753faa49c2246de29a208bae5ab7890d79617d2fb967d20"
+    "5a29984de07038bc57d395c608f374e23429eb30b73e758221b8c4adbfea75748f"
+    "41b6bff1f00204604000001010000000100000000000000000000000000000000000000"
+    "00000000000000000000000000ffffffff025100ffffffff03000c41dd3e0000000151"
+    "00d6117e03000000016a00d6117e0300000017a91415fc0754e73eb85d1cbce08786fadb"
+    "7320ecb8dc8700000000"
+)
+FIRST_ID = "9c2fae4bbcf3ab7510d29213d10221f8fb8faefc9a6e9c51b5538035d68322b3"
+SECOND_ID = "cd8d36f3bdc8a70f8e408531ffdcfc62765b2979ca687fc6800bd9d0e60e9cf8"
+SIBLING_ID = "668058a5aaf2be3d806ee265543ba9c605933c44d0e1b2f6f2c8f9b2fe0d90c7"
+THIRD_ID = "4301032ee68ca5a8cf3eaeef1163d7b39ba3a87d04e58e4c38510d8096ecb770"
+
+
+def hash256(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+def block_id(block):
+    return hash256(block[:80])[::-1].hex()
+
+
+def child(parent, script, nonce):
+    anchor = bytes.fromhex("ffffffff025100ffffffff")
+    assert FIRST[81:].count(anchor) == 1
+    tx = FIRST[81:].replace(anchor, b"\xff" * 4 + b"\x02" + script + b"\xff" * 4)
+    stamp, bits = struct.unpack("<II", parent[68:76])
+    return (FIRST[:4] + hash256(parent[:80]) + hash256(tx) +
+            struct.pack("<III", stamp + 120, bits, nonce) + b"\x01" + tx)
+
+
+@contextlib.contextmanager
+def running_node(arg):
+    proc = subprocess.Popen([str(DAEMON), arg], stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    try:
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            if proc.poll() is not None:
+                stdout, stderr = proc.communicate()
+                raise AssertionError(f"Daemon exited: {stdout}\n{stderr}")
+            check = subprocess.run([str(CLI), arg, "getblockcount"],
+                                   capture_output=True, text=True, timeout=5)
+            if check.returncode == 0:
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("Private local control socket unavailable")
+        yield
+        call(CLI, arg, "stop")
+        stdout, stderr = proc.communicate(timeout=10)
+        assert proc.returncode == 0, (stdout, stderr)
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.communicate()
+
+
+def peer_sync_test():
+    second = child(FIRST, b"\x52\x00", 802)
+    sibling = child(FIRST, b"\x52\x51", 1657)
+    third = child(sibling, b"\x53\x00", 1265)
+    assert [block_id(b) for b in (FIRST, second, sibling, third)] == [
+        FIRST_ID, SECOND_ID, SIBLING_ID, THIRD_ID]
+    with tempfile.TemporaryDirectory(prefix="abyte-peers-", dir="/tmp") as name:
+        root = pathlib.Path(name).resolve()
+        a, b = root / "a", root / "b"
+        for node in (a, b):
+            node.mkdir(mode=0o700)
+            verify_info(json.loads(call(DAEMON, "-datadir=" + str(node), "-init").stdout))
+        arg_a, arg_b = "-datadir=" + str(a), "-datadir=" + str(b)
+
+        def info(arg):
+            return json.loads(call(CLI, arg, "getblockchaininfo").stdout)
+
+        def submit(arg, block, expected):
+            result = json.loads(call(CLI, arg, "submitblock", block.hex()).stdout)
+            assert result["switched"] is True
+            assert result["bestblockhash"] == expected
+
+        def sync(arg, peer, switched, tip):
+            result = json.loads(call(CLI, arg, "syncfrom", str(peer)).stdout)
+            assert result["switched"] is switched
+            assert result["bestblockhash"] == tip
+
+        with running_node(arg_a), running_node(arg_b):
+            submit(arg_a, FIRST, FIRST_ID)
+            submit(arg_a, second, SECOND_ID)
+            submit(arg_b, FIRST, FIRST_ID)
+            submit(arg_b, sibling, SIBLING_ID)
+            # Equal work must preserve each node's existing tip.
+            sync(arg_a, b, False, SECOND_ID)
+            sync(arg_b, a, False, SIBLING_ID)
+            call(CLI, arg_a, "syncfrom", str(a), ok=False)
+            call(CLI, arg_a, "syncfrom", "127.0.0.1:17420", ok=False)
+            call(CLI, arg_b, "submitblock", third[:-1].hex(), ok=False)
+            call(CLI, arg_b, "submitblock", (third + b"\x00").hex(), ok=False)
+            call(CLI, arg_b, "submitblock", second.hex(), ok=False)
+            bad = bytearray(third)
+            bad[-5] ^= 1  # Change body while retaining the valid header.
+            call(CLI, arg_b, "submitblock", bad.hex(), ok=False)
+            assert info(arg_b)["bestblockhash"] == SIBLING_ID
+            submit(arg_b, third, THIRD_ID)
+            # Explicit pull over the private Unix socket, not shared DBs.
+            sync(arg_a, b, True, THIRD_ID)
+            sync(arg_b, a, False, THIRD_ID)
+            ia, ib = info(arg_a), info(arg_b)
+            assert ia["blocks"] == ib["blocks"] == 3
+            assert ia["bestblockhash"] == ib["bestblockhash"] == THIRD_ID
+            assert ia["chainwork"] == ib["chainwork"]
+            assert ia["local_peer_sync"] and ib["local_peer_sync"]
+            assert not ia["networkactive"] and not ib["networkactive"]
+            chain = json.loads(call(CLI, arg_a, "getchain").stdout)
+            assert chain == json.loads(call(CLI, arg_b, "getchain").stdout)
+            assert chain["blocks"] == [x.hex() for x in (FIRST, sibling, third)]
+        # Fresh processes independently replay the committed reorganisation.
+        for arg in (arg_a, arg_b):
+            checked = json.loads(call(DAEMON, arg, "-check").stdout)
+            assert checked["blocks"] == 3
+            assert checked["bestblockhash"] == THIRD_ID
+            assert not checked["recovered"]
+        with running_node(arg_a), running_node(arg_b):
+            sync(arg_a, b, False, THIRD_ID)
+            assert info(arg_a)["chainwork"] == info(arg_b)["chainwork"]
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 // Distributed under the MIT software license, see COPYING.
 // Independent, private, development-only process. Never starts Yerbas
-// AppInit, HTTP RPC, peer networking, wallets or the public chain.
+// AppInit, HTTP RPC, TCP peer networking, wallets or the public chain.
 #if defined(HAVE_CONFIG_H)
 #include "config/yerbas-config.h"
 #endif
@@ -85,6 +85,7 @@ UniValue Info(const X::OpenedChainstate& opened)
     result.push_back(Pair("ticker", A::Network::TICKER));
     result.push_back(Pair("development_only", true));
     result.push_back(Pair("networkactive", false));
+    result.push_back(Pair("local_peer_sync", true));
     result.push_back(Pair("wallet_enabled", false));
     result.push_back(Pair("mining_enabled", false));
     result.push_back(Pair("blocks", tip.index.nHeight));
@@ -97,8 +98,190 @@ UniValue Info(const X::OpenedChainstate& opened)
     return result;
 }
 
-UniValue Dispatch(const std::string& command, const X::OpenedChainstate& opened)
+std::string BlockHex(const CBlock& block)
 {
+    CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+    stream << block;
+    return HexStr(stream.begin(), stream.end());
+}
+
+CBlock DecodeLocalBlock(const std::string& hex)
+{
+    if (hex.empty() || hex.size() > L::MAX_BLOCK_HEX || hex.size() % 2 || !IsHex(hex))
+        throw std::runtime_error("Invalid or oversized development block encoding");
+    CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+    CBlock block;
+    stream >> block;
+    if (!stream.empty() || BlockHex(block) != hex)
+        throw std::runtime_error("Noncanonical development block encoding");
+    return block;
+}
+
+UniValue ExportChain(const X::OpenedChainstate& opened)
+{
+    UniValue result(UniValue::VOBJ), blocks(UniValue::VARR);
+    size_t total = 0;
+    for (size_t i = 1; i < opened.history.size(); ++i) {
+        auto hex = BlockHex(opened.history[i]->block);
+        if (hex.size() > L::MAX_BLOCK_HEX || hex.size() > L::MAX_CHAIN_HEX - total)
+            throw std::runtime_error("Development chain exceeds local transport budget");
+        total += hex.size();
+        blocks.push_back(hex);
+    }
+    result.push_back(Pair("protocol", 1));
+    result.push_back(Pair("chain", A::Network::DEVELOPMENT_ID));
+    result.push_back(Pair("genesis", opened.history.front()->hash.GetHex()));
+    result.push_back(Pair("blocks", blocks));
+    return result;
+}
+
+UniValue FetchPeerChain(const fs::path& self, const std::string& peerPath)
+{
+    const auto peer = L::CheckRoot(peerPath);
+    if (peer == self) throw std::runtime_error("Cannot synchronise from this node itself");
+    L::FD fd;
+    L::ConnectControl(peer, fd);
+    L::SendAll(fd.Get(), "getchain\n");
+    UniValue reply;
+    if (!reply.read(L::ReadLine(fd.Get(), L::MAX_RESPONSE)) || !reply.isObject() ||
+        reply.exists("error") || !reply.exists("result") || !reply["result"].isObject())
+        throw std::runtime_error("Invalid development peer chain response");
+    return reply["result"];
+}
+
+std::vector<CBlock> DecodePeerChain(const UniValue& packet, const X::OpenedChainstate& opened)
+{
+    if (!packet.isObject() || !packet["protocol"].isNum() || packet["protocol"].get_int() != 1 ||
+        !packet["chain"].isStr() || packet["chain"].get_str() != A::Network::DEVELOPMENT_ID ||
+        !packet["genesis"].isStr() || packet["genesis"].get_str() != opened.history.front()->hash.GetHex() ||
+        !packet["blocks"].isArray() || packet["blocks"].size() >= REPLAY_LIMIT)
+        throw std::runtime_error("Development peer identity, version or chain size mismatch");
+    std::vector<CBlock> blocks;
+    size_t total = 0;
+    for (const auto& item : packet["blocks"].getValues()) {
+        if (!item.isStr() || item.get_str().size() > L::MAX_CHAIN_HEX - total)
+            throw std::runtime_error("Development peer chain exceeds transport budget");
+        total += item.get_str().size();
+        blocks.push_back(DecodeLocalBlock(item.get_str()));
+    }
+    return blocks;
+}
+
+// Complete candidate path, excluding the pinned genesis. All block bytes
+// are local copies; no remote indexes, undo, balances or chainwork are trusted.
+UniValue ApplyChain(CEvoDB& db, const A::Coinbase::Script& fund,
+                    X::OpenedChainstate& opened, const std::vector<CBlock>& blocks)
+{
+    if (blocks.size() >= REPLAY_LIMIT)
+        throw std::runtime_error("Development chain exceeds replay budget");
+    size_t common = 0, total = 0;
+    auto previous = opened.history.front()->hash;
+    bool shared = true;
+    for (size_t i = 0; i < blocks.size(); ++i) {
+        const auto& block = blocks[i];
+        const auto hex = BlockHex(block);
+        if (hex.size() > L::MAX_BLOCK_HEX || hex.size() > L::MAX_CHAIN_HEX - total)
+            throw std::runtime_error("Development chain exceeds transport budget");
+        total += hex.size();
+        if (block.hashPrevBlock != previous)
+            throw std::runtime_error("Development peer chain is not contiguous");
+        previous = block.GetHash();
+        if (shared && i + 1 < opened.history.size() && previous == opened.history[i + 1]->hash) {
+            if (hex != BlockHex(opened.history[i + 1]->block))
+                throw std::runtime_error("Development peer block conflicts with known body");
+            common = i + 1;
+        } else {
+            shared = false;
+        }
+    }
+
+    std::vector<X::BranchBlock> active, candidate;
+    for (size_t i = common + 1; i < opened.history.size(); ++i) {
+        const auto& entry = *opened.history[i];
+        active.push_back({&entry.block, &entry.index, &entry.undo});
+    }
+    X::StoredHistory decoded;
+    auto* parent = &opened.history[common]->index;
+    for (size_t i = common; i < blocks.size(); ++i) {
+        auto entry = std::make_unique<X::StoredBlock>();
+        entry->block = blocks[i];
+        entry->hash = entry->block.GetHash();
+        entry->height = static_cast<int>(i + 1);
+        entry->index = CBlockIndex(entry->block.GetBlockHeader());
+        entry->index.phashBlock = &entry->hash;
+        entry->index.pprev = parent;
+        entry->index.nHeight = entry->height;
+        entry->index.BuildSkip();
+        parent = &entry->index;
+        candidate.push_back({&entry->block, &entry->index, nullptr});
+        decoded.push_back(std::move(entry));
+    }
+
+    bool publishing = false;
+    bool switched = false;
+    const auto oldTip = opened.history.back()->hash;
+    try {
+        CCoinsViewCache coins(opened.coins.get());
+        auto txn = db.BeginTransaction();
+        X::PreparedBranch prepared;
+        CValidationState state;
+        const auto now = GetTime();
+        if (!X::PrepareBetterBranch(db, fund, opened.history[common]->index,
+                                    active, candidate, coins, now, prepared, state))
+            throw std::runtime_error("Development branch rejected: " + state.GetRejectReason());
+        if (!prepared.switched) {
+            // Lower/equal work does not establish body validity, and no
+            // changes are published. Keep our existing tip.
+            txn->Rollback();
+        } else {
+            if (!prepared.coins || !prepared.coins->Flush())
+                throw std::runtime_error("Development branch coin overlay failed");
+            // Publish the authoritative state first. If any following
+            // operation fails, terminate the serving loop; startup replay
+            // will verify/rebuild coins from the committed state. This is
+            // not a claim of cross-store power-loss atomicity.
+            publishing = true;
+            txn->Commit();
+            if (!db.CommitRootTransaction() || !db.GetRawDB().Sync() || !coins.Flush())
+                throw std::runtime_error("Development branch commit failed; restart for recovery");
+            X::StoredHistory loaded;
+            CValidationState reopen;
+            if (!X::LoadActiveHistory(db, fund, *opened.coins, now, REPLAY_LIMIT, loaded, reopen))
+                throw std::runtime_error("Development committed branch verification failed: " + reopen.GetRejectReason());
+            opened.history = std::move(loaded);
+            switched = true;
+            publishing = false;
+        }
+    } catch (...) {
+        if (publishing) stopping = 1;
+        throw;
+    }
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("switched", switched));
+    result.push_back(Pair("previous_tip", oldTip.GetHex()));
+    result.push_back(Pair("bestblockhash", opened.history.back()->hash.GetHex()));
+    result.push_back(Pair("blocks", opened.history.back()->index.nHeight));
+    return result;
+}
+
+UniValue Dispatch(const std::string& command, const fs::path& root,
+                   CEvoDB& db, const A::Coinbase::Script& fund, X::OpenedChainstate& opened)
+{
+    if (command == "getchain") return ExportChain(opened);
+    if (command.compare(0, 9, "syncfrom ") == 0) {
+        auto packet = FetchPeerChain(root, command.substr(9));
+        return ApplyChain(db, fund, opened, DecodePeerChain(packet, opened));
+    }
+    if (command.compare(0, 12, "submitblock ") == 0) {
+        auto block = DecodeLocalBlock(command.substr(12));
+        if (block.hashPrevBlock != opened.history.back()->hash)
+            throw std::runtime_error("Development submitblock must extend the active tip");
+        std::vector<CBlock> blocks;
+        for (size_t i = 1; i < opened.history.size(); ++i)
+            blocks.push_back(opened.history[i]->block);
+        blocks.push_back(std::move(block));
+        return ApplyChain(db, fund, opened, blocks);
+    }
     if (command == "getblockchaininfo") return Info(opened);
     if (command == "getblockcount") return UniValue(opened.history.back()->index.nHeight);
     if (command == "getbestblockhash") return UniValue(opened.history.back()->hash.GetHex());
@@ -133,7 +316,8 @@ public:
     int Get() const { return fd.Get(); }
 };
 
-void Serve(const fs::path& root, const X::OpenedChainstate& opened)
+void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
+           X::OpenedChainstate& opened)
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
@@ -159,7 +343,8 @@ void Serve(const fs::path& root, const X::OpenedChainstate& opened)
                 throw std::runtime_error("Development control peer is not the owning user");
             UniValue response(UniValue::VOBJ);
             try {
-                response.push_back(Pair("result", Dispatch(L::ReadLine(client.Get(), 128), opened)));
+                response.push_back(Pair("result", Dispatch(L::ReadLine(client.Get(), L::MAX_REQUEST),
+                    root, db, fund, opened)));
             } catch (const std::exception& e) {
                 response.push_back(Pair("error", std::string(e.what())));
             }
@@ -177,7 +362,7 @@ int main(int argc, char* argv[])
         std::cout << "AustraByte isolated Linux development node (no real funds or public network)\n"
                   << "Usage: austrabyted -datadir=/absolute/private/path [-init|-check]\n"
                   << "-init creates genesis in a new empty mode-0700 directory and exits.\n"
-                  << "-check verifies/rebuilds chainstate and exits. Default: foreground local control.\n";
+                  << "-check verifies/rebuilds chainstate and exits. Default: foreground local control and explicit same-user sync.\n";
         return 0;
     }
     try {
@@ -232,7 +417,7 @@ int main(int argc, char* argv[])
         if (mode == "-init" || mode == "-check") {
             std::cout << Info(opened).write(2) << std::endl;
         } else {
-            Serve(root, opened);
+            Serve(root, db, fund, opened);
         }
         return 0;
     } catch (const std::exception& e) {

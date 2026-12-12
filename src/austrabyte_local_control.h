@@ -22,6 +22,11 @@ constexpr char IDENTITY[] = "AustraByte isolated development v1\n";
 constexpr char IDENTITY_FILE[] = "abyte-development.identity";
 constexpr char LOCK_FILE[] = "abyte-development.lock";
 constexpr char SOCKET_FILE[] = "abyte-control.sock";
+// Explicit development transport limits, not public consensus limits.
+constexpr size_t MAX_BLOCK_HEX = 65536;
+constexpr size_t MAX_CHAIN_HEX = 1024 * 1024;
+constexpr size_t MAX_REQUEST = MAX_BLOCK_HEX + 256;
+constexpr size_t MAX_RESPONSE = MAX_CHAIN_HEX + 8192;
 
 class FD {
     int fd{-1};
@@ -154,12 +159,31 @@ inline void CheckSocketPath(const fs::path& root, bool removeStale)
         throw SystemError("remove stale development control socket");
 }
 
-inline void SetSocketTimeouts(int fd)
+inline void SetSocketTimeouts(int fd, int seconds = 3)
 {
-    timeval timeout{3, 0};
+    timeval timeout{seconds, 0};
     if (::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) ||
         ::setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)))
         throw SystemError("set development control timeout");
+}
+
+// Connect only to a same-user, explicitly initialized local development
+// root. There is no hostname, TCP, port or inherited RPC fallback.
+inline void ConnectControl(const fs::path& root, FD& fd, int timeout = 3)
+{
+    if (!HasIdentity(root)) throw std::runtime_error("Not an AustraByte development datadir");
+    CheckSocketPath(root, false);
+    fd.Reset(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+    if (fd.Get() < 0) throw SystemError("create development control client");
+    SetSocketTimeouts(fd.Get(), timeout);
+    const auto address = SocketAddress(root);
+    if (::connect(fd.Get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
+        throw SystemError("connect to development node");
+    ucred peer{};
+    socklen_t length = sizeof(peer);
+    if (::getsockopt(fd.Get(), SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
+        length != sizeof(peer) || peer.uid != ::geteuid())
+        throw std::runtime_error("Development control server is not the owning user");
 }
 
 inline void SendAll(int fd, const std::string& message)

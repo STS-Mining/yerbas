@@ -174,3 +174,36 @@ remains false. The standalone CLI does not yet expose the existing
 legacy smartnode collateral preview RPC. Actual process crash/power-loss
 durability, full RPC/P2P, wallet and mining integration remain future
 work. This is not a public network or launch artifact.
+
+
+## Explicit private multi-process synchronisation
+
+The Linux development daemon now accepts canonical hex blocks via
+`submitblock HEX` (active-tip extensions only), exports its bounded active
+chain via `getchain`, and explicitly pulls another same-user local process's
+chain using:
+
+```sh
+src/austrabyte-cli -datadir=/tmp/abyte-node-a syncfrom /tmp/abyte-node-b
+```
+
+Both nodes must be separately initialized and running. Communication stays
+on their protected Unix-domain sockets; no hostname, TCP port, automatic
+discovery, public network, block-template mining or wallet is enabled.
+The sender exports only versioned block bytes with the development identity
+and genesis ID, never a trusted database or chainwork. The receiver finds the
+common ancestor, checks difficulty/PoW, and fully validates a higher-work
+branch through the existing checked connector. Equal/lower work retains the
+local tip (its body is not necessarily validated). State is committed before
+the coin DB, so startup replay remains the recovery path on an interrupted
+publication. A publication error stops the serving loop.
+
+The temporary development transport caps a block at 32 KiB of serialized
+bytes, the sum of chain hex at 1 MiB, and history at 256 blocks including
+genesis. These are resource limits, not public consensus rules. Explicit
+pulls are synchronous and bounded by local socket timeouts; simultaneous
+pulls may fail and need retrying. The integration test seeds two separate
+processes with previously verified development-only blocks, tests equal work,
+invalid input and higher-work reorganisation, and reopens both databases.
+The public runtime guard, all agreed coin specifications, and the insecure
+development-only fund fixture are unchanged.
