@@ -101,6 +101,7 @@ BITCOIN_TESTS =\
   test/austrabyte_fund_tests.cpp \
   test/austrabyte_smartnode_tests.cpp \
   test/austrabyte_native_smartnode_tests.cpp \
+  test/austrabyte_native_money_tests.cpp \
   test/test_yerbas.cpp \
   test/test_yerbas.h \
   test/test_yerbas_main.cpp \

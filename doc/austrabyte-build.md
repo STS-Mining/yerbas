@@ -21,18 +21,18 @@ cd ~/crypto/austrabyte-dev
 BUILD_JOBS=2 bash ci/austrabyte-build.sh
 ```
 
-The script builds the pinned headless dependencies (wallet enabled, no Qt or UPnP), runs autogen/configure/make, checks the three expected native executables, tests the public-key fund tool and genesis serializer, runs nine named AustraByte native suites individually, and runs the entire native unit-test executable. The report verifier requires each of 33 mandatory named AustraByte test cases to have passed with actual assertions, including both fixed genesis cases; the optional expensive genesis nonce search is disabled. The full report must also contain passing inherited monetary, PoW, multisig, deterministic-node, miner and wallet suites. XML reports guard against silent early exits, missing suites or skipped required cases. The check is not a substitute for real consensus integration. Build logs are stored in the newly created directory printed at startup, with a separate temporary HOME and data/config/cache directories for tests. AUSTRA_BUILD_LOG_DIR can select the log parent; BUILD_JOBS defaults to 2. Do not run the built daemon.
+The script builds the pinned headless dependencies (wallet enabled, no Qt or UPnP), runs autogen/configure/make, checks the three expected native executables, tests the public-key fund tool and genesis serializer, runs ten named AustraByte native suites individually, and runs the entire native unit-test executable. The report verifier requires each of 38 mandatory named AustraByte test cases to have passed with actual assertions, including both fixed genesis cases; the optional expensive genesis nonce search is disabled. The full report must also contain passing inherited monetary, PoW, multisig, deterministic-node, miner and wallet suites. XML reports guard against silent early exits, missing suites or skipped required cases. The check is not a substitute for real consensus integration. Build logs are stored in the newly created directory printed at startup, with a separate temporary HOME and data/config/cache directories for tests. AUSTRA_BUILD_LOG_DIR can select the log parent; BUILD_JOBS defaults to 2. Do not run the built daemon.
 
 ## Executed local checks
 
-The branch source could not be fully cloned here because GitHub DNS resolution failed. Therefore a native build of this revision has **not** passed. The following independent local checks did run:
+The branch source could not be fully cloned here because GitHub DNS resolution failed. That prevented a local full build; the separate GitHub baseline build subsequently passed, as recorded below. The new native monetary integration revision requires its own CI result. The following independent local checks did run:
 
 - Bash syntax and workflow YAML parsing/branch/permission checks passed.
 - Seven report-gate regression tests passed, covering valid reports and rejection of missing, truncated, duplicate, skipped, empty, failed and incomplete reports.
 - The existing four verified standalone executables were rerun with detailed Boost XML reports: 22 cases, 8,286 assertions (monetary 1,626; transition 2,531; coinbase 3,949; Smartnode 180). The new report gate accepted all four. Their source hashes match the committed standalone sources.
 - The original Yerbas native multisig report (3 cases, 123 assertions) was correctly rejected as proof of a full AustraByte build.
 
-No live consensus change is made. Wait for actual build and native-test evidence, resolve compile failures, then implement the independently gated chain's runtime integration. Required native tests should be kept in the report verifier manifest as the source evolves.
+The baseline build and native-test gate passed at commit 1595f18edc8faea5c26cf3749aa99a25e1e9d05a ([run 48909714415](https://github.com/STS-Mining/yerbas/actions/runs/48909714415)): 33 required AustraByte cases, 8,551 assertions, and the full 360-case native test invocation completed successfully. The next [native monetary integration](austrabyte-native-money.md) adds five required cases. The baseline result is not evidence that this new revision passes. No live AustraByte network is selectable. Required native tests should be kept in the report verifier manifest as the source evolves.
 
 ## Integration order after a successful build
 

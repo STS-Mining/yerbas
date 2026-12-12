@@ -34,6 +34,10 @@ REQUIRED = {
         "competing_branches_and_invalid_coinbase", "terminal_zero_share_does_not_start_history",
     ),
     "austrabyte_native_smartnode_tests": ("snapshot_binding_and_authentication", "history_records_staging_and_rollback"),
+    "austrabyte_native_money_tests": (
+        "native_subsidy_and_profile_isolation", "checked_amount_accumulation",
+        "native_output_and_block_checks", "native_input_maturity_and_fees", "live_paths_remain_disabled",
+    ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")
 

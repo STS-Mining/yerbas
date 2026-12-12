@@ -18,6 +18,8 @@ The [Smartnode eligibility and branch-history module](doc/austrabyte-smartnodes.
 
 The next development gate is the [headless native build and test workflow](doc/austrabyte-build.md). It requires actual native regression reports before runtime integration; existing Yerbas binaries remain unchanged and are not ready for AustraByte mining.
 
+The [native monetary integration](doc/austrabyte-native-money.md) routes the inherited subsidy API, candidate transaction and block amount checks, and coinbase maturity through the offline AustraByte profile. The successful baseline build is recorded; the revised branch requires its own CI result. Live node operation is still disabled.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

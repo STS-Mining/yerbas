@@ -58,3 +58,7 @@ All four standalone suites were rebuilt and rerun after reducing launch collater
 5. Asset creation/reissue/transfer tests: wrong or absent burn, incorrect amounts, unsupported operations, overflow, unauthorized reissue and native-supply conservation.
 6. Fuzz transaction and block parsing/amount handling; sanitize full-node builds (ASan/UBSan), test malformed peer traffic, difficulty manipulation, low-hashrate reorgs and quorum failure/partition recovery.
 7. Independent code review of every consensus path, reproducible release binaries, public launch preparation and a documented security threat model. Do not treat passing arithmetic tests as approval for mainnet launch.
+
+## Native monetary integration
+
+The original complete Ubuntu 24.04 headless build and native regression gate passed (run 48909714415, commit 1595f18edc8faea5c26cf3749aa99a25e1e9d05a, 33 required cases / 8,551 assertions). Stage 1 now routes the native subsidy, output/input limits, maturity and block fee arithmetic through explicit candidate monetary parameters, with checked addition before accumulation. See [native monetary integration](austrabyte-native-money.md). Live block connection, founder-payment fallback, mempool and mining template construction remain guarded. New native tests require a new build; the original result must not be attributed to the changed source.
