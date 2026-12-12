@@ -253,14 +253,16 @@ BOOST_AUTO_TEST_CASE(first_payment_and_branch_specific_outage)
     f.SeedHistory();
     f.AddEligibleNode();
     BOOST_REQUIRE(parent.Load(f.db, f.index, f.list, f.view, true, true));
-    const auto cb = Build(params, parent, 7);
+    const auto cb = Build(params, parent);
     BOOST_REQUIRE_EQUAL(cb.vout.size(), 4U);
-    BOOST_CHECK_EQUAL(cb.vout[0].nValue, 1800 * A::COIN + 7);
+    BOOST_CHECK_EQUAL(cb.vout[0].nValue, 1800 * A::COIN);
     BOOST_CHECK_EQUAL(cb.vout[3].nValue, 900 * A::COIN);
     BOOST_CHECK(cb.vout[3].scriptPubKey == Payout(42));
     auto block = Candidate(f.parentHash, cb);
+    // This fixture models a subsequent disappearance of the first payee;
+    // it does not simulate complete deterministic-list block processing.
     S::ValidatedReward reward{};
-    BOOST_REQUIRE(PaymentsValid(params, parent, block, 7, reward));
+    BOOST_REQUIRE(PaymentsValid(params, parent, block, 0, reward));
     BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 8800);
     BOOST_CHECK(reward.paidNode == S::HashBytes(uint256S("21")));
     const uint256 childHash = block.GetHash();
@@ -287,23 +289,41 @@ BOOST_AUTO_TEST_CASE(first_payment_and_branch_specific_outage)
     BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 8800);
     BOOST_CHECK(reward.paidNode == S::Hash{});
 
-    // Separate fixture branch with a different parent hash and no first
-    // reward yet. History must not leak from the already-started branch.
-    const uint256 siblingHash = uint256S("23");
-    CBlockIndex sibling;
-    Index(sibling, siblingHash, 8800, &f.index);
-    S::DiskRewardRecord siblingRecord;
-    siblingRecord.height = 8800;
-    siblingRecord.parent = f.parentHash;
+    // Fork BEFORE the first possible payout, from the common height-8798
+    // ancestor. The distinct height-8799 parent has no registered payee.
+    // Do not manufacture conflicting reward histories for one parent.
+    const uint256 alternateHash = uint256S("23");
+    CBlockIndex alternate;
+    Index(alternate, alternateHash, 8799, &f.prior);
+    S::DiskRewardRecord alternateRecord;
+    alternateRecord.height = 8799;
+    alternateRecord.parent = f.priorHash;
     {
         auto txn = f.db.BeginTransaction();
-        f.db.Write(S::RewardRecordKey(siblingHash), siblingRecord);
+        f.db.Write(S::RewardRecordKey(alternateHash), alternateRecord);
+        txn->Commit();
+    }
+    BOOST_REQUIRE(f.db.CommitRootTransaction());
+    CDeterministicMNList alternateList(alternateHash, 8799, 0);
+    CCoinsView siblingBase;
+    CCoinsViewCache siblingView(&siblingBase);
+    siblingView.SetBestBlock(alternateHash);
+    P::ParentContext alternateParent;
+    BOOST_REQUIRE(alternateParent.Load(f.db, alternate, alternateList, siblingView, true, true));
+    const auto initialWaitingCb = Build(params, alternateParent);
+    const auto siblingBlock = Candidate(alternateHash, initialWaitingCb);
+    BOOST_REQUIRE(PaymentsValid(params, alternateParent, siblingBlock, 0, reward));
+    BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 0);
+    const uint256 siblingHash = siblingBlock.GetHash();
+    CBlockIndex sibling;
+    Index(sibling, siblingHash, 8800, &alternate);
+    {
+        auto txn = f.db.BeginTransaction();
+        BOOST_REQUIRE(S::StageRewardRecord(f.db, sibling, reward));
         txn->Commit();
     }
     BOOST_REQUIRE(f.db.CommitRootTransaction());
     CDeterministicMNList siblingList(siblingHash, 8800, 0);
-    CCoinsView siblingBase;
-    CCoinsViewCache siblingView(&siblingBase);
     siblingView.SetBestBlock(siblingHash);
     P::ParentContext waiting;
     BOOST_REQUIRE(waiting.Load(f.db, sibling, siblingList, siblingView, true, true));
