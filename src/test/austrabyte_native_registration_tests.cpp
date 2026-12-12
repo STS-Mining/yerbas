@@ -12,6 +12,7 @@
 #include "core_io.h"
 #include "rpc/client.h"
 #include "rpc/server.h"
+#include "rpc/protocol.h"
 
 extern UniValue smartnode(const JSONRPCRequest& request);
 
@@ -1143,11 +1144,28 @@ BOOST_AUTO_TEST_CASE(collateral_schedule_rpc)
     // Call the actual registered command dispatcher using the same argument
     // conversion as the CLI. BasicTestingSetup uses inherited chain params;
     // the preview must never silently read that chain's height as ABYTE.
-    auto call = [](const std::vector<std::string>& args) {
+    auto dispatch = [](const std::vector<std::string>& args) {
         JSONRPCRequest request;
         request.strMethod = "smartnode";
         request.params = RPCConvertValues("smartnode", args);
         return smartnode(request);
+    };
+    auto call = [&](const std::vector<std::string>& args) {
+        try {
+            return dispatch(args);
+        } catch (const UniValue& error) {
+            // Boost otherwise reports a thrown JSON-RPC error as "unknown type".
+            throw std::runtime_error("Unexpected smartnode info RPC error: " + error.write());
+        }
+    };
+    auto reject = [&](const std::vector<std::string>& args) {
+        try {
+            dispatch(args);
+            BOOST_ERROR("Expected invalid smartnode info parameters");
+        } catch (const UniValue& error) {
+            BOOST_CHECK_EQUAL(error["code"].get_int(), RPC_INVALID_PARAMETER);
+            BOOST_CHECK(!error["message"].get_str().empty());
+        }
     };
     auto amount = [](const UniValue& object, const char* key, CAmount expected) {
         BOOST_CHECK_EQUAL(object[key].write(), ValueFromAmount(expected).write());
@@ -1164,8 +1182,8 @@ BOOST_AUTO_TEST_CASE(collateral_schedule_rpc)
     BOOST_CHECK_EQUAL(schedule["smartnode_payment_start_height"].get_int64(), 8800);
     BOOST_CHECK_EQUAL(schedule["grace_blocks"].get_int64(), 21600);
     BOOST_CHECK_EQUAL(schedule["collateral_confirmations"].get_int64(), 50);
-    BOOST_CHECK_THROW(call({"info", "current", "collateral"}), UniValue);
-    BOOST_CHECK_THROW(call({"info", "next", "collateral"}), UniValue);
+    reject({"info", "current", "collateral"});
+    reject({"info", "next", "collateral"});
     const auto max = call({"info", "max", "collateral"});
     amount(max["max"], "amount", 1800000 * A::COIN);
     BOOST_CHECK_EQUAL(max["max"]["registration_from_height"].get_int64(), 188200);
@@ -1222,11 +1240,18 @@ BOOST_AUTO_TEST_CASE(collateral_schedule_rpc)
     BOOST_CHECK(done["next_upgrade_deadline"].isNull());
     BOOST_CHECK_EQUAL(done["nonexpired_collateral_tiers"].size(), 1U);
 
-    BOOST_CHECK_THROW(call({"info", "-1"}), UniValue);
-    BOOST_CHECK_THROW(call({"info", "2147483648"}), UniValue);
-    BOOST_CHECK_THROW(call({"info", "1.5"}), UniValue);
-    BOOST_CHECK_THROW(call({"info", "invalid"}), UniValue);
-    BOOST_CHECK_THROW(call({"info", "current", "collateral", "0", "extra"}), UniValue);
+    reject({"info", "-1"});
+    reject({"info", "2147483648"});
+    reject({"info", "1.5"});
+    reject({"info", "invalid"});
+    reject({"info", "current", "collateral", "0", "extra"});
+    // Bare, unquoted selector and split/quoted selector all dispatch to
+    // the same implementation; none skips the first argument after "info".
+    const auto bare = call({"info", "current", "47200"});
+    const auto split = call({"info", "current", "collateral", "47200"});
+    const auto quoted = call({"info", "current collateral", "47200"});
+    BOOST_CHECK_EQUAL(bare.write(), split.write());
+    BOOST_CHECK_EQUAL(split.write(), quoted.write());
     JSONRPCRequest numeric;
     numeric.params.setArray();
     numeric.params.push_back("info");

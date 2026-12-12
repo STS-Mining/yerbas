@@ -295,7 +295,9 @@ UniValue smartnode_info(const JSONRPCRequest& request)
     if (request.fHelp) smartnode_info_help();
 
     std::string mode = "all";
-    unsigned int arg = 2;
+    // The RPC method name ("smartnode") is not in request.params.
+    // params[0] is "info"; optional selectors/height start at params[1].
+    unsigned int arg = 1;
     if (arg < request.params.size() && request.params[arg].isStr()) {
         const auto selector = request.params[arg].get_str();
         if (selector == "current" || selector == "next" || selector == "max") {
