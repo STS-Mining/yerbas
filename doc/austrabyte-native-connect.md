@@ -44,3 +44,29 @@ blocks before production use. Block/index persistence, general restart
 reconstruction, durable crash-atomic coordination between the coin and EvoDB
 stores, and actual daemon operation remain outstanding. The existing runtime
 activation guard remains unchanged.
+
+
+## Persistent block records and reconstructed indexes
+
+The development connector stages complete canonical block bytes and height
+in versioned `abyte_block_v1` records in the same EvoDB transaction as
+undo, smartnode and reward state. Just-check writes nothing. Historical
+blocks remain immutable, and an older isolated database missing these
+records must be rebuilt. No production block-file offsets are created.
+
+The bounded `LoadStoredHistory` helper follows a local block ID back to
+the pinned development genesis and reconstructs owning block/index objects
+for the path. It checks encoding, checksums, ancestry, heights, expected
+difficulty, real GhostRider proof, undo and reward history, and recomputes
+chainwork and transaction counts. `LoadActiveHistory` also requires the
+coin and EvoDB tips to agree and verifies the active smartnode collateral
+view. The startup budget includes genesis. This audit trusts previously
+validated local state and does not yet perform a complete UTXO replay.
+It is not a scalable production block index, crash-recovery engine or
+selectable daemon network.
+
+The new required test closes both databases and destroys all original
+block/index fixtures, reconstructs both current and historical paths,
+rejects missing/corrupt/misbound records and mismatched tips, and stages
+a disconnect using the reconstructed data. No monetary or network
+parameters are changed.

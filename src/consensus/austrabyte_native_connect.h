@@ -434,6 +434,89 @@ inline bool PrepareDisconnectBody(const Consensus::Params& params, const CBlock&
     return true;
 }
 
+// Full validated development block storage, not the legacy blk/rev file
+// format. Store height with the bytes, but recompute all index metadata.
+inline std::pair<std::string, uint256> BlockKey(const uint256& hash)
+{
+    return std::make_pair(std::string("abyte_block_v1"), hash);
+}
+
+inline bool EncodeBlockRecord(const CBlock& block, int height, D::DiskEnvelope& encoded)
+{
+    encoded = {};
+    if (height <= 0 || block.hashPrevBlock.IsNull() || block.vtx.empty() ||
+        block.vtx.size() > MaxBlockSize(true)) return false;
+    for (const auto& tx : block.vtx)
+        if (!tx || !SupportedTransaction(*tx)) return false;
+    bool mutated = false;
+    if (BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated ||
+        ::GetSerializeSize(block, SER_NETWORK, PROTOCOL_VERSION) > MaxBlockSize(true))
+        return false;
+    try {
+        CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+        const uint8_t version = 1;
+        stream << version << static_cast<int32_t>(height) << block;
+        encoded.payload.assign(stream.begin(), stream.end());
+        encoded.digest = ::Hash(encoded.payload.begin(), encoded.payload.end());
+        return true;
+    } catch (const std::exception&) {
+        encoded = {};
+        return false;
+    }
+}
+
+inline bool DecodeBlockRecord(const uint256& hash, const D::DiskEnvelope& encoded,
+                              CBlock& block, int& height)
+{
+    block.SetNull();
+    height = -1;
+    // Five bytes of format/height overhead plus bounded block bytes.
+    if (hash.IsNull() || encoded.payload.size() <= 5 ||
+        encoded.payload.size() > static_cast<size_t>(MaxBlockSize(true)) + 5 ||
+        encoded.digest.IsNull() ||
+        ::Hash(encoded.payload.begin(), encoded.payload.end()) != encoded.digest)
+        return false;
+    try {
+        CDataStream stream(encoded.payload, SER_NETWORK, PROTOCOL_VERSION);
+        uint8_t version;
+        int32_t storedHeight;
+        CBlock decoded;
+        stream >> version >> storedHeight;
+        if (version != 1 || storedHeight <= 0) return false;
+        stream >> decoded;
+        D::DiskEnvelope canonical;
+        if (!stream.empty() || decoded.GetHash() != hash ||
+            !EncodeBlockRecord(decoded, storedHeight, canonical) ||
+            canonical.payload != encoded.payload) return false;
+        block = std::move(decoded);
+        height = storedHeight;
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+inline bool ReadBlockRecord(CEvoDB& db, const uint256& hash, CBlock& block, int& height)
+{
+    block.SetNull();
+    height = -1;
+    D::DiskEnvelope encoded;
+    return db.Read(BlockKey(hash), encoded) && DecodeBlockRecord(hash, encoded, block, height);
+}
+
+inline bool CheckBlockForConnect(CEvoDB& db, const CBlock& block, const CBlockIndex& index,
+                                 bool known, D::DiskEnvelope& encoded)
+{
+    if (!D::IndexShape(index) || index.GetBlockHash() != block.GetHash() ||
+        !EncodeBlockRecord(block, index.nHeight, encoded)) return false;
+    const auto key = BlockKey(index.GetBlockHash());
+    if (db.Exists(key) != known) return false;
+    if (!known) return true;
+    D::DiskEnvelope previous;
+    return db.Read(key, previous) && previous.payload == encoded.payload &&
+        previous.digest == encoded.digest;
+}
+
 struct ConnectedCandidate {
     PreparedBody body;
     D::StoredState state;
@@ -458,13 +541,18 @@ inline bool Connect(CEvoDB& db, const Coinbase::Script& testFund, const CBlock& 
     if (!PrepareBody(params, block, index, parentCoins, body, state) ||
         !CheckHeader(block, index, now, state)) return false;
     const bool known = db.Exists(D::StateKey(index.GetBlockHash()));
-    D::DiskEnvelope encoded;
+    D::DiskEnvelope encoded, blockRecord;
     if (!CheckUndoForConnect(db, block, index, body.undo, known, encoded))
         return state.Error("AustraByte undo record missing, conflicting or invalid");
+    if (!CheckBlockForConnect(db, block, index, known, blockRecord))
+        return state.Error("AustraByte block record missing, conflicting or invalid");
     D::StoredState child;
     if (!D::StageCandidate(db, params, index, block, parentCoins, *body.coins,
                            true, true, justCheck, body.fees, 0, child, state)) return false;
-    if (!justCheck && !known) db.Write(UndoKey(index.GetBlockHash()), encoded);
+    if (!justCheck && !known) {
+        db.Write(UndoKey(index.GetBlockHash()), encoded);
+        db.Write(BlockKey(index.GetBlockHash()), blockRecord);
+    }
     result.body = std::move(body);
     result.state = std::move(child);
     return true;
@@ -484,6 +572,9 @@ inline bool Disconnect(CEvoDB& db, const Coinbase::Script& testFund, const CBloc
         !D::ReadTip(db, index, childCoins, true, child) ||
         !D::ReadState(db, *index.pprev, parent) || child.previousDigest != parent.digest)
         return state.Error("AustraByte disconnect state mismatch");
+    D::DiskEnvelope blockRecord;
+    if (!CheckBlockForConnect(db, block, index, true, blockRecord))
+        return state.Error("AustraByte disconnect block record unavailable or inconsistent");
     BodyUndo persisted;
     if (!ReadUndo(db, block, index, persisted) || persisted.digest != undo.digest ||
         !CheckUndoShape(block, index, undo, state))
@@ -614,6 +705,123 @@ inline bool PrepareBetterBranch(CEvoDB& db, const Coinbase::Script& testFund,
     result.activeWork = activeWork;
     result.candidateWork = candidateWork;
     result.switched = true;
+    return true;
+}
+
+// Owning entries keep hash and ancestor pointers stable across vector
+// growth/moves. These indexes belong only to the isolated development
+// connector, not chainActive or the legacy on-disk index.
+struct StoredBlock {
+    CBlock block;
+    uint256 hash;
+    CBlockIndex index;
+    BodyUndo undo;
+    int height{-1};
+};
+using StoredHistory = std::vector<std::unique_ptr<StoredBlock>>;
+
+// Read a bounded historical path, starting at its hash and walking back to
+// the exact genesis. Rebuild indexes and work forwards, rather than trusting
+// stored height/work flags. Records are trusted local derived state; this
+// audits headers, checksums, undo and reward ancestry, NOT a full UTXO replay.
+inline bool LoadStoredHistory(CEvoDB& db, const Coinbase::Script& testFund,
+                              const uint256& tip, int64_t now, size_t maxBlocks,
+                              StoredHistory& out, CValidationState& state)
+{
+    out.clear();
+    if (tip.IsNull() || maxBlocks == 0)
+        return state.Error("AustraByte stored history request invalid");
+    const auto genesis = BuildDevelopmentGenesis();
+    const auto genesisHash = genesis.GetHash();
+    if (db.Exists(BlockKey(genesisHash)) || db.Exists(UndoKey(genesisHash)))
+        return state.Error("AustraByte unexpected genesis block or undo record");
+    StoredHistory history;
+    std::set<uint256> seen;
+    uint256 cursor = tip;
+    while (cursor != genesisHash) {
+        // maxBlocks includes genesis. Reject cycles and partial histories
+        // before exposing any reconstructed indexes to the caller.
+        if (history.size() >= maxBlocks - 1 || !seen.insert(cursor).second)
+            return state.Error("AustraByte stored history cycle or size limit");
+        auto entry = std::make_unique<StoredBlock>();
+        entry->hash = cursor;
+        if (!ReadBlockRecord(db, cursor, entry->block, entry->height))
+            return state.Error("AustraByte stored block missing or invalid");
+        cursor = entry->block.hashPrevBlock;
+        history.push_back(std::move(entry));
+    }
+    auto root = std::make_unique<StoredBlock>();
+    root->block = genesis;
+    root->hash = genesisHash;
+    root->height = 0;
+    history.push_back(std::move(root));
+    std::reverse(history.begin(), history.end());
+
+    const auto params = Parameters(testFund);
+    Coinbase::Script fund;
+    if (!Payments::ResolveFund(params, fund))
+        return state.Error("AustraByte stored history test fund unresolved");
+    CBlockIndex* parent = nullptr;
+    for (auto& entry : history) {
+        auto& index = entry->index;
+        index = CBlockIndex(entry->block.GetBlockHeader());
+        index.phashBlock = &entry->hash;
+        index.pprev = parent;
+        index.nHeight = entry->height;
+        if ((!parent && index.nHeight != 0) ||
+            (parent && (parent->nHeight == std::numeric_limits<int>::max() ||
+                        index.nHeight != parent->nHeight + 1)))
+            return state.Error("AustraByte stored block height mismatch");
+        if (!parent) {
+            const auto proof = entry->block.ComputeHash();
+            if (!D::IndexShape(index) || proof.GetHex() != DEVELOPMENT_GENESIS_POW_HASH ||
+                !CheckProofOfWork(proof, index.nBits, params) ||
+                !Payments::CheckMandatory(params, entry->block, 0, state))
+                return state.Error("AustraByte stored genesis invalid");
+        } else {
+            if (!CheckHeader(entry->block, index, now, state) ||
+                !ReadUndo(db, entry->block, index, entry->undo))
+                return state.Error("AustraByte stored header or undo invalid");
+        }
+        const auto proof = GetBlockProof(index);
+        const arith_uint256 previous = parent ? parent->nChainWork : arith_uint256();
+        index.nChainWork = previous + proof;
+        if (proof == 0 || index.nChainWork <= previous)
+            return state.Error("AustraByte stored chainwork overflow or invalid target");
+        const uint64_t txs = static_cast<uint64_t>(parent ? parent->nChainTx : 0) +
+                             entry->block.vtx.size();
+        if (txs > std::numeric_limits<unsigned int>::max())
+            return state.Error("AustraByte stored transaction count overflow");
+        index.nTx = static_cast<unsigned int>(entry->block.vtx.size());
+        index.nChainTx = static_cast<unsigned int>(txs);
+        index.nTimeMax = parent ? std::max(parent->nTimeMax, index.nTime) : index.nTime;
+        index.BuildSkip();
+        // Do not set legacy block-file offsets or full-validation flags.
+        parent = &index;
+    }
+    if (!D::AuditAncestry(db, history.back()->index))
+        return state.Error("AustraByte stored reward ancestry invalid");
+    out = std::move(history);
+    return true;
+}
+
+inline bool LoadActiveHistory(CEvoDB& db, const Coinbase::Script& testFund,
+                              const CCoinsView& coins, int64_t now, size_t maxBlocks,
+                              StoredHistory& out, CValidationState& state)
+{
+    out.clear();
+    uint256 tip;
+    if (!db.Read(D::TipKey(), tip) || tip != coins.GetBestBlock())
+        return state.Error("AustraByte stored coin and state tips disagree");
+    StoredHistory history;
+    D::StoredState stored;
+    if (!LoadStoredHistory(db, testFund, tip, now, maxBlocks, history, state) ||
+        !D::ReadTip(db, history.back()->index, coins, true, stored))
+        return state.Error("AustraByte active history reconstruction failed");
+    if (history.size() == 1 &&
+        coins.HaveCoin(COutPoint(history.front()->block.vtx[0]->GetHash(), 0)))
+        return state.Error("AustraByte genesis output unexpectedly spendable");
+    out = std::move(history);
     return true;
 }
 

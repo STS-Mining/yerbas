@@ -332,6 +332,7 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
         BOOST_CHECK(!f.db.Exists(D::StateKey(hash)));
         BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(hash)));
         BOOST_CHECK(!f.db.Exists(X::UndoKey(hash)));
+        BOOST_CHECK(!f.db.Exists(X::BlockKey(hash)));
         txn->Rollback();
     }
     result = {};
@@ -1778,5 +1779,218 @@ BOOST_AUTO_TEST_CASE(persistent_undo_restart_branch_switch)
         BOOST_CHECK(stored.digest == replacementState);
     }
     std::cout << "AUSTRABYTE_PERSISTENT_UNDO_RESTART=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(persistent_block_history_reconstruction)
+{
+    struct TempDir {
+        const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-history-%%%%%%%%-%%%%%%%%")};
+        TempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+        ~TempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    const auto evoPath = temp.path / "evodb";
+    const auto coinPath = temp.path / "chainstate";
+    const auto fund = TestFund();
+    const int64_t now = A::DEVELOPMENT_GENESIS_TIME + 360;
+    uint256 oldTip, newTip, common, newParent, oldDigest, newDigest;
+    arith_uint256 expectedWork;
+    // All block and index fixtures are destroyed before the first reopen.
+    {
+        GenesisFixture f;
+        f.Initialize();
+        auto first = f.FirstCandidate();
+        first.nNonce = 1094;
+        const auto firstHash = first.GetHash();
+        common = firstHash;
+        CBlockIndex firstIndex;
+        Index(firstIndex, first, firstHash, 1, &f.index);
+        auto second = BodyCandidate(f.params, firstIndex, {}, 0);
+        second.nBits = GetNextWorkRequired(&firstIndex, &second, f.params);
+        second.nNonce = 802;
+        const auto secondHash = second.GetHash();
+        oldTip = secondHash;
+        CBlockIndex secondIndex;
+        Index(secondIndex, second, secondHash, 2, &firstIndex);
+        auto sibling = second;
+        CMutableTransaction siblingCb(*second.vtx[0]);
+        siblingCb.vin[0].scriptSig = CScript() << 2 << OP_1;
+        sibling.vtx[0] = MakeTransactionRef(siblingCb);
+        sibling.hashMerkleRoot = BlockMerkleRoot(sibling);
+        sibling.nBits = GetNextWorkRequired(&firstIndex, &sibling, f.params);
+        sibling.nNonce = 1657;
+        const auto siblingHash = sibling.GetHash();
+        newParent = siblingHash;
+        CBlockIndex siblingIndex;
+        Index(siblingIndex, sibling, siblingHash, 2, &firstIndex);
+        auto third = BodyCandidate(f.params, siblingIndex, {}, 0);
+        third.nBits = GetNextWorkRequired(&siblingIndex, &third, f.params);
+        third.nNonce = 1265;
+        const auto thirdHash = third.GetHash();
+        newTip = thirdHash;
+        CBlockIndex thirdIndex;
+        Index(thirdIndex, third, thirdHash, 3, &siblingIndex);
+        expectedWork = GetBlockProof(f.index) + GetBlockProof(firstIndex) +
+                       GetBlockProof(siblingIndex) + GetBlockProof(thirdIndex);
+        CEvoDB db(evoPath, 1 << 20, false, true);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, true);
+        CCoinsViewCache coins(&diskCoins);
+        coins.SetBestBlock(f.hash);
+        BOOST_REQUIRE(coins.Flush());
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            BOOST_REQUIRE(X::Initialize(db, fund, f.block, f.index, coins, state));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        const std::vector<X::BranchBlock> original{{&first, &firstIndex, nullptr},
+                                                    {&second, &secondIndex, nullptr}};
+        const std::vector<X::BranchBlock> active{{&second, &secondIndex, nullptr}};
+        const std::vector<X::BranchBlock> candidate{{&sibling, &siblingIndex, nullptr},
+                                                     {&third, &thirdIndex, nullptr}};
+        auto commitBranch = [&](const CBlockIndex& fork,
+                                const std::vector<X::BranchBlock>& from,
+                                const std::vector<X::BranchBlock>& to) {
+            auto txn = db.BeginTransaction();
+            X::PreparedBranch result;
+            CValidationState state;
+            BOOST_REQUIRE_MESSAGE(X::PrepareBetterBranch(db, fund, fork, from, to,
+                coins, now, result, state), state.GetRejectReason());
+            BOOST_REQUIRE(result.switched);
+            BOOST_REQUIRE(result.coins);
+            BOOST_REQUIRE(result.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Commit();
+            BOOST_REQUIRE(db.CommitRootTransaction());
+        };
+        commitBranch(f.index, {}, original);
+        D::StoredState stored;
+        BOOST_REQUIRE(D::ReadTip(db, secondIndex, coins, true, stored));
+        oldDigest = stored.digest;
+        // A rolled back branch must not leave block records behind.
+        {
+            auto txn = db.BeginTransaction();
+            X::PreparedBranch result;
+            CValidationState state;
+            BOOST_REQUIRE(X::PrepareBetterBranch(db, fund, firstIndex, active,
+                candidate, coins, now, result, state));
+            BOOST_REQUIRE(result.switched);
+            BOOST_CHECK(db.Exists(X::BlockKey(siblingHash)));
+            BOOST_CHECK(db.Exists(X::BlockKey(thirdHash)));
+            txn->Rollback();
+        }
+        BOOST_CHECK(!db.Exists(X::BlockKey(siblingHash)));
+        BOOST_CHECK(!db.Exists(X::BlockKey(thirdHash)));
+        commitBranch(firstIndex, active, candidate);
+        BOOST_REQUIRE(D::ReadTip(db, thirdIndex, coins, true, stored));
+        newDigest = stored.digest;
+    }
+
+    // Rebuild both paths solely from the reopened databases and pinned
+    // genesis, without any caller-supplied block, height or index objects.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, false);
+        CCoinsViewCache coins(&diskCoins);
+        X::StoredHistory active, historical;
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(X::LoadActiveHistory(db, fund, coins, now, 4,
+            active, state), state.GetRejectReason());
+        BOOST_REQUIRE_EQUAL(active.size(), 4U);
+        BOOST_CHECK(active[1]->hash == common);
+        BOOST_CHECK(active[2]->hash == newParent);
+        BOOST_CHECK(active[3]->hash == newTip);
+        BOOST_CHECK(active.back()->index.nChainWork == expectedWork);
+        for (size_t i = 0; i < active.size(); ++i) {
+            BOOST_CHECK_EQUAL(active[i]->index.nHeight, static_cast<int>(i));
+            BOOST_CHECK_EQUAL(active[i]->index.nChainTx, i + 1);
+            BOOST_CHECK(active[i]->index.phashBlock == &active[i]->hash);
+            BOOST_CHECK(active[i]->index.GetAncestor(0) == &active[0]->index);
+            if (i) {
+                BOOST_CHECK(active[i]->index.pprev == &active[i - 1]->index);
+                BOOST_CHECK(active[i]->undo.blockHash == active[i]->hash);
+            }
+        }
+        D::StoredState stored;
+        BOOST_REQUIRE(D::ReadTip(db, active.back()->index, coins, true, stored));
+        BOOST_CHECK(stored.digest == newDigest);
+        CValidationState historicalState;
+        BOOST_REQUIRE(X::LoadStoredHistory(db, fund, oldTip, now, 4,
+            historical, historicalState));
+        BOOST_REQUIRE_EQUAL(historical.size(), 3U);
+        BOOST_CHECK(historical.back()->hash == oldTip);
+        BOOST_CHECK(historical[1]->hash == common);
+        BOOST_CHECK(historical.back()->index.nChainWork < expectedWork);
+        BOOST_REQUIRE(D::ReadState(db, historical.back()->index, stored));
+        BOOST_CHECK(stored.digest == oldDigest);
+        BOOST_CHECK(!coins.HaveCoin(COutPoint(historical.back()->block.vtx[0]->GetHash(), 0)));
+        BOOST_CHECK(coins.HaveCoin(COutPoint(active.back()->block.vtx[0]->GetHash(), 0)));
+
+        auto reject = [&](size_t limit, const CCoinsView& view) {
+            X::StoredHistory failed;
+            CValidationState invalid;
+            BOOST_CHECK(!X::LoadActiveHistory(db, fund, view, now, limit, failed, invalid));
+            BOOST_CHECK(failed.empty());
+        };
+        reject(3, coins);
+        CCoinsViewCache wrongTip(static_cast<CCoinsView*>(&coins));
+        wrongTip.SetBestBlock(oldTip);
+        reject(4, wrongTip);
+        D::DiskEnvelope record, other;
+        BOOST_REQUIRE(db.Read(X::BlockKey(newParent), record));
+        BOOST_REQUIRE(db.Read(X::BlockKey(common), other));
+        for (int mode = 0; mode < 5; ++mode) {
+            auto txn = db.BeginTransaction();
+            if (mode == 0) db.Erase(X::BlockKey(newParent));
+            else if (mode == 1) db.Write(X::BlockKey(newParent), other);
+            else if (mode == 2) {
+                auto bad = record;
+                bad.payload.back() ^= 1;
+                db.Write(X::BlockKey(newParent), bad);
+            } else if (mode == 3) {
+                D::DiskEnvelope bad;
+                // Valid checksum and encoding but wrong stored height.
+                BOOST_REQUIRE(X::EncodeBlockRecord(active[2]->block, 7, bad));
+                db.Write(X::BlockKey(newParent), bad);
+            } else {
+                auto bad = record;
+                bad.payload.push_back(0);
+                bad.digest = ::Hash(bad.payload.begin(), bad.payload.end());
+                db.Write(X::BlockKey(newParent), bad);
+            }
+            reject(4, coins);
+            txn->Rollback();
+        }
+        {
+            auto txn = db.BeginTransaction();
+            db.Erase(X::UndoKey(newParent));
+            reject(4, coins);
+            txn->Rollback();
+        }
+        {
+            auto txn = db.BeginTransaction();
+            db.Erase(D::StateKey(newParent));
+            reject(4, coins);
+            txn->Rollback();
+        }
+
+        // A reconstructed block and its local undo can be used directly
+        // for a checked disconnect. Abandon it, leaving disk state intact.
+        {
+            auto txn = db.BeginTransaction();
+            std::unique_ptr<CCoinsViewCache> restored;
+            CValidationState disconnect;
+            BOOST_REQUIRE(X::Disconnect(db, fund, active.back()->block,
+                active.back()->index, coins, active.back()->undo, false,
+                restored, disconnect));
+            BOOST_REQUIRE(restored);
+            BOOST_CHECK(restored->GetBestBlock() == newParent);
+            BOOST_REQUIRE(D::ReadTip(db, active[2]->index, *restored, true, stored));
+            txn->Rollback();
+        }
+        BOOST_REQUIRE(D::ReadTip(db, active.back()->index, coins, true, stored));
+        BOOST_CHECK(stored.digest == newDigest);
+        BOOST_CHECK(coins.GetBestBlock() == newTip);
+    }
+    std::cout << "AUSTRABYTE_PERSISTENT_BLOCK_HISTORY=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
