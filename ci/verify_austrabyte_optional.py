@@ -18,6 +18,9 @@ QT_CASES = {
     "TrafficGraphDataTests": {"simpleCurrentSampleQueueTests", "accumulationCurrentSampleQueueTests",
                               "getRangeTests", "switchRangeTests", "clearTests",
                               "averageBandwidthTest", "averageBandwidthEvery2EmptyTest"},
+    "AustraByteLocalClientTests": {"livePrivateSnapshot", "exactAmountRendering", "privateWindowAndDisconnect", "rejectForeignDirectories",
+                                 "rejectIdentityAndPrivilegeChanges", "rejectAmountsAndTipChanges", "rejectBrokenFrames",
+                                 "timeoutAndOverlap", "rejectImplicitAndConfigurationPaths"},
 }
 DIST_FILES = (
     "README.md", "README.yerbas.md", "COPYING", "configure.ac",
@@ -28,13 +31,18 @@ DIST_FILES = (
     "src/bench/bench_austrabyte.cpp", "doc/austrabyte-rebranding.md",
     "src/qt/yerbas.qrc", "src/qt/yerbas_locale.qrc", "share/setup.nsi.in",
     "src/univalue/COPYING", "src/univalue/gen/gen.cpp", "src/univalue/lib/univalue_escapes.h",
+    "src/Makefile.austrabyteqt.include", "src/qt/austrabyte.cpp", "src/qt/austrabytelocalclient.cpp",
+    "src/qt/austrabytelocalclient.h", "src/qt/austrabytedevelopmentwindow.cpp", "src/qt/austrabytedevelopmentwindow.h",
+    "src/qt/austrabyteqtplugins.h", "src/qt/austrabyte_development.qrc", "src/qt/res/austrabyte/icon.png",
+    "src/qt/res/austrabyte/README.md", "src/qt/test/austrabytelocalclienttests.cpp", "src/qt/test/austrabytelocalclienttests.h",
+    "doc/austrabyte-private-qt.md",
+    "src/leveldb/LICENSE", "src/crypto/ctaes/COPYING", "src/secp256k1/COPYING",
 )
 
 
 def resource_sources(source):
     resources = set()
-    for name in ("yerbas.qrc", "yerbas_locale.qrc"):
-        qrc = source / "src/qt" / name
+    for qrc in sorted((source / "src/qt").glob("*.qrc")):
         for entry in ET.parse(qrc).iter("file"):
             path = (qrc.parent / entry.text).resolve()
             # Translation binaries are generated from distributed sources.

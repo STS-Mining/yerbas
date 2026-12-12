@@ -69,7 +69,10 @@ class OptionalEvidenceTests(unittest.TestCase):
         for path in VERIFY.DIST_FILES:
             target = root / path
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_bytes(path.encode())
+            if path.endswith(".qrc"):
+                target.write_text('<RCC><qresource><file>res/icons/fixture.png</file></qresource></RCC>')
+            else:
+                target.write_bytes(path.encode())
         (root / "src/qt/yerbas.qrc").write_text(
             '<RCC><qresource><file>res/icons/fixture.png</file></qresource></RCC>')
         (root / "src/qt/yerbas_locale.qrc").write_text(
@@ -79,7 +82,7 @@ class OptionalEvidenceTests(unittest.TestCase):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(b"resource fixture")
         with tarfile.open(archive, "w:gz") as package:
-            files = list(VERIFY.DIST_FILES) + sorted(VERIFY.resource_sources(root))
+            files = list(dict.fromkeys(list(VERIFY.DIST_FILES) + sorted(VERIFY.resource_sources(root))))
             for index, path in enumerate(files):
                 if mutation == "missing" and index == 0:
                     continue

@@ -6,7 +6,9 @@ AustraByte is an independent cryptocurrency under development, derived from the 
 
 The `new-coin` branch has a separately validated private development blockchain, an isolated Linux node and CLI, committed history and UTXO recovery, bounded loopback peer synchronisation, and a persistent local transaction pool. An encrypted offline development wallet supports address creation, backup/restore, balance calculations and signed transaction construction. Opt-in read-only wallet commands use the private same-user UNIX socket. These features are not an audited production wallet or public network.
 
-The last verified development build before the rebranding work was [build #40](https://github.com/STS-Mining/yerbas/actions/runs/48960947986) at commit `24e673f2d2940d671f95ace173b1b2e08b377685`: 404 native tests, 77 required AustraByte cases, 13,864 assertions, including the read-only wallet runtime gate.
+The verified baseline before the private Qt adaptation is [build #52](https://github.com/STS-Mining/yerbas/actions/runs/48983980748) at commit `473ac39d7700a6c074ae56fadabd4d80ae51f3bd`: both headless and Qt configurations passed all 404 executed native cases, 77 required AustraByte cases / 13,864 assertions and the private runtime gates. All seven existing Qt suites / 35 cases passed. Actual source distributions and their required resources, attribution and renamed build identities were verified.
+
+This revision adds a separate read-only private Qt frontend, a coherent same-user dashboard snapshot and original AustraByte artwork. Its new rendering, transport, isolation and archive checks require their own successful build; the baseline result does not verify the changed revision.
 
 See:
 - [Project identity, specifications and upstream provenance](doc/project-identity.md)
@@ -15,14 +17,15 @@ See:
 - [Native connection, private runtime and wallet commands](doc/austrabyte-native-connect.md)
 - [Headless build and test gate](doc/austrabyte-build.md)
 - [Rebranding migration and audit](doc/austrabyte-rebranding.md)
+- [Private Qt frontend, restrictions and usage](doc/austrabyte-private-qt.md)
 
 ## Build the isolated development binaries
 
-Use a dedicated clean checkout on Ubuntu 24.04 x86-64. Follow the native build guide above. The headless gate builds and verifies `src/austrabyted` and `src/austrabyte-cli`, along with inherited compatibility targets and native tests. Only the two explicitly isolated AustraByte programs may be used for the private development runtime.
+Use a dedicated clean checkout on Ubuntu 24.04 x86-64. Follow the native build guide above. The headless gate builds and verifies `src/austrabyted` and `src/austrabyte-cli`, along with inherited compatibility targets and native tests. The separate Debian 13 Qt configuration adds `src/qt/austrabyte-qt`. Only the explicitly isolated AustraByte programs may be used for the private development runtime.
 
 The inherited node, CLI, GUI, shared consensus ABI, network configuration and release tooling are **not AustraByte network entry points**. Rebranding does not activate them or alter their consensus. Do not install or launch inherited binaries for this project.
 
-The private development chain has a 256-block replay/transport bound (including genesis), no public peer discovery, no production mining interface and no online signing. Funded wallet runtime testing, mining integration, graphical wallet builds, independent network/security review and public testnet remain outstanding.
+The private development chain has a 256-block replay/transport bound (including genesis), no public peer discovery, no production mining interface and no online signing. Funded wallet runtime testing, mining integration, production/cross-platform wallet releases, independent network/security review and public testnet remain outstanding.
 
 ## Source baseline and licensing
 

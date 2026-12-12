@@ -246,3 +246,35 @@ file exists; it never saves final binaries, test state or wallets. Exact
 toolchain-scoped keys, compiler-content checks and all fresh tests remain
 required. This avoids repeating the first cold dependency build for every
 later packaging correction.
+
+## Private Qt adaptation (requires verification)
+
+The source-distribution corrections passed [build #52](https://github.com/STS-Mining/yerbas/actions/runs/48983980748)
+at `473ac39d7700a6c074ae56fadabd4d80ae51f3bd`. Both configurations passed
+404 executed native cases and 77 required AustraByte cases / 13,864
+assertions, every private runtime gate, the generator equality check, and
+actual source archives (1,841 entries headless; 1,842 Qt). All seven Qt
+suites / 35 cases passed. Downloaded XML evidence was independently checked.
+Both Qt caches saved successfully. This establishes the baseline, not the
+new private GUI's behavior.
+
+As selected by the user, add a separate `qt/austrabyte-qt` entry point for the
+private backend, with an asynchronous authenticated local adapter and a
+coherent read-only dashboard. It does not call the inherited Qt startup,
+wallet models, settings or payment handlers. Preserve all existing private
+wallet and network restrictions. Add an eighth Qt suite with real private
+node/rendering and malformed-response tests, and inspect actual executable
+symbols for inherited runtime/artwork leakage. Keep every earlier test.
+See [private Qt scope and usage](austrabyte-private-qt.md).
+
+Use original transparent AustraByte artwork in its own resource namespace;
+retain upstream artwork and copyright. Verify icon rendering and include a
+disposable-wallet screenshot as visual evidence, plus exact source/archive
+resource comparisons. This is a private Linux development frontend, not a
+production/public wallet or verification of release installers.
+
+Wallet metadata already supplies its chain identifier. Remove the redundant
+second chain field added during private RPC branding and require duplicate-
+free JSON in the runtime checks. This changes no value or storage format.
+The new dashboard is same-user/local only and contains no private keys.
+All these new changes require their own successful build before completion.

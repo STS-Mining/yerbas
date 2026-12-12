@@ -228,6 +228,7 @@ run standalone-local-runtime python3 ci/test_austrabyte_local_runtime.py
 grep -Fq 'AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_DIRECTORY_IDENTITY=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_RPC_IDENTITY=1' "$logs/standalone-local-runtime.log"
+grep -Fq 'AUSTRABYTE_PRIVATE_DASHBOARD_RPC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_PRIVATE_PROCESS_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_LOOPBACK_AUTO_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_INCREMENTAL_MULTI_PEER_SYNC=1' "$logs/standalone-local-runtime.log"
@@ -245,9 +246,23 @@ if [[ "$qt_mode" == system ]]; then
     test -s src/qt/libaustrabyteqt.a
     test -x src/qt/yerbas-qt
     test -x src/qt/test/test_austrabyte-qt
+    test -x src/qt/austrabyte-qt
+    test -x src/qt/test/test_austrabyte-local-qt
     # Exercise inherited Qt unit fixtures only, never the normal GUI/node.
     # HOME, TMPDIR and XDG paths are already disposable and private.
     (cd "$logs"; run qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-qt")
+    (cd "$logs"; run private-qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-local-qt" \
+        -o -,txt -o test-results/qt-AustraByteLocalClientTests.log,txt \
+        -o test-results/qt-AustraByteLocalClientTests.xml,junitxml)
+    private_gui=src/qt/austrabyte-qt
+    if [[ -f src/qt/.libs/austrabyte-qt ]]; then private_gui=src/qt/.libs/austrabyte-qt; fi
+    nm -C "$private_gui" > "$logs/private-qt-symbols.log"
+    if grep -E 'AppInitMain|BitcoinApplication|CWallet::|WalletModel::|qInitResources_yerbas' "$logs/private-qt-symbols.log"; then
+        echo 'Inherited runtime, wallet or artwork linked into private Qt frontend' >&2
+        exit 1
+    fi
+    grep -Fq 'qInitResources_austrabyte_development' "$logs/private-qt-symbols.log"
+    printf 'AUSTRABYTE_PRIVATE_QT_ISOLATION=1\n' | tee "$logs/private-qt-isolation.log"
     run qt-reports python3 ci/verify_austrabyte_optional.py --qt-reports "$logs/test-results"
     grep -Fq 'AUSTRABYTE_QT_REPORTS=1' "$logs/qt-reports.log"
     printf 'AUSTRABYTE_QT_BUILD=1\n' | tee "$logs/branding-qt.log"

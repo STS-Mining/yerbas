@@ -19,6 +19,16 @@ CLI = ROOT / "src" / "austrabyte-cli"
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
 
 
+def strict_json(text):
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            assert key not in result, "Duplicate JSON field: " + key
+            result[key] = value
+        return result
+    return json.loads(text, object_pairs_hook=unique)
+
+
 def call(binary, *args, ok=True, input_text=None, env=None):
     result = subprocess.run([str(binary), *map(str, args)], capture_output=True,
                             input=input_text, text=True, timeout=30, check=False,
@@ -88,6 +98,13 @@ def main():
                 else:
                     raise AssertionError("Private local control socket unavailable")
                 verify_info(json.loads(call(CLI, arg, "getblockchaininfo").stdout))
+                dashboard = strict_json(call(CLI, arg, "getdashboardinfo").stdout)
+                verify_info(dashboard["chain"])
+                assert dashboard["wallet"] is None and dashboard["pending"] == []
+                assert dashboard["mempool"]["size"] == 0
+                assert dashboard["mempool"]["bestblockhash"] == GENESIS
+                assert dashboard["peers"]["loopback_only"] is True
+                assert dashboard["peers"]["peers"] == []
                 assert call(CLI, arg, "getbestblockhash").stdout.strip() == GENESIS
                 assert "already in use" in call(DAEMON, arg, "-check", ok=False).stderr
                 call(CLI, arg, "getblocktemplate", ok=False)
@@ -108,6 +125,7 @@ def main():
         assert not (node / "wallet.dat").exists()
         assert not (node / "yerbas.conf").exists()
     print("AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1")
+    print("AUSTRABYTE_PRIVATE_DASHBOARD_RPC=1")
     directory_identity_test()
     rpc_identity_test()
     peer_sync_test()
@@ -285,7 +303,7 @@ def rpc_identity_test():
                 sock.connect(str(node / "abyte-control.sock"))
                 sock.sendall((command + "\n").encode())
                 with sock.makefile("rb") as stream:
-                    return json.loads(stream.readline())
+                    return strict_json(stream.readline())
 
         with running_node(arg):
             verify_info(request("getblockchaininfo")["result"])
@@ -1291,7 +1309,7 @@ def wallet_readonly_rpc_test():
                 assert not reply.stdout.strip()
                 return reply
             assert password.strip() not in reply.stdout + reply.stderr
-            return json.loads(reply.stdout)
+            return strict_json(reply.stdout)
 
         def check(height, tip, persistent):
             info = rpc("getwalletinfo")
@@ -1318,6 +1336,12 @@ def wallet_readonly_rpc_test():
             chain = rpc("getblockchaininfo")
             assert chain["wallet_enabled"] and chain["wallet_readonly_enabled"]
             assert not chain["wallet_spending_enabled"] and not chain["networkactive"]
+            dashboard = rpc("getdashboardinfo")
+            assert dashboard["wallet"] == info
+            assert dashboard["chain"] == chain
+            assert dashboard["mempool"]["bestblockhash"] == tip
+            assert dashboard["mempool"]["size"] == len(dashboard["pending"]) == 0
+            assert dashboard["peers"]["loopback_only"] is True
             return info
 
         with running_node(arg):
@@ -1334,7 +1358,7 @@ def wallet_readonly_rpc_test():
             call(DAEMON, arg, "-walletinfo", ok=False, input_text=password)
             # The loopback TCP export protocol is not the wallet RPC.
             port = rpc("getpeerinfo")["listen_port"]
-            for command in ("getwalletinfo", "getbalance"):
+            for command in ("getwalletinfo", "getbalance", "getdashboardinfo"):
                 with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
                     sock.sendall((command + "\n").encode())
                     sock.shutdown(socket.SHUT_WR)

@@ -762,6 +762,7 @@ CTAES_DIST =  crypto/ctaes/bench.c
 CTAES_DIST += crypto/ctaes/ctaes.c
 CTAES_DIST += crypto/ctaes/ctaes.h
 CTAES_DIST += crypto/ctaes/README.md
+CTAES_DIST += crypto/ctaes/COPYING
 CTAES_DIST += crypto/ctaes/test.c
 
 CLEANFILES = $(EXTRA_LIBRARIES)
@@ -784,6 +785,7 @@ IMMER_DIST = immer
 
 EXTRA_DIST = $(CTAES_DIST)
 EXTRA_DIST += $(IMMER_DIST)
+EXTRA_DIST += leveldb/LICENSE
 
 
 # Generated configuration header and Autoheader template.
@@ -840,3 +842,4 @@ endif
 
 include Makefile.qt.include
 include Makefile.qttest.include
+include Makefile.austrabyteqt.include

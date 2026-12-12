@@ -10,9 +10,14 @@ src/yerbas
 src/yerbasd
 src/yerbas-cli
 src/yerbas-tx
+src/austrabyted
+src/austrabyte-cli
+src/qt/austrabyte-qt
 src/test/test_austrabyte
 src/test/test_austrabyte_fuzzy
 src/qt/test/test_austrabyte-qt
+src/qt/test/test_austrabyte-local-qt
+ci-qt-evidence/
 src/qt/res/css/colors/*
 src/bench/bench_austrabyte
 

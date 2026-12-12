@@ -525,7 +525,6 @@ UniValue LiveWalletBalance(const ReadOnlyWallet& wallet, CEvoDB& db,
         throw std::runtime_error("Development wallet live balance failed: " + state.GetRejectReason());
     UniValue result = wallet.metadata;
     result.push_back(Pair("application", L::APPLICATION));
-    result.push_back(Pair("chain", A::Network::DEVELOPMENT_ID));
     result.push_back(Pair("ticker", A::Network::TICKER));
     result.push_back(Pair("watch_only", true));
     result.push_back(Pair("private_keys_loaded", false));
@@ -1221,7 +1220,20 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
             try {
                 const auto command = L::ReadLine(client.Get(), L::MAX_REQUEST);
                 const auto prior = opened.history.back()->hash;
-                if (command == "getwalletinfo" || command == "getbalance") {
+                if (command == "getdashboardinfo") {
+                    // One foreground-thread snapshot; never combine balances
+                    // and chain/pool state from different tip generations.
+                    UniValue dashboard(UniValue::VOBJ), pending(UniValue::VARR);
+                    dashboard.push_back(Pair("chain", Info(opened, wallet.Enabled())));
+                    dashboard.push_back(Pair("wallet", wallet.Enabled() ?
+                        LiveWalletBalance(wallet, db, mempoolParams, opened, mempool, persistMempool) : NullUniValue));
+                    dashboard.push_back(Pair("mempool", MempoolInfo(mempool, relay, persistMempool, restored)));
+                    dashboard.push_back(Pair("peers", peers.Info()));
+                    for (const auto& entry : mempool.Entries())
+                        pending.push_back(entry.tx->GetHash().GetHex());
+                    dashboard.push_back(Pair("pending", pending));
+                    response.push_back(Pair("result", dashboard));
+                } else if (command == "getwalletinfo" || command == "getbalance") {
                     response.push_back(Pair("result", LiveWalletBalance(wallet, db, mempoolParams,
                         opened, mempool, persistMempool)));
                 } else if (command == "getblockchaininfo") {

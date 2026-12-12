@@ -21,6 +21,7 @@ int main(int argc, char* argv[])
                   << "            addpeer PORT, removepeer PORT (requires -persistpeers)\n"
                   << "            getmempoolinfo, getrawmempool, sendrawtransaction HEX (local only)\n"
                   << "            getwalletinfo, getbalance (requires daemon -walletreadonly; read-only)\n";
+        std::cout << "            getdashboardinfo (one same-user read-only snapshot; no keys or spending)\n";
         return 0;
     }
     try {

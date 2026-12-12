@@ -1,0 +1,289 @@
+// Distributed under the MIT software license, see COPYING.
+#if defined(HAVE_CONFIG_H)
+#include "config/austrabyte-config.h"
+#endif
+#include "austrabytelocalclienttests.h"
+#include "qt/austrabytelocalclient.h"
+#include "qt/austrabytedevelopmentwindow.h"
+#include "austrabyte_local_control.h"
+#include <QApplication>
+#include "qt/austrabyteqtplugins.h"
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QIcon>
+#include <QLabel>
+#include <QListWidget>
+#include <QLocalServer>
+#include <QPushButton>
+#include <QPixmap>
+#include <QSignalSpy>
+#include <QTest>
+#include <QTabWidget>
+#include <stdexcept>
+#include <sys/stat.h>
+
+QString AustraByteLocalClientTests::binary(const QString& name) const
+{
+    QDir build(QCoreApplication::applicationDirPath());
+    if (build.dirName() == ".libs") build.cdUp();
+    build.cdUp();
+    build.cdUp();
+    return build.absoluteFilePath(name);
+}
+
+QByteArray AustraByteLocalClientTests::run(const QString& name, const QStringList& arguments, const QByteArray& input)
+{
+    QProcess process;
+    process.start(binary(name), arguments);
+    if (!process.waitForStarted(10000)) throw std::runtime_error("Private fixture program did not start");
+    if (!input.isEmpty()) process.write(input);
+    process.closeWriteChannel();
+    if (!process.waitForFinished(30000) || process.exitStatus() != QProcess::NormalExit || process.exitCode())
+        throw std::runtime_error("Private fixture failed: " + process.readAllStandardError().toStdString());
+    return process.readAllStandardOutput();
+}
+
+void AustraByteLocalClientTests::initTestCase()
+{
+    QVERIFY(directory.isValid());
+    const QString path = "-datadir=" + directory.path();
+    run("austrabyted", {path, "-init"});
+    const QByteArray secret("disposable Qt test passphrase\n");
+    run("austrabyted", {path, "-walletcreate"}, secret + secret);
+    node.start(binary("austrabyted"), {path, "-walletreadonly"});
+    QVERIFY(node.waitForStarted(10000));
+    node.write(secret);
+    node.closeWriteChannel();
+    QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(directory.path() + "/abyte-control.sock"), 20000);
+    sample = QJsonDocument::fromJson(run("austrabyte-cli", {path, "getdashboardinfo"})).object();
+    QVERIFY(!sample.isEmpty());
+    AustraByteLocalClient::validate(sample);
+}
+
+void AustraByteLocalClientTests::livePrivateSnapshot()
+{
+    AustraByteLocalClient client(directory.path());
+    QSignalSpy ready(&client, &AustraByteLocalClient::snapshotReady);
+    QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);
+    QVERIFY(client.refresh());
+    QTRY_COMPARE_WITH_TIMEOUT(ready.count(), 1, 5000);
+    QCOMPARE(errors.count(), 0);
+    const auto snapshot = qvariant_cast<QJsonObject>(ready.at(0).at(0));
+    QCOMPARE(snapshot, sample);
+    QVERIFY(!client.busy());
+}
+
+void AustraByteLocalClientTests::exactAmountRendering()
+{
+    QTemporaryDir fake("/tmp/abyte-qt-amount-XXXXXX");
+    QVERIFY(fake.isValid());
+    AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
+    auto snapshot = sample;
+    auto wallet = snapshot.value("wallet").toObject();
+    auto balances = wallet.value("balances_abyte").toObject();
+    balances.insert("available_confirmed", "1234567890.12345678");
+    balances.insert("confirmed_total", "1234567890.12345678");
+    balances.insert("pending_net", "-0.00000001");
+    balances.insert("projected_total", "1234567890.12345677");
+    wallet.insert("balances_abyte", balances);
+    snapshot.insert("wallet", wallet);
+    const auto packet = QJsonDocument(QJsonObject{{"result", snapshot}}).toJson(QJsonDocument::Compact) + '\n';
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+    connect(&server, &QLocalServer::newConnection, &server, [&server, packet] {
+        auto* socket = server.nextPendingConnection();
+        QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, packet] {
+            if (!socket->canReadLine()) return;
+            QCOMPARE(socket->readLine(), QByteArray("getdashboardinfo\n"));
+            socket->write(packet);
+            socket->disconnectFromServer();
+        });
+    });
+    AustraByteDevelopmentWindow window(fake.path());
+    auto* available = window.findChild<QLabel*>("available_confirmed");
+    auto* pending = window.findChild<QLabel*>("pending_net");
+    auto* projected = window.findChild<QLabel*>("projected_total");
+    QVERIFY(available && pending && projected);
+    QTRY_COMPARE_WITH_TIMEOUT(available->text(), QString("1234567890.12345678"), 5000);
+    QCOMPARE(pending->text(), QString("-0.00000001"));
+    QCOMPARE(projected->text(), QString("1234567890.12345677"));
+}
+
+void AustraByteLocalClientTests::privateWindowAndDisconnect()
+{
+    QFile wallet(directory.path() + "/abyte-wallet-v1.dat");
+    QVERIFY(wallet.open(QIODevice::ReadOnly));
+    const auto before = wallet.readAll();
+    wallet.close();
+    AustraByteDevelopmentWindow window(directory.path());
+    window.show();
+    auto* state = window.findChild<QLabel*>("connectionState");
+    auto* available = window.findChild<QLabel*>("available_confirmed");
+    auto* addresses = window.findChild<QListWidget*>("developmentAddresses");
+    QVERIFY(state && available && addresses);
+    auto* mark = window.findChild<QLabel*>("austrabyteBrandMark");
+    QVERIFY(mark && !mark->pixmap().isNull());
+    QVERIFY(!window.windowIcon().isNull());
+    QTRY_VERIFY_WITH_TIMEOUT(state->text().startsWith("Connected"), 5000);
+    QCOMPARE(available->text(), QString("0.00000000"));
+    QVERIFY(addresses->count() > 0);
+    auto* tabs = window.findChild<QTabWidget*>("developmentTabs");
+    QVERIFY(tabs);
+    tabs->setCurrentIndex(1);
+    QTRY_VERIFY_WITH_TIMEOUT(available->isVisible(), 5000);
+    QVERIFY(QDir().mkpath("test-results"));
+    QVERIFY(window.grab().save("test-results/austrabyte-private-wallet.png"));
+    run("austrabyte-cli", {"-datadir=" + directory.path(), "stop"});
+    QVERIFY(node.waitForFinished(10000));
+    auto* refresh = window.findChild<QPushButton*>("refreshDevelopmentSnapshot");
+    QVERIFY(refresh);
+    QTest::mouseClick(refresh, Qt::LeftButton);
+    QTRY_VERIFY_WITH_TIMEOUT(state->text().startsWith("Not connected"), 5000);
+    QCOMPARE(available->text(), QString::fromUtf8("—"));
+    QCOMPARE(addresses->count(), 0);
+    QVERIFY(wallet.open(QIODevice::ReadOnly));
+    QCOMPARE(wallet.readAll(), before);
+}
+
+void AustraByteLocalClientTests::rejectForeignDirectories()
+{
+    QTemporaryDir foreign("/tmp/abyte-qt-foreign-XXXXXX");
+    QVERIFY(foreign.isValid());
+    QFile sentinel(foreign.path() + "/wallet.dat");
+    QVERIFY(sentinel.open(QIODevice::WriteOnly));
+    QCOMPARE(sentinel.write("legacy wallet sentinel"), qint64(22));
+    sentinel.close();
+    AustraByteLocalClient client(foreign.path());
+    QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);
+    QVERIFY(!client.refresh());
+    QCOMPARE(errors.count(), 1);
+    QProcess gui;
+    gui.start(binary("qt/austrabyte-qt"), {"-datadir=" + foreign.path()});
+    QVERIFY(gui.waitForFinished(10000));
+    QCOMPARE(gui.exitStatus(), QProcess::NormalExit);
+    QVERIFY(gui.exitCode() != 0);
+    QCOMPARE(QDir(foreign.path()).entryList(QDir::Files), QStringList{"wallet.dat"});
+    QVERIFY(sentinel.open(QIODevice::ReadOnly));
+    QCOMPARE(sentinel.readAll(), QByteArray("legacy wallet sentinel"));
+}
+
+void AustraByteLocalClientTests::rejectIdentityAndPrivilegeChanges()
+{
+    for (const auto* key : {"application", "chain", "ticker", "genesis"}) {
+        auto broken = sample;
+        auto chain = broken.value("chain").toObject();
+        chain.insert(QLatin1String(key), "foreign");
+        broken.insert("chain", chain);
+        QVERIFY_EXCEPTION_THROWN(AustraByteLocalClient::validate(broken), std::runtime_error);
+    }
+    for (const auto* key : {"networkactive", "mining_enabled", "wallet_spending_enabled"}) {
+        auto broken = sample;
+        auto chain = broken.value("chain").toObject();
+        chain.insert(QLatin1String(key), true);
+        broken.insert("chain", chain);
+        QVERIFY_EXCEPTION_THROWN(AustraByteLocalClient::validate(broken), std::runtime_error);
+    }
+    auto broken = sample;
+    auto wallet = broken.value("wallet").toObject();
+    wallet.insert("private_keys_loaded", true);
+    broken.insert("wallet", wallet);
+    QVERIFY_EXCEPTION_THROWN(AustraByteLocalClient::validate(broken), std::runtime_error);
+}
+
+void AustraByteLocalClientTests::rejectAmountsAndTipChanges()
+{
+    for (const auto& amount : {"1e3", "1.000000001", "-1.00000000", "NaN"}) {
+        auto broken = sample;
+        auto wallet = broken.value("wallet").toObject();
+        auto balances = wallet.value("balances_abyte").toObject();
+        balances.insert("available_confirmed", amount);
+        wallet.insert("balances_abyte", balances);
+        broken.insert("wallet", wallet);
+        QVERIFY_EXCEPTION_THROWN(AustraByteLocalClient::validate(broken), std::runtime_error);
+    }
+    auto broken = sample;
+    auto pool = broken.value("mempool").toObject();
+    pool.insert("bestblockhash", QString(64, '0'));
+    broken.insert("mempool", pool);
+    QVERIFY_EXCEPTION_THROWN(AustraByteLocalClient::validate(broken), std::runtime_error);
+    broken = sample;
+    broken.remove("wallet");
+    QVERIFY_EXCEPTION_THROWN(AustraByteLocalClient::validate(broken), std::runtime_error);
+}
+
+void AustraByteLocalClientTests::rejectedPacket(const QByteArray& packet)
+{
+    QTemporaryDir fake("/tmp/abyte-qt-packet-XXXXXX");
+    QVERIFY(fake.isValid());
+    AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+    connect(&server, &QLocalServer::newConnection, &server, [&server, packet] {
+        auto* socket = server.nextPendingConnection();
+        QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, packet] {
+            if (!socket->canReadLine()) return;
+            QCOMPARE(socket->readLine(), QByteArray("getdashboardinfo\n"));
+            socket->write(packet);
+            socket->disconnectFromServer();
+        });
+    });
+    AustraByteLocalClient client(fake.path());
+    QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);
+    QSignalSpy ready(&client, &AustraByteLocalClient::snapshotReady);
+    QVERIFY(client.refresh());
+    QTRY_COMPARE_WITH_TIMEOUT(errors.count(), 1, 5000);
+    QCOMPARE(ready.count(), 0);
+}
+
+void AustraByteLocalClientTests::rejectBrokenFrames()
+{
+    rejectedPacket("not JSON\n");
+    rejectedPacket("{\"result\":{}}\n{\"result\":{}}\n");
+    rejectedPacket("{\"result\":");
+    rejectedPacket(QByteArray(static_cast<int>(AustrabyteLocal::MAX_RESPONSE) + 1, 'x') + '\n');
+    rejectedPacket("{\"result\":{}}\n");
+}
+
+void AustraByteLocalClientTests::timeoutAndOverlap()
+{
+    QTemporaryDir fake("/tmp/abyte-qt-slow-XXXXXX");
+    QVERIFY(fake.isValid());
+    AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
+    QLocalServer server;
+    server.setSocketOptions(QLocalServer::UserAccessOption);
+    QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+    AustraByteLocalClient client(fake.path());
+    QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);
+    QVERIFY(client.refresh());
+    QVERIFY(!client.refresh());
+    QTRY_COMPARE_WITH_TIMEOUT(errors.count(), 1, 5000);
+    QVERIFY(!client.busy());
+}
+
+void AustraByteLocalClientTests::rejectImplicitAndConfigurationPaths()
+{
+    for (const auto& args : {QStringList{}, QStringList{"-conf=legacy.conf"}, QStringList{"-datadir="},
+                             QStringList{"-datadir=relative"}}) {
+        QProcess gui;
+        gui.start(binary("qt/austrabyte-qt"), args);
+        QVERIFY(gui.waitForFinished(10000));
+        QCOMPARE(gui.exitStatus(), QProcess::NormalExit);
+        QVERIFY(gui.exitCode() != 0);
+    }
+    QVERIFY(run("qt/austrabyte-qt", {"-help"}).contains("AustraByte private development Qt wallet"));
+}
+
+void AustraByteLocalClientTests::cleanupTestCase()
+{
+    if (node.state() != QProcess::NotRunning) {
+        node.kill();
+        node.waitForFinished(5000);
+    }
+}
+
+QTEST_MAIN(AustraByteLocalClientTests)

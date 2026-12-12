@@ -190,6 +190,7 @@ jobs:
             ci-qt-evidence/run-*/*.xml
             ci-qt-evidence/run-*/test-results/*.xml
             ci-qt-evidence/run-*/test-results/*.log
+            ci-qt-evidence/run-*/test-results/*.png
             ci-qt-evidence/run-*/environment.txt
             ci-qt-evidence/run-*/result.txt
           if-no-files-found: warn

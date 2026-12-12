@@ -1,0 +1,35 @@
+# Distributed under the MIT software license, see COPYING.
+# Included only for Linux Qt builds. No inherited Qt archive or AppInit.
+if ENABLE_QT
+if TARGET_LINUX
+noinst_PROGRAMS += qt/austrabyte-qt
+if ENABLE_QT_TESTS
+noinst_PROGRAMS += qt/test/test_austrabyte-local-qt
+TESTS += qt/test/test_austrabyte-local-qt
+endif
+endif
+endif
+
+qt_austrabyte_qt_SOURCES = qt/austrabyte.cpp qt/austrabytelocalclient.cpp qt/austrabytelocalclient.h \
+  qt/austrabytedevelopmentwindow.cpp qt/austrabytedevelopmentwindow.h qt/austrabyteqtplugins.h \
+  qt/austrabyte_development.qrc qt/res/austrabyte/icon.png qt/res/austrabyte/README.md
+nodist_qt_austrabyte_qt_SOURCES = qt/moc_austrabytelocalclient.cpp qt/qrc_austrabyte_development.cpp
+qt_austrabyte_qt_CPPFLAGS = $(austrabyte_cli_CPPFLAGS) $(QT_INCLUDES) -I$(srcdir)/qt -DQT_NO_KEYWORDS
+qt_austrabyte_qt_CXXFLAGS = $(AM_CXXFLAGS) $(QT_PIE_FLAGS)
+qt_austrabyte_qt_LDFLAGS = $(LDFLAGS_WRAP_EXCEPTIONS) $(RELDFLAGS) $(AM_LDFLAGS) $(QT_LDFLAGS) $(filter-out -all-static,$(LIBTOOL_APP_LDFLAGS)) $(PTHREAD_FLAGS)
+qt_austrabyte_qt_LDADD = $(austrabyte_cli_LDADD) $(QT_LIBS)
+CLEANFILES += qt/moc_austrabytelocalclient.cpp qt/qrc_austrabyte_development.cpp
+
+qt_test_test_austrabyte_local_qt_SOURCES = qt/test/austrabytelocalclienttests.cpp \
+  qt/test/austrabytelocalclienttests.h qt/austrabytelocalclient.cpp qt/austrabytelocalclient.h \
+  qt/austrabytedevelopmentwindow.cpp qt/austrabytedevelopmentwindow.h qt/austrabyteqtplugins.h
+nodist_qt_test_test_austrabyte_local_qt_SOURCES = qt/moc_austrabytelocalclient.cpp qt/test/moc_austrabytelocalclienttests.cpp qt/qrc_austrabyte_development.cpp
+qt_test_test_austrabyte_local_qt_CPPFLAGS = $(qt_austrabyte_qt_CPPFLAGS) $(QT_TEST_INCLUDES)
+qt_test_test_austrabyte_local_qt_CXXFLAGS = $(qt_austrabyte_qt_CXXFLAGS)
+qt_test_test_austrabyte_local_qt_LDFLAGS = $(qt_austrabyte_qt_LDFLAGS)
+qt_test_test_austrabyte_local_qt_LDADD = $(qt_austrabyte_qt_LDADD) $(QT_TEST_LIBS)
+CLEANFILES += qt/test/moc_austrabytelocalclienttests.cpp
+
+qt/qrc_austrabyte_development.cpp: $(srcdir)/qt/austrabyte_development.qrc $(srcdir)/qt/res/austrabyte/icon.png
+	@test -f $(RCC)
+	$(AM_V_GEN) $(RCC) $(RCCFLAGS) -name austrabyte_development $< > $@
