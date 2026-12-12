@@ -60,7 +60,7 @@ REQUIRED = {
         "isolated_genesis_and_reject_unmined_candidate",
         "first_real_ghostrider_block_smoke", "connected_disk_reopen_and_mismatched_tip",
         "competing_proof_of_work_branches", "body_undo_restores_spent_inputs",
-        "best_work_branch_selection_and_rollback",
+        "best_work_branch_selection_and_rollback", "independent_nodes_serialized_block_sync",
     ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")

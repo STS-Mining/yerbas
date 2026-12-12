@@ -1105,8 +1105,7 @@ BOOST_AUTO_TEST_CASE(body_undo_restores_spent_inputs)
 }
 BOOST_AUTO_TEST_CASE(best_work_branch_selection_and_rollback)
 {
-    // Offline fixture: only real GhostRider headers are accepted. The first
-    // three known proofs are replayed, and one extension is searched for.
+    // Offline fixture: replay four previously verified GhostRider proofs.
     GenesisFixture f;
     f.Initialize();
     auto first = f.FirstCandidate();
@@ -1135,17 +1134,14 @@ BOOST_AUTO_TEST_CASE(best_work_branch_selection_and_rollback)
 
     auto third = BodyCandidate(f.params, siblingIndex, {}, 0);
     third.nBits = GetNextWorkRequired(&siblingIndex, &third, f.params);
-    bool found = false;
-    uint256 thirdProof;
-    for (uint32_t nonce = 0; nonce < 16384; ++nonce) {
-        third.nNonce = nonce;
-        thirdProof = third.ComputeHash();
-        if (CheckProofOfWork(thirdProof, third.nBits, f.params)) {
-            found = true;
-            break;
-        }
-    }
-    BOOST_REQUIRE_MESSAGE(found, "No offline branch extension in bounded search");
+    // Recorded by successful build gate 48932428747.
+    third.nNonce = 1265;
+    const auto thirdProof = third.ComputeHash();
+    BOOST_REQUIRE_EQUAL(third.GetHash().GetHex(),
+        "4301032ee68ca5a8cf3eaeef1163d7b39ba3a87d04e58e4c38510d8096ecb770");
+    BOOST_REQUIRE_EQUAL(thirdProof.GetHex(),
+        "0010688b7370e4fbb5ef9e28584df6fbdde47fd258012d2eb22681f4fa30021a");
+    BOOST_REQUIRE(CheckProofOfWork(thirdProof, third.nBits, f.params));
     const auto thirdHash = third.GetHash();
     CBlockIndex thirdIndex;
     Index(thirdIndex, third, thirdHash, 3, &siblingIndex);
@@ -1330,5 +1326,251 @@ BOOST_AUTO_TEST_CASE(best_work_branch_selection_and_rollback)
     std::cout << "AUSTRABYTE_BRANCH_EXTENSION_HASH=" << thirdHash.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_BRANCH_EXTENSION_GHOSTRIDER=" << thirdProof.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_BEST_WORK_BRANCH=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(independent_nodes_serialized_block_sync)
+{
+    // In-process transport fixture only. Each node owns its own coin view,
+    // EvoDB, block index and undo. Only serialized block bytes cross the
+    // simulated transport. No sockets, peer protocol, daemon or public chain.
+    using Bytes = std::vector<unsigned char>;
+    using Payloads = std::vector<Bytes>;
+    struct LocalBlock {
+        CBlock block;
+        uint256 hash;
+        CBlockIndex index;
+        X::BodyUndo undo;
+    };
+    using LocalChain = std::vector<std::unique_ptr<LocalBlock>>;
+
+    GenesisFixture a, b;
+    a.Initialize();
+    b.Initialize();
+    BOOST_REQUIRE(a.hash == b.hash);
+    BOOST_REQUIRE(&a.db != &b.db);
+    BOOST_REQUIRE(&a.coins != &b.coins);
+
+    auto encode = [](const CBlock& block) -> Bytes {
+        CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
+        stream << block;
+        return Bytes(stream.begin(), stream.end());
+    };
+    const auto first = [&]() {
+        auto block = a.FirstCandidate();
+        block.nNonce = 1094;
+        return block;
+    }();
+    const auto firstHash = first.GetHash();
+    CBlockIndex fixtureFirst;
+    Index(fixtureFirst, first, firstHash, 1, &a.index);
+    auto second = BodyCandidate(a.params, fixtureFirst, {}, 0);
+    second.nBits = GetNextWorkRequired(&fixtureFirst, &second, a.params);
+    second.nNonce = 802;
+    const auto secondHash = second.GetHash();
+    auto sibling = second;
+    CMutableTransaction siblingCb(*second.vtx[0]);
+    siblingCb.vin[0].scriptSig = CScript() << 2 << OP_1;
+    sibling.vtx[0] = MakeTransactionRef(siblingCb);
+    sibling.hashMerkleRoot = BlockMerkleRoot(sibling);
+    sibling.nBits = GetNextWorkRequired(&fixtureFirst, &sibling, a.params);
+    sibling.nNonce = 1657;
+    const auto siblingHash = sibling.GetHash();
+    CBlockIndex fixtureSibling;
+    Index(fixtureSibling, sibling, siblingHash, 2, &fixtureFirst);
+    auto third = BodyCandidate(a.params, fixtureSibling, {}, 0);
+    third.nBits = GetNextWorkRequired(&fixtureSibling, &third, a.params);
+    third.nNonce = 1265;
+    const auto thirdHash = third.GetHash();
+    BOOST_REQUIRE_EQUAL(thirdHash.GetHex(),
+        "4301032ee68ca5a8cf3eaeef1163d7b39ba3a87d04e58e4c38510d8096ecb770");
+    const int64_t now = third.GetBlockTime();
+
+    // The receiver reconstructs every block/index locally. Candidate
+    // validation and branch selection are the production-independent
+    // development helpers, not an assertion that the sender is trusted.
+    // The returned chain must be retained by the receiver for index lifetime.
+    // This fixture uses complete bounded batches, not a P2P message parser.
+    auto receive = [&](GenesisFixture& node, CBlockIndex& fork,
+                       const std::vector<X::BranchBlock>& active,
+                       const Payloads& payloads, LocalChain& accepted,
+                       bool& switched) -> bool {
+        switched = false;
+        BOOST_REQUIRE(accepted.empty());
+        LocalChain decoded;
+        std::vector<X::BranchBlock> candidate;
+        CBlockIndex* parent = &fork;
+        for (const auto& payload : payloads) {
+            if (payload.empty() || payload.size() > MaxBlockSize(true)) return false;
+            auto entry = std::make_unique<LocalBlock>();
+            try {
+                CDataStream stream(payload, SER_NETWORK, PROTOCOL_VERSION);
+                stream >> entry->block;
+                if (!stream.empty() || encode(entry->block) != payload) return false;
+            } catch (const std::ios_base::failure&) {
+                return false;
+            }
+            if (entry->block.hashPrevBlock != parent->GetBlockHash()) return false;
+            entry->hash = entry->block.GetHash();
+            Index(entry->index, entry->block, entry->hash, parent->nHeight + 1, parent);
+            candidate.push_back({&entry->block, &entry->index, nullptr});
+            parent = &entry->index;
+            decoded.push_back(std::move(entry));
+        }
+        auto txn = node.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        if (!X::PrepareBetterBranch(node.db, node.fund, fork, active, candidate,
+                                    node.coins, now, result, state)) {
+            txn->Rollback();
+            return false;
+        }
+        if (!result.switched) {
+            BOOST_CHECK(!result.coins);
+            BOOST_CHECK(result.undo.empty());
+            txn->Rollback();
+            return true;
+        }
+        BOOST_REQUIRE(result.coins);
+        BOOST_REQUIRE_EQUAL(result.undo.size(), decoded.size());
+        for (size_t i = 0; i < decoded.size(); ++i)
+            decoded[i]->undo = std::move(result.undo[i]);
+        BOOST_REQUIRE(result.coins->Flush());
+        txn->Commit();
+        BOOST_REQUIRE(node.db.CommitRootTransaction());
+        accepted = std::move(decoded);
+        switched = true;
+        return true;
+    };
+
+    const auto firstBytes = encode(first);
+    const auto secondBytes = encode(second);
+    const auto siblingBytes = encode(sibling);
+    const auto thirdBytes = encode(third);
+    bool switched = false;
+    LocalChain aOriginal, bOriginal;
+    BOOST_REQUIRE(receive(a, a.index, {}, {firstBytes, secondBytes}, aOriginal, switched));
+    BOOST_REQUIRE(switched);
+    BOOST_REQUIRE_EQUAL(aOriginal.size(), 2U);
+    BOOST_REQUIRE(receive(b, b.index, {}, {firstBytes, siblingBytes, thirdBytes}, bOriginal, switched));
+    BOOST_REQUIRE(switched);
+    BOOST_REQUIRE_EQUAL(bOriginal.size(), 3U);
+    BOOST_CHECK(aOriginal[0]->index.pprev == &a.index);
+    BOOST_CHECK(bOriginal[0]->index.pprev == &b.index);
+    BOOST_CHECK(&aOriginal[0]->index != &bOriginal[0]->index);
+    BOOST_CHECK(aOriginal[1]->index.pprev == &aOriginal[0]->index);
+    BOOST_CHECK(bOriginal[2]->index.pprev == &bOriginal[1]->index);
+    BOOST_CHECK(a.coins.GetBestBlock() == secondHash);
+    BOOST_CHECK(b.coins.GetBestBlock() == thirdHash);
+
+    D::StoredState stateA, stateB;
+    BOOST_REQUIRE(D::ReadTip(a.db, aOriginal[1]->index, a.coins, true, stateA));
+    const auto aDigest = stateA.digest;
+    BOOST_REQUIRE(D::ReadTip(b.db, bOriginal[2]->index, b.coins, true, stateB));
+    const auto bDigest = stateB.digest;
+    BOOST_CHECK(aDigest != bDigest);
+
+    const COutPoint oldReward(second.vtx[0]->GetHash(), 0);
+    const COutPoint newReward(sibling.vtx[0]->GetHash(), 0);
+    const COutPoint extensionReward(third.vtx[0]->GetHash(), 0);
+    const std::vector<X::BranchBlock> aActive{
+        {&aOriginal[1]->block, &aOriginal[1]->index, &aOriginal[1]->undo}};
+    auto assertUnchanged = [&]() {
+        BOOST_REQUIRE(D::ReadTip(a.db, aOriginal[1]->index, a.coins, true, stateA));
+        BOOST_CHECK(stateA.digest == aDigest);
+        BOOST_CHECK(a.coins.GetBestBlock() == secondHash);
+        BOOST_CHECK(a.coins.HaveCoin(oldReward));
+        BOOST_CHECK(!a.coins.HaveCoin(newReward));
+        BOOST_CHECK(!a.coins.HaveCoin(extensionReward));
+        BOOST_CHECK(!a.db.Exists(D::StateKey(siblingHash)));
+        BOOST_CHECK(!a.db.Exists(D::StateKey(thirdHash)));
+        BOOST_CHECK(!a.db.Exists(A::Smartnodes::RewardRecordKey(siblingHash)));
+        BOOST_REQUIRE(D::ReadTip(b.db, bOriginal[2]->index, b.coins, true, stateB));
+        BOOST_CHECK(stateB.digest == bDigest);
+    };
+
+    // Bytes must come from the sending node's own locally decoded blocks.
+    const auto sentSibling = encode(bOriginal[1]->block);
+    const auto sentThird = encode(bOriginal[2]->block);
+    auto truncated = sentThird;
+    BOOST_REQUIRE(truncated.size() > 1);
+    truncated.pop_back();
+    auto trailing = sentThird;
+    trailing.push_back(0);
+    auto tampered = bOriginal[2]->block;
+    CMutableTransaction badCb(*tampered.vtx[0]);
+    --badCb.vout[0].nValue;
+    tampered.vtx[0] = MakeTransactionRef(badCb);
+    BOOST_REQUIRE(tampered.GetHash() == thirdHash);
+    const std::vector<Payloads> invalid{
+        {Bytes{}}, {sentSibling, truncated}, {sentSibling, trailing},
+        {sentThird, sentSibling}, {sentSibling, encode(tampered)}};
+    LocalChain aReceived;
+    for (const auto& payloads : invalid) {
+        BOOST_CHECK(!receive(a, aOriginal[0]->index, aActive, payloads, aReceived, switched));
+        BOOST_CHECK(!switched);
+        BOOST_CHECK(aReceived.empty());
+        assertUnchanged();
+    }
+
+    // An equal-work announcement does not replace the active chain.
+    BOOST_REQUIRE(receive(a, aOriginal[0]->index, aActive, {sentSibling}, aReceived, switched));
+    BOOST_CHECK(!switched);
+    BOOST_CHECK(aReceived.empty());
+    assertUnchanged();
+
+    // A receives B's higher-work branch without copying any trusted state.
+    BOOST_REQUIRE(receive(a, aOriginal[0]->index, aActive,
+        {sentSibling, sentThird}, aReceived, switched));
+    BOOST_REQUIRE(switched);
+    BOOST_REQUIRE_EQUAL(aReceived.size(), 2U);
+    BOOST_CHECK(aReceived[0]->index.pprev == &aOriginal[0]->index);
+    BOOST_CHECK(aReceived[1]->index.pprev == &aReceived[0]->index);
+    BOOST_CHECK(&aReceived[1]->index != &bOriginal[2]->index);
+    BOOST_REQUIRE(D::ReadTip(a.db, aReceived[1]->index, a.coins, true, stateA));
+    BOOST_REQUIRE(D::ReadTip(b.db, bOriginal[2]->index, b.coins, true, stateB));
+    BOOST_CHECK(stateA.digest == bDigest);
+    BOOST_CHECK(stateA.digest == stateB.digest);
+    BOOST_CHECK_EQUAL(stateA.reward.record.height, 3);
+    BOOST_CHECK(aReceived[0]->undo.digest == bOriginal[1]->undo.digest);
+    BOOST_CHECK(aReceived[1]->undo.digest == bOriginal[2]->undo.digest);
+    BOOST_REQUIRE(D::AuditAncestry(a.db, aReceived[1]->index));
+    BOOST_REQUIRE(D::AuditAncestry(b.db, bOriginal[2]->index));
+    BOOST_CHECK(!a.coins.HaveCoin(oldReward));
+    BOOST_CHECK(!b.coins.HaveCoin(oldReward));
+    BOOST_CHECK(a.coins.HaveCoin(newReward));
+    BOOST_CHECK(a.coins.HaveCoin(extensionReward));
+
+    // Compare every fixture output, including burned and orphaned rewards.
+    for (const CBlock* block : {&first, static_cast<const CBlock*>(&second),
+                               static_cast<const CBlock*>(&sibling), static_cast<const CBlock*>(&third)}) {
+        for (size_t n = 0; n < block->vtx[0]->vout.size(); ++n) {
+            const COutPoint out(block->vtx[0]->GetHash(), n);
+            Coin coinA, coinB;
+            const bool haveA = a.coins.GetCoin(out, coinA);
+            const bool haveB = b.coins.GetCoin(out, coinB);
+            BOOST_CHECK_EQUAL(haveA, haveB);
+            if (haveA && haveB) {
+                BOOST_CHECK(coinA.out == coinB.out);
+                BOOST_CHECK_EQUAL(coinA.nHeight, coinB.nHeight);
+                BOOST_CHECK_EQUAL(coinA.IsCoinBase(), coinB.IsCoinBase());
+            }
+        }
+    }
+    BOOST_REQUIRE(D::ReadState(a.db, aOriginal[1]->index, stateA));
+    BOOST_CHECK(stateA.digest == aDigest);
+
+    // B rejects a stale lower-work announcement from A's old history.
+    const std::vector<X::BranchBlock> bActive{
+        {&bOriginal[1]->block, &bOriginal[1]->index, &bOriginal[1]->undo},
+        {&bOriginal[2]->block, &bOriginal[2]->index, &bOriginal[2]->undo}};
+    LocalChain stale;
+    BOOST_REQUIRE(receive(b, bOriginal[0]->index, bActive,
+        {encode(aOriginal[1]->block)}, stale, switched));
+    BOOST_CHECK(!switched);
+    BOOST_CHECK(stale.empty());
+    BOOST_REQUIRE(D::ReadTip(b.db, bOriginal[2]->index, b.coins, true, stateB));
+    BOOST_CHECK(stateB.digest == bDigest);
+    BOOST_REQUIRE(D::ReadTip(a.db, aReceived[1]->index, a.coins, true, stateA));
+    BOOST_CHECK(stateA.digest == stateB.digest);
+    std::cout << "AUSTRABYTE_INDEPENDENT_NODE_SYNC=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
