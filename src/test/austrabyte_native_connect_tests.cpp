@@ -331,6 +331,7 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
         BOOST_REQUIRE(result.body.coins);
         BOOST_CHECK(!f.db.Exists(D::StateKey(hash)));
         BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(hash)));
+        BOOST_CHECK(!f.db.Exists(X::UndoKey(hash)));
         txn->Rollback();
     }
     result = {};
@@ -1030,6 +1031,28 @@ BOOST_AUTO_TEST_CASE(body_undo_restores_spent_inputs)
     BOOST_CHECK(!prepared.coins->HaveCoin(burn));
     BOOST_CHECK(prepared.coins->HaveCoin(finalOutput));
 
+    // Exercise the versioned codec with ordinary (nonempty) input records.
+    // This body-only fixture is not inserted into a validated block database.
+    D::DiskEnvelope encoded;
+    BOOST_REQUIRE(X::EncodeUndo(block, index, undo, encoded));
+    X::BodyUndo decoded;
+    BOOST_REQUIRE(X::DecodeUndo(block, index, encoded, decoded));
+    BOOST_CHECK(decoded.digest == undo.digest);
+    BOOST_REQUIRE_EQUAL(decoded.spent.size(), 3U);
+    BOOST_REQUIRE_EQUAL(decoded.spent[2].size(), 2U);
+    BOOST_CHECK(decoded.spent[1][0].out.scriptPubKey == lock);
+    BOOST_CHECK(decoded.spent[1][0].IsCoinBase());
+    BOOST_CHECK_EQUAL(decoded.spent[2][0].nHeight, 51U);
+    D::DiskEnvelope corrupt = encoded;
+    corrupt.payload.push_back(0);
+    corrupt.digest = ::Hash(corrupt.payload.begin(), corrupt.payload.end());
+    BOOST_CHECK(!X::DecodeUndo(block, index, corrupt, decoded));
+    corrupt = encoded;
+    corrupt.payload[0] = 2;
+    corrupt.digest = ::Hash(corrupt.payload.begin(), corrupt.payload.end());
+    BOOST_CHECK(!X::DecodeUndo(block, index, corrupt, decoded));
+    BOOST_REQUIRE(X::DecodeUndo(block, index, encoded, decoded));
+
     // Failed undo checks never change the current logical UTXO view.
     auto reject = [&](const X::BodyUndo& bad, CCoinsViewCache& coins) {
         CValidationState state;
@@ -1066,7 +1089,7 @@ BOOST_AUTO_TEST_CASE(body_undo_restores_spent_inputs)
     std::unique_ptr<CCoinsViewCache> restored;
     CValidationState disconnectState;
     BOOST_REQUIRE(X::PrepareDisconnectBody(f.params, block, index, f.coins,
-        undo, restored, disconnectState));
+        decoded, restored, disconnectState));
     BOOST_REQUIRE(restored);
     BOOST_CHECK(restored->GetBestBlock() == f.parentHash);
     BOOST_REQUIRE(restored->HaveCoin(original));
@@ -1572,5 +1595,188 @@ BOOST_AUTO_TEST_CASE(independent_nodes_serialized_block_sync)
     BOOST_REQUIRE(D::ReadTip(a.db, aReceived[1]->index, a.coins, true, stateA));
     BOOST_CHECK(stateA.digest == stateB.digest);
     std::cout << "AUSTRABYTE_INDEPENDENT_NODE_SYNC=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(persistent_undo_restart_branch_switch)
+{
+    struct TempDir {
+        const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-undo-%%%%%%%%-%%%%%%%%")};
+        TempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+        ~TempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    const auto evoPath = temp.path / "evodb";
+    const auto coinPath = temp.path / "chainstate";
+    GenesisFixture f;
+    f.Initialize();
+    auto first = f.FirstCandidate();
+    first.nNonce = 1094;
+    const auto firstHash = first.GetHash();
+    CBlockIndex firstIndex;
+    Index(firstIndex, first, firstHash, 1, &f.index);
+    auto second = BodyCandidate(f.params, firstIndex, {}, 0);
+    second.nBits = GetNextWorkRequired(&firstIndex, &second, f.params);
+    second.nNonce = 802;
+    const auto secondHash = second.GetHash();
+    CBlockIndex secondIndex;
+    Index(secondIndex, second, secondHash, 2, &firstIndex);
+    auto sibling = second;
+    CMutableTransaction siblingCb(*second.vtx[0]);
+    siblingCb.vin[0].scriptSig = CScript() << 2 << OP_1;
+    sibling.vtx[0] = MakeTransactionRef(siblingCb);
+    sibling.hashMerkleRoot = BlockMerkleRoot(sibling);
+    sibling.nBits = GetNextWorkRequired(&firstIndex, &sibling, f.params);
+    sibling.nNonce = 1657;
+    const auto siblingHash = sibling.GetHash();
+    CBlockIndex siblingIndex;
+    Index(siblingIndex, sibling, siblingHash, 2, &firstIndex);
+    auto third = BodyCandidate(f.params, siblingIndex, {}, 0);
+    third.nBits = GetNextWorkRequired(&siblingIndex, &third, f.params);
+    third.nNonce = 1265;
+    const auto thirdHash = third.GetHash();
+    CBlockIndex thirdIndex;
+    Index(thirdIndex, third, thirdHash, 3, &siblingIndex);
+    const int64_t now = third.GetBlockTime();
+    const COutPoint oldReward(second.vtx[0]->GetHash(), 0);
+    const COutPoint newReward(sibling.vtx[0]->GetHash(), 0);
+    const COutPoint thirdReward(third.vtx[0]->GetHash(), 0);
+    const std::vector<X::BranchBlock> original{
+        {&first, &firstIndex, nullptr}, {&second, &secondIndex, nullptr}};
+    const std::vector<X::BranchBlock> active{{&second, &secondIndex, nullptr}};
+    const std::vector<X::BranchBlock> replacement{
+        {&sibling, &siblingIndex, nullptr}, {&third, &thirdIndex, nullptr}};
+    uint256 savedState, savedUndo, replacementState;
+    D::StoredState stored;
+    {
+        CEvoDB db(evoPath, 1 << 20, false, true);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, true);
+        CCoinsViewCache coins(&diskCoins);
+        coins.SetBestBlock(f.hash);
+        BOOST_REQUIRE(coins.Flush());
+        {
+            auto txn = db.BeginTransaction();
+            CValidationState state;
+            BOOST_REQUIRE(X::Initialize(db, f.fund, f.block, f.index, coins, state));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        {
+            auto txn = db.BeginTransaction();
+            X::PreparedBranch result;
+            CValidationState state;
+            BOOST_REQUIRE_MESSAGE(X::PrepareBetterBranch(db, f.fund, f.index, {},
+                original, coins, now, result, state), state.GetRejectReason());
+            BOOST_REQUIRE(result.switched);
+            BOOST_REQUIRE(result.coins);
+            BOOST_REQUIRE_EQUAL(result.undo.size(), 2U);
+            savedUndo = result.undo[1].digest;
+            BOOST_REQUIRE(result.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        BOOST_REQUIRE(D::ReadTip(db, secondIndex, diskCoins, true, stored));
+        savedState = stored.digest;
+    }
+
+    // Both stores are reopened. Block/index fixtures remain available, but
+    // no in-memory undo objects from the previous connection are retained.
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, false);
+        CCoinsViewCache coins(&diskCoins);
+        X::BodyUndo restored;
+        BOOST_REQUIRE(X::ReadUndo(db, second, secondIndex, restored));
+        BOOST_CHECK(restored.digest == savedUndo);
+        BOOST_CHECK(!X::ReadUndo(db, f.block, f.index, restored));
+        BOOST_REQUIRE(D::ReadTip(db, secondIndex, coins, true, stored));
+        BOOST_CHECK(stored.digest == savedState);
+        D::DiskEnvelope originalRecord;
+        BOOST_REQUIRE(db.Read(X::UndoKey(secondHash), originalRecord));
+        auto corrupt = originalRecord;
+        corrupt.payload.back() ^= 1;
+        // Test missing, checksum corruption, and a record from another block.
+        D::DiskEnvelope otherRecord;
+        BOOST_REQUIRE(db.Read(X::UndoKey(firstHash), otherRecord));
+        for (int mode = 0; mode < 3; ++mode) {
+            auto txn = db.BeginTransaction();
+            if (mode == 0) db.Erase(X::UndoKey(secondHash));
+            else db.Write(X::UndoKey(secondHash), mode == 1 ? corrupt : otherRecord);
+            X::PreparedBranch result;
+            CValidationState state;
+            BOOST_CHECK(!X::PrepareBetterBranch(db, f.fund, firstIndex, active,
+                replacement, coins, now, result, state));
+            BOOST_CHECK(!result.coins);
+            BOOST_CHECK(!result.switched);
+            BOOST_CHECK(!db.Exists(X::UndoKey(siblingHash)));
+            BOOST_CHECK(coins.HaveCoin(oldReward));
+            BOOST_CHECK(!coins.HaveCoin(newReward));
+            txn->Rollback();
+            BOOST_REQUIRE(D::ReadTip(db, secondIndex, coins, true, stored));
+            BOOST_CHECK(stored.digest == savedState);
+        }
+
+        // A fully staged switch can be abandoned without publishing undo
+        // records, reward records or UTXOs for the candidate branch.
+        {
+            auto txn = db.BeginTransaction();
+            X::PreparedBranch result;
+            CValidationState state;
+            BOOST_REQUIRE(X::PrepareBetterBranch(db, f.fund, firstIndex, active,
+                replacement, coins, now, result, state));
+            BOOST_REQUIRE(result.switched);
+            BOOST_CHECK(db.Exists(X::UndoKey(siblingHash)));
+            BOOST_CHECK(db.Exists(X::UndoKey(thirdHash)));
+            txn->Rollback();
+        }
+        BOOST_CHECK(!db.Exists(X::UndoKey(siblingHash)));
+        BOOST_CHECK(!db.Exists(X::UndoKey(thirdHash)));
+        BOOST_REQUIRE(D::ReadTip(db, secondIndex, coins, true, stored));
+        BOOST_CHECK(stored.digest == savedState);
+
+        {
+            auto txn = db.BeginTransaction();
+            X::PreparedBranch result;
+            CValidationState state;
+            BOOST_REQUIRE_MESSAGE(X::PrepareBetterBranch(db, f.fund, firstIndex, active,
+                replacement, coins, now, result, state), state.GetRejectReason());
+            BOOST_REQUIRE(result.switched);
+            BOOST_REQUIRE(result.coins);
+            BOOST_REQUIRE(result.coins->Flush());
+            BOOST_REQUIRE(coins.Flush());
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        BOOST_REQUIRE(D::ReadTip(db, thirdIndex, diskCoins, true, stored));
+        replacementState = stored.digest;
+    }
+    {
+        CEvoDB db(evoPath, 1 << 20, false, false);
+        CCoinsViewDB diskCoins(coinPath, 1 << 20, false, false);
+        CCoinsViewCache coins(&diskCoins);
+        BOOST_REQUIRE(D::ReadTip(db, thirdIndex, coins, true, stored));
+        BOOST_REQUIRE(D::AuditAncestry(db, thirdIndex));
+        BOOST_CHECK(stored.digest == replacementState);
+        BOOST_CHECK(!coins.HaveCoin(oldReward));
+        BOOST_CHECK(coins.HaveCoin(newReward));
+        BOOST_CHECK(coins.HaveCoin(thirdReward));
+        X::BodyUndo loaded;
+        BOOST_REQUIRE(X::ReadUndo(db, second, secondIndex, loaded));
+        BOOST_CHECK(loaded.digest == savedUndo);
+        BOOST_REQUIRE(X::ReadUndo(db, sibling, siblingIndex, loaded));
+        BOOST_REQUIRE(X::ReadUndo(db, third, thirdIndex, loaded));
+        // A loaded record is sufficient for a checked rewind after restart.
+        auto txn = db.BeginTransaction();
+        std::unique_ptr<CCoinsViewCache> parent;
+        CValidationState state;
+        BOOST_REQUIRE(X::Disconnect(db, f.fund, third, thirdIndex, coins,
+            loaded, false, parent, state));
+        BOOST_REQUIRE(parent);
+        BOOST_REQUIRE(D::ReadTip(db, siblingIndex, *parent, true, stored));
+        BOOST_CHECK(!parent->HaveCoin(thirdReward));
+        BOOST_CHECK(parent->HaveCoin(newReward));
+        txn->Rollback();
+        BOOST_REQUIRE(D::ReadTip(db, thirdIndex, coins, true, stored));
+        BOOST_CHECK(stored.digest == replacementState);
+    }
+    std::cout << "AUSTRABYTE_PERSISTENT_UNDO_RESTART=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()

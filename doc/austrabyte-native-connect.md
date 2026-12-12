@@ -21,3 +21,26 @@ For this stage, the CI gate also explicitly invokes first_real_ghostrider_block_
 ## Remaining work
 
 No selectable runtime, public genesis, actual approved development fund script, wallet/RPC signing domain, block database/UTXO undo integration, peer isolation, assets, operator splits or ChainLocks/InstantSend are enabled. The test uses real proof of work but is an isolated disposable fixture, not a launched chain. The next step after a successful smoke is to pin the fixture and integrate a separately isolated development runtime with validated chainstate lifecycle and explicit startup guards. No changes to agreed monetary parameters.
+
+
+## Persistent development undo
+
+The offline connector now writes versioned `abyte_undo_v1` records keyed by
+block ID, in the same EvoDB transaction as reward and smartnode state. The
+payload binds the block, parent and spent coin metadata; a checksum and
+canonical decoding detect accidental corruption. Historical records are
+immutable on reconnect, and just-check does not write them. An old isolated
+database with state but no undo record must be rebuilt from validated blocks.
+Branch switching can load undo from the local database without a cached undo
+object. This is not peer-authenticated data and must not be accepted from
+the network.
+
+The restart regression reopens both LevelDB stores and uses existing known
+offline block/index fixtures, rejects missing or corrupt undo, rolls back
+an abandoned switch, and commits a higher-work branch. The body-only test
+exercises the codec for nonempty signed transaction undo. The MAX_SIZE
+record bound is a development storage limit requiring review for worst-case
+blocks before production use. Block/index persistence, general restart
+reconstruction, durable crash-atomic coordination between the coin and EvoDB
+stores, and actual daemon operation remain outstanding. The existing runtime
+activation guard remains unchanged.

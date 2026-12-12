@@ -152,6 +152,139 @@ inline uint256 UndoDigest(const BodyUndo& undo)
     return writer.GetHash();
 }
 
+inline bool CheckUndoShape(const CBlock& block, const CBlockIndex& index,
+                           const BodyUndo& undo, CValidationState& state)
+{
+    if (!D::IndexShape(index) || index.nHeight <= 0 ||
+        block.GetHash() != index.GetBlockHash() || block.hashPrevBlock != index.pprev->GetBlockHash() ||
+        undo.blockHash != index.GetBlockHash() || undo.parentHash != index.pprev->GetBlockHash() ||
+        block.vtx.empty() || block.vtx.size() > MaxBlockSize(true) ||
+        undo.spent.size() != block.vtx.size())
+        return state.Error("AustraByte undo block mismatch");
+    std::set<uint256> txids;
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        if (!block.vtx[i] || !SupportedTransaction(*block.vtx[i]))
+            return state.Error("AustraByte undo transaction type invalid");
+        const auto& tx = *block.vtx[i];
+        if (!txids.insert(tx.GetHash()).second || tx.IsCoinBase() != (i == 0) ||
+            undo.spent[i].size() != (i == 0 ? 0 : tx.vin.size()))
+            return state.Error("AustraByte undo transaction shape invalid");
+        for (const auto& coin : undo.spent[i]) {
+            // Check before serialization, which asserts on spent coins.
+            if (coin.IsSpent() || coin.nHeight == 0 ||
+                coin.nHeight > static_cast<uint32_t>(index.nHeight) ||
+                coin.out.nValue < 0 || coin.out.nValue > MAX_GROSS_ISSUANCE ||
+                coin.out.scriptPubKey.IsUnspendable() || !NativeScript(coin.out.scriptPubKey))
+                return state.Error("AustraByte undo coin invalid");
+        }
+    }
+    bool mutated = false;
+    if (BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated ||
+        UndoDigest(undo) != undo.digest)
+        return state.Error("AustraByte undo checksum or merkle mismatch");
+    return true;
+}
+
+// Versioned local records share the same EvoDB transaction as reward and
+// smartnode state. Neither this checksum nor the database is peer evidence.
+inline std::pair<std::string, uint256> UndoKey(const uint256& hash)
+{
+    return std::make_pair(std::string("abyte_undo_v1"), hash);
+}
+
+inline bool EncodeUndo(const CBlock& block, const CBlockIndex& index,
+                       const BodyUndo& undo, D::DiskEnvelope& encoded)
+{
+    encoded = {};
+    try {
+        CValidationState state;
+        if (!CheckUndoShape(block, index, undo, state)) return false;
+        CDataStream stream(SER_DISK, CLIENT_VERSION);
+        const uint8_t version = 1;
+        stream << version << undo.blockHash << undo.parentHash << undo.spent;
+        // Development storage bound, not an approved public consensus limit.
+        if (stream.size() > MAX_SIZE) return false;
+        encoded.payload.assign(stream.begin(), stream.end());
+        encoded.digest = ::Hash(encoded.payload.begin(), encoded.payload.end());
+        return true;
+    } catch (const std::exception&) {
+        encoded = {};
+        return false;
+    }
+}
+
+inline bool DecodeUndo(const CBlock& block, const CBlockIndex& index,
+                       const D::DiskEnvelope& encoded, BodyUndo& out)
+{
+    out = {};
+    if (!D::IndexShape(index) || index.nHeight <= 0 ||
+        index.GetBlockHash() != block.GetHash() ||
+        block.hashPrevBlock != index.pprev->GetBlockHash() ||
+        block.vtx.empty() || block.vtx.size() > MaxBlockSize(true) ||
+        encoded.payload.empty() || encoded.payload.size() > MAX_SIZE ||
+        encoded.digest.IsNull() ||
+        ::Hash(encoded.payload.begin(), encoded.payload.end()) != encoded.digest)
+        return false;
+    try {
+        CDataStream stream(encoded.payload, SER_DISK, CLIENT_VERSION);
+        uint8_t version;
+        BodyUndo undo;
+        stream >> version >> undo.blockHash >> undo.parentHash;
+        if (version != 1 || undo.blockHash != index.GetBlockHash() ||
+            undo.parentHash != index.pprev->GetBlockHash() ||
+            ReadCompactSize(stream) != block.vtx.size())
+            return false;
+        undo.spent.resize(block.vtx.size());
+        // Check counts against the validated block before allocating.
+        for (size_t i = 0; i < block.vtx.size(); ++i) {
+            if (!block.vtx[i]) return false;
+            const size_t count = i == 0 ? 0 : block.vtx[i]->vin.size();
+            if (ReadCompactSize(stream) != count || count > stream.size()) return false;
+            for (size_t n = 0; n < count; ++n) {
+                Coin coin;
+                stream >> coin;
+                if (coin.IsSpent()) return false;
+                undo.spent[i].push_back(std::move(coin));
+            }
+        }
+        if (!stream.empty()) return false;
+        undo.digest = UndoDigest(undo);
+        D::DiskEnvelope canonical;
+        if (!EncodeUndo(block, index, undo, canonical) ||
+            canonical.payload != encoded.payload) return false;
+        out = std::move(undo);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+inline bool ReadUndo(CEvoDB& db, const CBlock& block,
+                     const CBlockIndex& index, BodyUndo& out)
+{
+    out = {};
+    if (!D::IndexShape(index) || index.nHeight <= 0) return false;
+    D::DiskEnvelope encoded;
+    return db.Read(UndoKey(index.GetBlockHash()), encoded) &&
+        DecodeUndo(block, index, encoded, out);
+}
+
+// Verify an immutable historical record against freshly derived undo.
+// A missing old record requires rebuilding the disposable development
+// database. Do not silently accept a partial state or overwrite a conflict.
+inline bool CheckUndoForConnect(CEvoDB& db, const CBlock& block,
+                                const CBlockIndex& index, const BodyUndo& undo,
+                                bool known, D::DiskEnvelope& encoded)
+{
+    if (!EncodeUndo(block, index, undo, encoded)) return false;
+    const auto key = UndoKey(index.GetBlockHash());
+    if (db.Exists(key) != known) return false;
+    if (!known) return true;
+    D::DiskEnvelope previous;
+    return db.Read(key, previous) && previous.payload == encoded.payload &&
+        previous.digest == encoded.digest;
+}
+
 struct PreparedBody {
     std::unique_ptr<CCoinsViewCache> coins;
     CAmount fees{0};
@@ -261,34 +394,10 @@ inline bool PrepareDisconnectBody(const Consensus::Params& params, const CBlock&
                                   CValidationState& state)
 {
     result.reset();
-    if (!Payments::IsProfile(params) || !D::IndexShape(index) || index.nHeight <= 0 ||
-        block.GetHash() != index.GetBlockHash() || block.hashPrevBlock != index.pprev->GetBlockHash() ||
-        childCoins.GetBestBlock() != index.GetBlockHash() ||
-        undo.blockHash != index.GetBlockHash() || undo.parentHash != index.pprev->GetBlockHash() ||
-        block.vtx.empty() || block.vtx.size() > MaxBlockSize(true) ||
-        undo.spent.size() != block.vtx.size())
-        return state.Error("AustraByte undo block or tip mismatch");
-    std::set<uint256> txids;
-    for (size_t i = 0; i < block.vtx.size(); ++i) {
-        if (!block.vtx[i] || !SupportedTransaction(*block.vtx[i]))
-            return state.Error("AustraByte undo transaction type invalid");
-        const auto& tx = *block.vtx[i];
-        if (!txids.insert(tx.GetHash()).second || tx.IsCoinBase() != (i == 0) ||
-            undo.spent[i].size() != (i == 0 ? 0 : tx.vin.size()))
-            return state.Error("AustraByte undo transaction shape invalid");
-        for (const auto& coin : undo.spent[i]) {
-            // Check before serialization, which asserts on spent coins.
-            if (coin.IsSpent() || coin.nHeight == 0 ||
-                coin.nHeight > static_cast<uint32_t>(index.nHeight) ||
-                coin.out.nValue < 0 || coin.out.nValue > MAX_GROSS_ISSUANCE ||
-                coin.out.scriptPubKey.IsUnspendable() || !NativeScript(coin.out.scriptPubKey))
-                return state.Error("AustraByte undo coin invalid");
-        }
-    }
-    bool mutated = false;
-    if (BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated ||
-        UndoDigest(undo) != undo.digest)
-        return state.Error("AustraByte undo checksum or merkle mismatch");
+    if (!Payments::IsProfile(params) || !D::IndexShape(index) ||
+        childCoins.GetBestBlock() != index.GetBlockHash())
+        return state.Error("AustraByte undo tip mismatch");
+    if (!CheckUndoShape(block, index, undo, state)) return false;
     auto view = std::make_unique<CCoinsViewCache>(static_cast<CCoinsView*>(&childCoins));
     for (size_t i = block.vtx.size(); i-- > 0;) {
         const auto& tx = *block.vtx[i];
@@ -348,9 +457,14 @@ inline bool Connect(CEvoDB& db, const Coinbase::Script& testFund, const CBlock& 
     PreparedBody body;
     if (!PrepareBody(params, block, index, parentCoins, body, state) ||
         !CheckHeader(block, index, now, state)) return false;
+    const bool known = db.Exists(D::StateKey(index.GetBlockHash()));
+    D::DiskEnvelope encoded;
+    if (!CheckUndoForConnect(db, block, index, body.undo, known, encoded))
+        return state.Error("AustraByte undo record missing, conflicting or invalid");
     D::StoredState child;
     if (!D::StageCandidate(db, params, index, block, parentCoins, *body.coins,
                            true, true, justCheck, body.fees, 0, child, state)) return false;
+    if (!justCheck && !known) db.Write(UndoKey(index.GetBlockHash()), encoded);
     result.body = std::move(body);
     result.state = std::move(child);
     return true;
@@ -370,10 +484,14 @@ inline bool Disconnect(CEvoDB& db, const Coinbase::Script& testFund, const CBloc
         !D::ReadTip(db, index, childCoins, true, child) ||
         !D::ReadState(db, *index.pprev, parent) || child.previousDigest != parent.digest)
         return state.Error("AustraByte disconnect state mismatch");
+    BodyUndo persisted;
+    if (!ReadUndo(db, block, index, persisted) || persisted.digest != undo.digest ||
+        !CheckUndoShape(block, index, undo, state))
+        return state.Error("AustraByte disconnect undo unavailable or inconsistent");
     const auto params = Parameters(testFund);
     std::unique_ptr<CCoinsViewCache> restored;
     if (!CheckHeader(block, index, block.GetBlockTime(), state) ||
-        !PrepareDisconnectBody(params, block, index, childCoins, undo, restored, state))
+        !PrepareDisconnectBody(params, block, index, childCoins, persisted, restored, state))
         return false;
     if (!D::CheckCoins(*index.pprev, parent.list, *restored, true) ||
         (!justCheck && !D::StageDisconnect(db, params, index, *restored, true)))
@@ -383,8 +501,8 @@ inline bool Disconnect(CEvoDB& db, const Coinbase::Script& testFund, const CBloc
 }
 
 // Offline branch selection. Both lists are ordered from the same trusted
-// fork (exclusive) toward their tips (inclusive). Active undo records must
-// come from successful connections, not from an untrusted peer.
+// fork (exclusive) toward their tips (inclusive). Undo is read from local
+// validated records; an optional cached undo must agree with the record.
 struct BranchBlock {
     const CBlock* block;
     const CBlockIndex* index;
@@ -451,14 +569,26 @@ inline bool PrepareBetterBranch(CEvoDB& db, const Coinbase::Script& testFund,
         result.candidateWork = candidateWork;
         return true;
     }
-    for (const auto& step : active)
-        if (!step.undo) return state.Error("AustraByte active branch undo unavailable");
+    // Load every required undo before staging any disconnect. Missing or
+    // corrupt records fail closed even if the caller has an in-memory copy.
+    std::vector<BodyUndo> activeUndo;
+    activeUndo.reserve(active.size());
+    for (const auto& step : active) {
+        BodyUndo loaded;
+        if (!ReadUndo(db, *step.block, *step.index, loaded))
+            return state.Error("AustraByte active branch undo unavailable");
+        if (step.undo && (step.undo->digest != loaded.digest ||
+            !CheckUndoShape(*step.block, *step.index, *step.undo, state)))
+            return state.Error("AustraByte cached undo inconsistent");
+        activeUndo.push_back(std::move(loaded));
+    }
 
     auto view = std::make_unique<CCoinsViewCache>(static_cast<CCoinsView*>(&activeCoins));
-    for (auto it = active.rbegin(); it != active.rend(); ++it) {
+    for (size_t i = active.size(); i-- > 0;) {
+        const auto& step = active[i];
         std::unique_ptr<CCoinsViewCache> restored;
-        if (!Disconnect(db, testFund, *it->block, *it->index, *view,
-                        *it->undo, false, restored, state))
+        if (!Disconnect(db, testFund, *step.block, *step.index, *view,
+                        activeUndo[i], false, restored, state))
             return false;
         if (!restored || !restored->Flush())
             return state.Error("AustraByte branch disconnect overlay failed");
