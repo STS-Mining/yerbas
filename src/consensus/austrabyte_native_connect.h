@@ -382,6 +382,111 @@ inline bool Disconnect(CEvoDB& db, const Coinbase::Script& testFund, const CBloc
     return true;
 }
 
+// Offline branch selection. Both lists are ordered from the same trusted
+// fork (exclusive) toward their tips (inclusive). Active undo records must
+// come from successful connections, not from an untrusted peer.
+struct BranchBlock {
+    const CBlock* block;
+    const CBlockIndex* index;
+    const BodyUndo* undo{nullptr};
+};
+
+struct PreparedBranch {
+    std::unique_ptr<CCoinsViewCache> coins;
+    std::vector<BodyUndo> undo;
+    arith_uint256 activeWork;
+    arith_uint256 candidateWork;
+    bool switched{false};
+};
+
+// Sum work from the validated common ancestor, never using caller-supplied
+// nChainWork. Equal-height or equal-work branches are not special cases.
+inline bool BranchWork(const CBlockIndex& fork, const std::vector<BranchBlock>& branch,
+                       int64_t now, arith_uint256& work, CValidationState& state)
+{
+    work = arith_uint256();
+    const CBlockIndex* parent = &fork;
+    for (const auto& step : branch) {
+        if (!step.block || !step.index || step.index->pprev != parent ||
+            !D::IndexShape(*step.index))
+            return state.Error("AustraByte branch is not contiguous");
+        if (!CheckHeader(*step.block, *step.index, now, state)) return false;
+        const auto proof = GetBlockProof(*step.index);
+        const arith_uint256 next = work + proof;
+        if (proof == 0 || next <= work)
+            return state.Error("AustraByte branch work overflow or invalid target");
+        work = next;
+        parent = step.index;
+    }
+    return true;
+}
+
+// Caller owns one EvoDB transaction across the entire operation. On failure
+// or abandonment, roll it back and discard the overlay. On success, flush
+// only the returned overlay, then commit as with Connect/Disconnect.
+// No durable cross-database atomicity or live chain manager is implied.
+inline bool PrepareBetterBranch(CEvoDB& db, const Coinbase::Script& testFund,
+                                const CBlockIndex& fork,
+                                const std::vector<BranchBlock>& active,
+                                const std::vector<BranchBlock>& candidate,
+                                CCoinsViewCache& activeCoins, int64_t now,
+                                PreparedBranch& result, CValidationState& state)
+{
+    result = {};
+    D::StoredState stored;
+    if (!D::IndexShape(fork) || !D::ReadState(db, fork, stored))
+        return state.Error("AustraByte branch fork unavailable");
+    arith_uint256 activeWork, candidateWork;
+    if (!BranchWork(fork, active, now, activeWork, state) ||
+        !BranchWork(fork, candidate, now, candidateWork, state))
+        return false;
+    const auto& activeTip = active.empty() ? fork : *active.back().index;
+    if (!D::ReadTip(db, activeTip, activeCoins, true, stored) ||
+        !D::AuditAncestry(db, activeTip))
+        return state.Error("AustraByte active branch unavailable");
+    if (candidateWork <= activeWork) {
+        // Header work alone does not establish body validity. Do not
+        // validate or activate an equal/lower-work candidate in this call.
+        result.activeWork = activeWork;
+        result.candidateWork = candidateWork;
+        return true;
+    }
+    for (const auto& step : active)
+        if (!step.undo) return state.Error("AustraByte active branch undo unavailable");
+
+    auto view = std::make_unique<CCoinsViewCache>(static_cast<CCoinsView*>(&activeCoins));
+    for (auto it = active.rbegin(); it != active.rend(); ++it) {
+        std::unique_ptr<CCoinsViewCache> restored;
+        if (!Disconnect(db, testFund, *it->block, *it->index, *view,
+                        *it->undo, false, restored, state))
+            return false;
+        if (!restored || !restored->Flush())
+            return state.Error("AustraByte branch disconnect overlay failed");
+    }
+    if (!D::ReadTip(db, fork, *view, true, stored))
+        return state.Error("AustraByte reconstructed fork unavailable");
+    std::vector<BodyUndo> undo;
+    undo.reserve(candidate.size());
+    for (const auto& step : candidate) {
+        ConnectedCandidate connected;
+        if (!Connect(db, testFund, *step.block, *step.index, *view,
+                     now, false, connected, state))
+            return false;
+        if (!connected.body.coins || !connected.body.coins->Flush())
+            return state.Error("AustraByte branch connection overlay failed");
+        undo.push_back(std::move(connected.body.undo));
+    }
+    if (!D::ReadTip(db, *candidate.back().index, *view, true, stored) ||
+        !D::AuditAncestry(db, *candidate.back().index))
+        return state.Error("AustraByte new branch state unavailable");
+    result.coins = std::move(view);
+    result.undo = std::move(undo);
+    result.activeWork = activeWork;
+    result.candidateWork = candidateWork;
+    result.switched = true;
+    return true;
+}
+
 } // namespace Development
 } // namespace AustrabyteConsensus
 #endif // AUSTRABYTE_NATIVE_CONNECT_H

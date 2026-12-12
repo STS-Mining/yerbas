@@ -1103,4 +1103,232 @@ BOOST_AUTO_TEST_CASE(body_undo_restores_spent_inputs)
     BOOST_CHECK(replay.coins->HaveCoin(finalOutput));
     std::cout << "AUSTRABYTE_BODY_UNDO_REPLAY=1" << std::endl;
 }
+BOOST_AUTO_TEST_CASE(best_work_branch_selection_and_rollback)
+{
+    // Offline fixture: only real GhostRider headers are accepted. The first
+    // three known proofs are replayed, and one extension is searched for.
+    GenesisFixture f;
+    f.Initialize();
+    auto first = f.FirstCandidate();
+    first.nNonce = 1094;
+    const auto firstHash = first.GetHash();
+    CBlockIndex firstIndex;
+    Index(firstIndex, first, firstHash, 1, &f.index);
+    auto second = BodyCandidate(f.params, firstIndex, {}, 0);
+    second.nBits = GetNextWorkRequired(&firstIndex, &second, f.params);
+    second.nNonce = 802;
+    const auto secondHash = second.GetHash();
+    CBlockIndex secondIndex;
+    Index(secondIndex, second, secondHash, 2, &firstIndex);
+    auto sibling = second;
+    CMutableTransaction siblingCb(*second.vtx[0]);
+    siblingCb.vin[0].scriptSig = CScript() << 2 << OP_1;
+    sibling.vtx[0] = MakeTransactionRef(siblingCb);
+    sibling.hashMerkleRoot = BlockMerkleRoot(sibling);
+    sibling.nBits = GetNextWorkRequired(&firstIndex, &sibling, f.params);
+    sibling.nNonce = 1657;
+    const auto siblingHash = sibling.GetHash();
+    CBlockIndex siblingIndex;
+    Index(siblingIndex, sibling, siblingHash, 2, &firstIndex);
+    BOOST_REQUIRE_EQUAL(siblingHash.GetHex(),
+        "668058a5aaf2be3d806ee265543ba9c605933c44d0e1b2f6f2c8f9b2fe0d90c7");
+
+    auto third = BodyCandidate(f.params, siblingIndex, {}, 0);
+    third.nBits = GetNextWorkRequired(&siblingIndex, &third, f.params);
+    bool found = false;
+    uint256 thirdProof;
+    for (uint32_t nonce = 0; nonce < 16384; ++nonce) {
+        third.nNonce = nonce;
+        thirdProof = third.ComputeHash();
+        if (CheckProofOfWork(thirdProof, third.nBits, f.params)) {
+            found = true;
+            break;
+        }
+    }
+    BOOST_REQUIRE_MESSAGE(found, "No offline branch extension in bounded search");
+    const auto thirdHash = third.GetHash();
+    CBlockIndex thirdIndex;
+    Index(thirdIndex, third, thirdHash, 3, &siblingIndex);
+    const int64_t now = third.GetBlockTime();
+
+    const COutPoint firstReward(first.vtx[0]->GetHash(), 0);
+    const COutPoint secondReward(second.vtx[0]->GetHash(), 0);
+    const COutPoint siblingReward(sibling.vtx[0]->GetHash(), 0);
+    const COutPoint thirdReward(third.vtx[0]->GetHash(), 0);
+    D::StoredState stored;
+    auto connect = [&](const CBlock& block, const CBlockIndex& index, X::BodyUndo& undo) {
+        auto txn = f.db.BeginTransaction();
+        X::ConnectedCandidate connected;
+        CValidationState state;
+        BOOST_REQUIRE(X::Connect(f.db, f.fund, block, index, f.coins,
+            now, false, connected, state));
+        BOOST_REQUIRE(connected.body.coins);
+        undo = connected.body.undo;
+        BOOST_REQUIRE(connected.body.coins->Flush());
+        txn->Commit();
+        BOOST_REQUIRE(f.db.CommitRootTransaction());
+    };
+    X::BodyUndo firstUndo, secondUndo;
+    connect(first, firstIndex, firstUndo);
+    connect(second, secondIndex, secondUndo);
+    BOOST_REQUIRE(D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+    const auto originalDigest = stored.digest;
+
+    // Deliberately misleading cached chainwork must not influence selection.
+    secondIndex.nChainWork = arith_uint256(999999999);
+    siblingIndex.nChainWork = arith_uint256(9999999999ULL);
+    thirdIndex.nChainWork = arith_uint256(0);
+    const std::vector<X::BranchBlock> active{{&second, &secondIndex, &secondUndo}};
+    const std::vector<X::BranchBlock> equal{{&sibling, &siblingIndex, nullptr}};
+    const std::vector<X::BranchBlock> longer{
+        {&sibling, &siblingIndex, nullptr}, {&third, &thirdIndex, nullptr}};
+
+    auto assertOriginal = [&]() {
+        BOOST_REQUIRE(D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+        BOOST_CHECK(stored.digest == originalDigest);
+        BOOST_CHECK(f.coins.GetBestBlock() == secondHash);
+        BOOST_CHECK(f.coins.HaveCoin(firstReward));
+        BOOST_CHECK(f.coins.HaveCoin(secondReward));
+        BOOST_CHECK(!f.coins.HaveCoin(siblingReward));
+        BOOST_CHECK(!f.coins.HaveCoin(thirdReward));
+        BOOST_CHECK(!f.db.Exists(D::StateKey(siblingHash)));
+        BOOST_CHECK(!f.db.Exists(D::StateKey(thirdHash)));
+        BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(siblingHash)));
+        BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(thirdHash)));
+    };
+
+    // Equal work and shorter chains leave the original tip in place.
+    for (const auto& proposed : {equal, std::vector<X::BranchBlock>{}}) {
+        auto txn = f.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        BOOST_REQUIRE(X::PrepareBetterBranch(f.db, f.fund, firstIndex, active,
+            proposed, f.coins, now, result, state));
+        BOOST_CHECK(!result.switched);
+        BOOST_CHECK(!result.coins);
+        BOOST_CHECK(result.undo.empty());
+        BOOST_CHECK(result.candidateWork <= result.activeWork);
+        if (!proposed.empty()) BOOST_CHECK(result.candidateWork == result.activeWork);
+        txn->Rollback();
+        assertOriginal();
+    }
+
+    // A non-contiguous path or incorrect difficulty is rejected.
+    auto wrongBits = third;
+    ++wrongBits.nBits;
+    const auto wrongHash = wrongBits.GetHash();
+    CBlockIndex wrongIndex;
+    Index(wrongIndex, wrongBits, wrongHash, 3, &siblingIndex);
+    const std::vector<X::BranchBlock> noncontiguous{{&third, &thirdIndex, nullptr}};
+    const std::vector<X::BranchBlock> badDifficulty{
+        {&sibling, &siblingIndex, nullptr}, {&wrongBits, &wrongIndex, nullptr}};
+    for (const auto& proposed : {noncontiguous, badDifficulty}) {
+        auto txn = f.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        BOOST_CHECK(!X::PrepareBetterBranch(f.db, f.fund, firstIndex, active,
+            proposed, f.coins, now, result, state));
+        BOOST_CHECK(!result.switched);
+        BOOST_CHECK(!result.coins);
+        txn->Rollback();
+        assertOriginal();
+    }
+
+    // A valid higher-work header chain with an altered third body must not
+    // activate. The sibling can be staged before that failure, so rollback
+    // must cover the entire attempted switch, not just the final block.
+    auto tampered = third;
+    CMutableTransaction badCb(*third.vtx[0]);
+    --badCb.vout[0].nValue;
+    tampered.vtx[0] = MakeTransactionRef(badCb);
+    BOOST_REQUIRE(tampered.GetHash() == thirdHash);
+    const std::vector<X::BranchBlock> badBody{
+        {&sibling, &siblingIndex, nullptr}, {&tampered, &thirdIndex, nullptr}};
+    {
+        auto txn = f.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        BOOST_CHECK(!X::PrepareBetterBranch(f.db, f.fund, firstIndex, active,
+            badBody, f.coins, now, result, state));
+        BOOST_CHECK(!result.switched);
+        BOOST_CHECK(!result.coins);
+        BOOST_CHECK(f.coins.GetBestBlock() == secondHash);
+        BOOST_CHECK(f.coins.HaveCoin(secondReward));
+        BOOST_CHECK(!f.coins.HaveCoin(siblingReward));
+        txn->Rollback();
+        assertOriginal();
+    }
+
+    // A successful preparation can also be abandoned without publishing it.
+    {
+        auto txn = f.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        BOOST_REQUIRE(X::PrepareBetterBranch(f.db, f.fund, firstIndex, active,
+            longer, f.coins, now, result, state));
+        BOOST_REQUIRE(result.switched);
+        BOOST_REQUIRE(result.coins);
+        BOOST_CHECK(result.candidateWork > result.activeWork);
+        BOOST_CHECK(result.coins->GetBestBlock() == thirdHash);
+        BOOST_CHECK(f.coins.GetBestBlock() == secondHash);
+        txn->Rollback();
+        assertOriginal();
+    }
+
+    // Commit only the fully validated higher-work branch.
+    std::vector<X::BodyUndo> newUndo;
+    {
+        auto txn = f.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(X::PrepareBetterBranch(f.db, f.fund, firstIndex, active,
+            longer, f.coins, now, result, state), state.GetRejectReason());
+        BOOST_REQUIRE(result.switched);
+        BOOST_REQUIRE(result.coins);
+        BOOST_REQUIRE_EQUAL(result.undo.size(), 2U);
+        BOOST_CHECK(result.activeWork == GetBlockProof(secondIndex));
+        const arith_uint256 expectedWork = GetBlockProof(siblingIndex) + GetBlockProof(thirdIndex);
+        BOOST_CHECK(result.candidateWork == expectedWork);
+        BOOST_CHECK(result.coins->HaveCoin(firstReward));
+        BOOST_CHECK(result.coins->HaveCoin(siblingReward));
+        BOOST_CHECK(result.coins->HaveCoin(thirdReward));
+        BOOST_CHECK(!result.coins->HaveCoin(secondReward));
+        newUndo = std::move(result.undo);
+        BOOST_REQUIRE(result.coins->Flush());
+        txn->Commit();
+        BOOST_REQUIRE(f.db.CommitRootTransaction());
+    }
+    BOOST_REQUIRE(D::ReadTip(f.db, thirdIndex, f.coins, true, stored));
+    BOOST_REQUIRE(D::AuditAncestry(f.db, thirdIndex));
+    BOOST_CHECK_EQUAL(stored.reward.record.height, 3);
+    const auto newDigest = stored.digest;
+    BOOST_CHECK(f.coins.HaveCoin(firstReward));
+    BOOST_CHECK(f.coins.HaveCoin(siblingReward));
+    BOOST_CHECK(f.coins.HaveCoin(thirdReward));
+    BOOST_CHECK(!f.coins.HaveCoin(secondReward));
+    BOOST_REQUIRE(D::ReadState(f.db, secondIndex, stored));
+    BOOST_CHECK(stored.digest == originalDigest);
+
+    // Do not revert to a lower-work branch, even when its cached score
+    // claims to be larger and its historical records remain available.
+    const std::vector<X::BranchBlock> current{
+        {&sibling, &siblingIndex, &newUndo[0]}, {&third, &thirdIndex, &newUndo[1]}};
+    {
+        auto txn = f.db.BeginTransaction();
+        X::PreparedBranch result;
+        CValidationState state;
+        BOOST_REQUIRE(X::PrepareBetterBranch(f.db, f.fund, firstIndex, current,
+            active, f.coins, now, result, state));
+        BOOST_CHECK(!result.switched);
+        BOOST_CHECK(!result.coins);
+        BOOST_CHECK(result.activeWork > result.candidateWork);
+        txn->Rollback();
+    }
+    BOOST_REQUIRE(D::ReadTip(f.db, thirdIndex, f.coins, true, stored));
+    BOOST_CHECK(stored.digest == newDigest);
+    std::cout << "AUSTRABYTE_BRANCH_EXTENSION_NONCE=" << third.nNonce << std::endl;
+    std::cout << "AUSTRABYTE_BRANCH_EXTENSION_HASH=" << thirdHash.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_BRANCH_EXTENSION_GHOSTRIDER=" << thirdProof.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_BEST_WORK_BRANCH=1" << std::endl;
+}
 BOOST_AUTO_TEST_SUITE_END()
