@@ -659,12 +659,18 @@ def mempool_test():
         arg = "-datadir=" + str(node)
         call(DAEMON, arg, "-init")
 
-        def pool(tip):
+        def pool(tip, persistent=True, found=None):
             info = json.loads(call(CLI, arg, "getmempoolinfo").stdout)
             assert info["bestblockhash"] == tip
             assert info["size"] == info["bytes"] == info["total_fee_atoms"] == 0
-            assert not info["relay_enabled"] and not info["persistent"]
+            assert not info["relay_enabled"] and info["persistent"] == persistent
+            assert info["startup_restore"]["restored"] == 0
+            assert info["startup_restore"]["confirmed"] == 0
+            assert info["startup_restore"]["rejected"] == 0
+            if found is not None:
+                assert info["startup_restore"]["snapshot_found"] == found
             assert json.loads(call(CLI, arg, "getrawmempool").stdout) == []
+            return info
 
         def spend(txid):
             # Version 2 normal tx, one input/output, no unlocking script
@@ -674,7 +680,7 @@ def mempool_test():
                     b"\x01\x51" + struct.pack("<I", 0))
 
         with running_node(arg):
-            pool(GENESIS)
+            pool(GENESIS, found=False)
             call(CLI, arg, "sendrawtransaction", "invalid", ok=False)
             call(CLI, arg, "sendrawtransaction", FIRST[81:].hex(), ok=False)
             missing = spend(b"\xaa" * 32)
@@ -689,8 +695,43 @@ def mempool_test():
             pool(FIRST_ID)
             assert call(CLI, arg, "getbestblockhash").stdout.strip() == FIRST_ID
         with running_node(arg):
-            pool(FIRST_ID)
+            assert not pool(FIRST_ID, found=True)["startup_restore"]["stale_tip"]
+        # An explicit opt-out does not overwrite the saved snapshot.
+        with running_node(arg, "-nopersistmempool"):
+            pool(FIRST_ID, persistent=False, found=False)
+            second = child(FIRST, b"\x52\x00", 802)
+            call(CLI, arg, "submitblock", second.hex())
+            pool(SECOND_ID, persistent=False, found=False)
+        with running_node(arg):
+            assert pool(SECOND_ID, found=True)["startup_restore"]["stale_tip"]
+        with running_node(arg):
+            assert not pool(SECOND_ID, found=True)["startup_restore"]["stale_tip"]
+        # Abrupt process termination, with the persisted empty snapshot
+        # already acknowledged. Restart must recover the selected tip and
+        # clear the stale Unix socket without requiring a graceful stop.
+        proc = subprocess.Popen([str(DAEMON), arg], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if proc.poll() is not None:
+                    raise AssertionError(proc.communicate())
+                check = subprocess.run([str(CLI), arg, "getmempoolinfo"],
+                                       capture_output=True, text=True, timeout=5)
+                if check.returncode == 0:
+                    assert json.loads(check.stdout)["startup_restore"]["snapshot_found"]
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError("Persistent pool restart did not become ready")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+        with running_node(arg):
+            assert not pool(SECOND_ID, found=True)["startup_restore"]["stale_tip"]
     print("AUSTRABYTE_LOCAL_MEMPOOL_RPC=1")
+    print("AUSTRABYTE_PERSISTENT_MEMPOOL_RUNTIME=1")
 
 
 def transaction_relay_test():

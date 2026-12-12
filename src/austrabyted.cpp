@@ -331,7 +331,8 @@ std::set<uint256> ConfirmedTransactions(const X::OpenedChainstate& opened)
     return ids;
 }
 
-UniValue MempoolInfo(const X::DevelopmentMempool& pool, bool relay)
+UniValue MempoolInfo(const X::DevelopmentMempool& pool, bool relay, bool persist,
+                     const X::MempoolRestore& restored)
 {
     UniValue result(UniValue::VOBJ);
     result.push_back(Pair("size", static_cast<uint64_t>(pool.Entries().size())));
@@ -340,8 +341,15 @@ UniValue MempoolInfo(const X::DevelopmentMempool& pool, bool relay)
     result.push_back(Pair("bestblockhash", pool.Tip().GetHex()));
     result.push_back(Pair("max_transactions", static_cast<uint64_t>(X::DEVELOPMENT_MEMPOOL_MAX_TXS)));
     result.push_back(Pair("max_bytes", static_cast<uint64_t>(X::DEVELOPMENT_MEMPOOL_MAX_BYTES)));
-    result.push_back(Pair("persistent", false));
+    result.push_back(Pair("persistent", persist));
     result.push_back(Pair("relay_enabled", relay));
+    UniValue startup(UniValue::VOBJ);
+    startup.push_back(Pair("snapshot_found", restored.found));
+    startup.push_back(Pair("stale_tip", restored.staleTip));
+    startup.push_back(Pair("restored", static_cast<uint64_t>(restored.restored)));
+    startup.push_back(Pair("confirmed", static_cast<uint64_t>(restored.confirmed)));
+    startup.push_back(Pair("rejected", static_cast<uint64_t>(restored.rejected)));
+    result.push_back(Pair("startup_restore", startup));
     return result;
 }
 
@@ -751,26 +759,54 @@ struct PeerStatus {
 
 void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
            X::OpenedChainstate& opened, int listenPort, std::vector<int> syncPorts, bool persistent,
-           bool discovery, bool relay)
+           bool discovery, bool relay, bool persistMempool)
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
     X::DevelopmentMempool mempool;
     const auto mempoolParams = X::Parameters(fund);
-    auto revalidateMempool = [&]() {
-        CValidationState state;
-        // An unexpected internal failure after a committed chain change
-        // must stop service rather than expose a stale pool.
+    X::MempoolRestore restored;
+    auto publishMempool = [&](X::DevelopmentMempool candidate) {
+        // Never acknowledge or advertise a changed persistent pool until
+        // its local record is written. A failed/uncertain write stops the
+        // process so the next startup can independently revalidate it.
         try {
-            if (!mempool.Revalidate(mempoolParams, opened.history.back()->index,
-                *opened.coins, ConfirmedTransactions(opened), state))
-                throw std::runtime_error("Development mempool revalidation failed: " + state.GetRejectReason());
+            if (persistMempool && !X::SaveMempool(db, candidate))
+                throw std::runtime_error("Development mempool persistence failed");
+            mempool = std::move(candidate);
         } catch (...) {
             stopping = 1;
             throw;
         }
     };
-    revalidateMempool();
+    auto revalidateMempool = [&]() {
+        CValidationState state;
+        // An unexpected internal failure after a committed chain change
+        // must stop service rather than expose a stale pool.
+        try {
+            auto candidate = mempool;
+            if (!candidate.Revalidate(mempoolParams, opened.history.back()->index,
+                *opened.coins, ConfirmedTransactions(opened), state))
+                throw std::runtime_error("Development mempool revalidation failed: " + state.GetRejectReason());
+            publishMempool(std::move(candidate));
+        } catch (...) {
+            stopping = 1;
+            throw;
+        }
+    };
+    if (persistMempool) {
+        X::DevelopmentMempool candidate;
+        CValidationState state;
+        if (!X::LoadMempool(db, mempoolParams, opened.history.back()->index,
+            *opened.coins, ConfirmedTransactions(opened), candidate, restored, state))
+            throw std::runtime_error("Development mempool restore failed: " + state.GetRejectReason());
+        // Normalize a stale snapshot to the recovered committed chain.
+        // The listener has not started, and a corrupt record is preserved.
+        publishMempool(std::move(candidate));
+    } else {
+        // Explicit opt-out ignores, but does not overwrite, the saved key.
+        revalidateMempool();
+    }
     PeerStatus peers;
     peers.persistent = persistent;
     peers.discovery = discovery;
@@ -850,9 +886,11 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                         const auto txs = DecodePeerTransactions(packet, opened, hello.instance);
                         X::RelayImport counts;
                         CValidationState state;
-                        if (!mempool.Import(mempoolParams, opened.history.back()->index,
+                        auto candidate = mempool;
+                        if (!candidate.Import(mempoolParams, opened.history.back()->index,
                             *opened.coins, ConfirmedTransactions(opened), txs, counts, state))
                             throw std::runtime_error("Development relay import failed: " + state.GetRejectReason());
+                        if (counts.accepted) publishMempool(std::move(candidate));
                         peer.relayReceived += txs.size();
                         peer.relayAccepted += counts.accepted;
                         peer.relayKnown += counts.known;
@@ -900,7 +938,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 const auto command = L::ReadLine(client.Get(), L::MAX_REQUEST);
                 const auto prior = opened.history.back()->hash;
                 if (command == "getmempoolinfo") {
-                    response.push_back(Pair("result", MempoolInfo(mempool, relay)));
+                    response.push_back(Pair("result", MempoolInfo(mempool, relay, persistMempool, restored)));
                 } else if (command == "getrawmempool") {
                     UniValue ids(UniValue::VARR);
                     for (const auto& entry : mempool.Entries())
@@ -909,9 +947,11 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 } else if (command.compare(0, 19, "sendrawtransaction ") == 0) {
                     const auto tx = X::DecodePendingTransaction(command.substr(19));
                     CValidationState state;
-                    if (!mempool.Admit(mempoolParams, opened.history.back()->index,
+                    auto candidate = mempool;
+                    if (!candidate.Admit(mempoolParams, opened.history.back()->index,
                         *opened.coins, ConfirmedTransactions(opened), tx, state))
                         throw std::runtime_error("Development transaction rejected: " + state.GetRejectReason());
+                    publishMempool(std::move(candidate));
                     if (relay) refreshSnapshot();
                     response.push_back(Pair("result", tx->GetHash().GetHex()));
                 } else if (command == "getpeerinfo") {
@@ -978,7 +1018,8 @@ int main(int argc, char* argv[])
                   << "-peerport=PORT automatically pulls verified missing blocks from a 127.0.0.1 peer (repeat up to 4).\n"
                   << "-persistpeers opts in to saving/loading the peer list and local addpeer/removepeer commands.\n"
                   << "-discoverpeers opts in to sharing checked local ports and listing unverified peer hints.\n"
-                  << "-relaytx opts in to bounded same-tip transaction pulls and read-only pending export.\n";
+                  << "-relaytx opts in to bounded same-tip transaction pulls and read-only pending export.\n"
+                  << "-nopersistmempool ignores the saved pending pool for this run, without modifying it.\n";
         return 0;
     }
     try {
@@ -986,7 +1027,7 @@ int main(int argc, char* argv[])
         std::string mode;
         int listenPort = -1;
         std::vector<int> syncPorts;
-        bool persistent = false, discovery = false, relay = false;
+        bool persistent = false, discovery = false, relay = false, persistMempool = true;
         for (int i = 1; i < argc; ++i) {
             const std::string arg(argv[i]);
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
@@ -1001,6 +1042,8 @@ int main(int argc, char* argv[])
                 discovery = true;
             else if (arg == "-relaytx" && !relay)
                 relay = true;
+            else if (arg == "-nopersistmempool" && persistMempool)
+                persistMempool = false;
             else if (arg.compare(0, 10, "-peerport=") == 0) {
                 const int port = P::ParsePort(arg.substr(10), false);
                 if (syncPorts.size() >= P::MAX_PEERS ||
@@ -1009,7 +1052,7 @@ int main(int argc, char* argv[])
                 syncPorts.push_back(port);
             } else throw std::runtime_error("Unsupported or duplicate development option: " + arg);
         }
-        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent || discovery || relay))
+        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent || discovery || relay || !persistMempool))
             throw std::runtime_error("Peer options require foreground development operation");
         if (std::find(syncPorts.begin(), syncPorts.end(), listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
@@ -1054,7 +1097,7 @@ int main(int argc, char* argv[])
         if (mode == "-init" || mode == "-check") {
             std::cout << Info(opened).write(2) << std::endl;
         } else {
-            Serve(root, db, fund, opened, listenPort, syncPorts, persistent, discovery, relay);
+            Serve(root, db, fund, opened, listenPort, syncPorts, persistent, discovery, relay, persistMempool);
         }
         return 0;
     } catch (const std::exception& e) {

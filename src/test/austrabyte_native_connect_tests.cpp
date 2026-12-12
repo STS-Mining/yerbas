@@ -2697,4 +2697,194 @@ BOOST_AUTO_TEST_CASE(development_mempool_relay_import)
     BOOST_CHECK(source.ExportTransactions() == exported);
     std::cout << "AUSTRABYTE_MEMPOOL_RELAY_IMPORT=1" << std::endl;
 }
+BOOST_AUTO_TEST_CASE(development_mempool_disk_restore)
+{
+    // Real disposable LevelDB stores; synthetic body-only funding and
+    // fixture tip metadata never become an accepted daemon chain.
+    struct TempDir {
+        const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-pool-%%%%%%%%-%%%%%%%%")};
+        TempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+        ~TempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+    } temp;
+    const auto path = temp.path / "evo";
+    BodyFixture f;
+    CKey key;
+    key.MakeNewKey(true);
+    const auto lock = GetScriptForRawPubKey(key.GetPubKey());
+    const COutPoint original(uint256S("fd01"), 0), independentInput(uint256S("fd02"), 0);
+    f.coins.AddCoin(original, Coin(CTxOut(100, lock), 1, true), false);
+    f.coins.AddCoin(independentInput, Coin(CTxOut(50, CScript() << OP_TRUE), 20, false), false);
+    auto first = Spend(original, 90);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(key.Sign(SignatureHash(lock, CTransaction(first), 0,
+        SIGHASH_ALL, 100, SIGVERSION_BASE), sig));
+    sig.push_back(SIGHASH_ALL);
+    first.vin[0].scriptSig = CScript() << sig;
+    const auto child = Spend(COutPoint(first.GetHash(), 0), 83);
+    const auto independent = Spend(independentInput, 48);
+    std::set<uint256> confirmed;
+    std::vector<std::string> snapshot;
+    D::DiskEnvelope record;
+    auto bind = [&](CEvoDB& db, const uint256& hash) {
+        BOOST_REQUIRE(db.GetRawDB().Write(D::TipKey(), hash, true));
+    };
+
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        bind(db, f.parentHash);
+        X::DevelopmentMempool pool;
+        X::MempoolRestore restored;
+        CValidationState missing;
+        BOOST_REQUIRE(X::LoadMempool(db, f.params, f.parent, f.coins,
+            confirmed, pool, restored, missing));
+        BOOST_CHECK(!restored.found);
+        BOOST_CHECK(pool.Entries().empty());
+        for (const auto& tx : {first, child, independent}) {
+            CValidationState state;
+            BOOST_REQUIRE(pool.Admit(f.params, f.parent, f.coins, confirmed,
+                MakeTransactionRef(tx), state));
+        }
+        snapshot = pool.ExportTransactions();
+        BOOST_REQUIRE(X::SaveMempool(db, pool));
+        BOOST_REQUIRE(db.GetRawDB().Read(X::MempoolKey(), record));
+        X::SavedMempool decoded;
+        BOOST_REQUIRE(X::DecodeMempoolRecord(record, decoded));
+        BOOST_CHECK(decoded.tip == f.parentHash);
+        BOOST_CHECK(decoded.transactions == snapshot);
+        BOOST_CHECK_EQUAL(pool.Fees(), 19);
+        BOOST_CHECK(f.coins.HaveCoin(original));
+        BOOST_CHECK(!f.coins.HaveCoin(COutPoint(first.GetHash(), 0)));
+        // No saving while the consensus database has staged writes.
+        auto txn = db.BeginTransaction();
+        db.Write(D::TipKey(), uint256S("fd03"));
+        BOOST_CHECK(!X::SaveMempool(db, pool));
+        txn->Rollback();
+    }
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        X::DevelopmentMempool pool;
+        X::MempoolRestore restored;
+        CValidationState clean;
+        BOOST_REQUIRE(X::LoadMempool(db, f.params, f.parent, f.coins,
+            confirmed, pool, restored, clean));
+        BOOST_CHECK(restored.found);
+        BOOST_CHECK(!restored.staleTip);
+        BOOST_CHECK_EQUAL(restored.restored, 3U);
+        BOOST_CHECK_EQUAL(restored.confirmed, 0U);
+        BOOST_CHECK_EQUAL(restored.rejected, 0U);
+        BOOST_CHECK(pool.ExportTransactions() == snapshot);
+        BOOST_CHECK_EQUAL(pool.Fees(), 19);
+        auto corrupt = record;
+        corrupt.digest.SetNull();
+        BOOST_REQUIRE(db.GetRawDB().Write(X::MempoolKey(), corrupt, true));
+        CValidationState badChecksum;
+        BOOST_CHECK(!X::LoadMempool(db, f.params, f.parent, f.coins,
+            confirmed, pool, restored, badChecksum));
+        BOOST_CHECK(pool.ExportTransactions() == snapshot);
+        D::DiskEnvelope unchanged;
+        BOOST_REQUIRE(db.GetRawDB().Read(X::MempoolKey(), unchanged));
+        BOOST_CHECK(unchanged.digest.IsNull());
+        corrupt = record;
+        corrupt.payload.push_back(0);
+        corrupt.digest = ::Hash(corrupt.payload.begin(), corrupt.payload.end());
+        BOOST_REQUIRE(db.GetRawDB().Write(X::MempoolKey(), corrupt, true));
+        CValidationState trailing;
+        BOOST_CHECK(!X::LoadMempool(db, f.params, f.parent, f.coins,
+            confirmed, pool, restored, trailing));
+        BOOST_CHECK(pool.ExportTransactions() == snapshot);
+        corrupt = record;
+        corrupt.payload[0] = 2;
+        corrupt.digest = ::Hash(corrupt.payload.begin(), corrupt.payload.end());
+        BOOST_REQUIRE(db.GetRawDB().Write(X::MempoolKey(), corrupt, true));
+        CValidationState version;
+        BOOST_CHECK(!X::LoadMempool(db, f.params, f.parent, f.coins,
+            confirmed, pool, restored, version));
+        BOOST_REQUIRE(db.GetRawDB().Write(X::MempoolKey(), record, true));
+    }
+
+    // Simulate a committed tip change before its mempool snapshot was
+    // updated. The original transaction is confirmed, but its pending
+    // child and independent transaction remain valid.
+    const auto mined = BodyCandidate(f.params, f.parent, {first}, 10);
+    const auto minedHash = mined.GetHash();
+    CBlockIndex minedIndex;
+    Index(minedIndex, mined, minedHash, 51, &f.parent);
+    X::PreparedBody body;
+    CValidationState validBlock;
+    BOOST_REQUIRE(f.Prepare(mined, body, validBlock));
+    confirmed.insert(first.GetHash());
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        bind(db, minedHash);
+        X::DevelopmentMempool pool;
+        X::MempoolRestore restored;
+        CValidationState stale;
+        BOOST_REQUIRE(X::LoadMempool(db, f.params, minedIndex, *body.coins,
+            confirmed, pool, restored, stale));
+        BOOST_CHECK(restored.found);
+        BOOST_CHECK(restored.staleTip);
+        BOOST_CHECK_EQUAL(restored.restored, 2U);
+        BOOST_CHECK_EQUAL(restored.confirmed, 1U);
+        BOOST_CHECK_EQUAL(restored.rejected, 0U);
+        BOOST_REQUIRE_EQUAL(pool.Entries().size(), 2U);
+        BOOST_CHECK(pool.Entries()[0].tx->GetHash() == child.GetHash());
+        BOOST_CHECK_EQUAL(pool.Fees(), 9);
+        BOOST_REQUIRE(X::SaveMempool(db, pool));
+    }
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        X::DevelopmentMempool pool;
+        X::MempoolRestore restored;
+        CValidationState current;
+        BOOST_REQUIRE(X::LoadMempool(db, f.params, minedIndex, *body.coins,
+            confirmed, pool, restored, current));
+        BOOST_CHECK(!restored.staleTip);
+        BOOST_CHECK_EQUAL(restored.restored, 2U);
+        BOOST_CHECK_EQUAL(pool.Fees(), 9);
+        // A conflicting reorg removes the child's now-missing input.
+        // The independent spend survives; no disconnected tx resurrection.
+        CCoinsViewCache alternate(static_cast<CCoinsView*>(&f.coins));
+        BOOST_REQUIRE(alternate.SpendCoin(original));
+        const auto alternateHash = uint256S("fd04");
+        alternate.SetBestBlock(alternateHash);
+        CBlockIndex alternateIndex = minedIndex;
+        alternateIndex.phashBlock = &alternateHash;
+        bind(db, alternateHash);
+        confirmed.clear();
+        CValidationState reorg;
+        BOOST_REQUIRE(X::LoadMempool(db, f.params, alternateIndex, alternate,
+            confirmed, pool, restored, reorg));
+        BOOST_CHECK(restored.staleTip);
+        BOOST_CHECK_EQUAL(restored.restored, 1U);
+        BOOST_CHECK_EQUAL(restored.rejected, 1U);
+        BOOST_REQUIRE_EQUAL(pool.Entries().size(), 1U);
+        BOOST_CHECK(pool.Entries()[0].tx->GetHash() == independent.GetHash());
+        BOOST_CHECK_EQUAL(pool.Fees(), 2);
+        BOOST_REQUIRE(X::SaveMempool(db, pool));
+        // Old confirmed coins were not changed by disk restoration.
+        BOOST_CHECK(f.coins.HaveCoin(original));
+        BOOST_CHECK(alternate.HaveCoin(independentInput));
+        BOOST_CHECK(!alternate.HaveCoin(COutPoint(independent.GetHash(), 0)));
+    }
+    // A snapshot with a once-mature input must not survive a shorter
+    // branch where that input becomes immature again.
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        BodyFixture shorter(49);
+        shorter.coins.AddCoin(original, Coin(CTxOut(100, lock), 1, true), false);
+        shorter.coins.AddCoin(independentInput, Coin(CTxOut(50, CScript() << OP_TRUE), 20, false), false);
+        bind(db, shorter.parentHash);
+        BOOST_REQUIRE(db.GetRawDB().Write(X::MempoolKey(), record, true));
+        X::DevelopmentMempool pool;
+        X::MempoolRestore restored;
+        CValidationState state;
+        BOOST_REQUIRE(X::LoadMempool(db, shorter.params, shorter.parent, shorter.coins,
+            confirmed, pool, restored, state));
+        BOOST_CHECK_EQUAL(restored.restored, 1U);
+        BOOST_CHECK_EQUAL(restored.rejected, 2U);
+        BOOST_CHECK_EQUAL(pool.Fees(), 2);
+        BOOST_CHECK(shorter.coins.HaveCoin(original));
+    }
+    std::cout << "AUSTRABYTE_MEMPOOL_DISK_RESTORE=1" << std::endl;
+}
 BOOST_AUTO_TEST_SUITE_END()

@@ -285,6 +285,158 @@ public:
     }
 };
 
+// The persistent pool is local, non-consensus metadata. Save only
+// canonical transaction bytes in insertion/dependency order and the
+// snapshot's tip. Fees, admission flags and coin views are never trusted
+// or persisted. The source tip may be historical after an interrupted
+// chain update; every restored entry is rechecked against current coins.
+inline const std::string& MempoolKey()
+{
+    static const std::string key("abyte_development_mempool_v1");
+    return key;
+}
+
+constexpr size_t MEMPOOL_RECORD_MAX = 2 * DEVELOPMENT_MEMPOOL_MAX_BYTES +
+    9 * DEVELOPMENT_MEMPOOL_MAX_TXS + 64;
+
+struct SavedMempool {
+    uint256 tip;
+    std::vector<std::string> transactions;
+};
+
+inline bool EncodeMempoolRecord(const SavedMempool& saved, D::DiskEnvelope& encoded)
+{
+    encoded = {};
+    if (saved.tip.IsNull()) return false;
+    try {
+        DecodeRelayTransactions(saved.transactions);
+        CDataStream stream(SER_DISK, CLIENT_VERSION);
+        const uint8_t version = 1;
+        stream << version << saved.tip << saved.transactions;
+        if (stream.size() > MEMPOOL_RECORD_MAX) return false;
+        encoded.payload.assign(stream.begin(), stream.end());
+        encoded.digest = ::Hash(encoded.payload.begin(), encoded.payload.end());
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+inline bool DecodeMempoolRecord(const D::DiskEnvelope& encoded, SavedMempool& saved)
+{
+    saved = {};
+    if (encoded.payload.empty() || encoded.payload.size() > MEMPOOL_RECORD_MAX ||
+        encoded.digest.IsNull() ||
+        ::Hash(encoded.payload.begin(), encoded.payload.end()) != encoded.digest)
+        return false;
+    try {
+        CDataStream stream(encoded.payload, SER_DISK, CLIENT_VERSION);
+        uint8_t version;
+        SavedMempool candidate;
+        stream >> version >> candidate.tip;
+        if (version != 1 || candidate.tip.IsNull()) return false;
+        const auto count = ReadCompactSize(stream);
+        if (count > DEVELOPMENT_MEMPOOL_MAX_TXS) return false;
+        size_t total = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const auto size = ReadCompactSize(stream);
+            if (!size || size % 2 || size > 2 * DEVELOPMENT_MEMPOOL_MAX_TX_BYTES ||
+                size > 2 * DEVELOPMENT_MEMPOOL_MAX_BYTES - total || size > stream.size())
+                return false;
+            std::string hex(size, '\0');
+            stream.read(&hex[0], size);
+            total += size;
+            candidate.transactions.push_back(std::move(hex));
+        }
+        D::DiskEnvelope canonical;
+        if (!stream.empty() || !EncodeMempoolRecord(candidate, canonical) ||
+            canonical.payload != encoded.payload || canonical.digest != encoded.digest)
+            return false;
+        saved = std::move(candidate);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+
+inline bool CommittedMempoolContext(CEvoDB& db, const uint256& tip)
+{
+    uint256 committed;
+    return !tip.IsNull() && db.GetCurTransaction().IsClean() &&
+        db.GetMemoryUsage() == 0 && db.GetRawDB().Read(D::TipKey(), committed) &&
+        committed == tip;
+}
+
+// Single synchronous metadata write. Only call after the authoritative
+// chain and coin store have completed their update. An interrupted
+// publication can leave an older snapshot; restoration never assumes
+// the snapshot tip is the active tip.
+inline bool SaveMempool(CEvoDB& db, const DevelopmentMempool& pool)
+{
+    if (!CommittedMempoolContext(db, pool.Tip())) return false;
+    D::DiskEnvelope encoded;
+    if (!EncodeMempoolRecord({pool.Tip(), pool.ExportTransactions()}, encoded))
+        return false;
+    return db.GetRawDB().Write(MempoolKey(), encoded, true);
+}
+
+struct MempoolRestore {
+    bool found{false};
+    bool staleTip{false};
+    size_t restored{0};
+    size_t confirmed{0};
+    size_t rejected{0};
+};
+
+// Read the exact raw record, including envelope framing. Unlike the
+// generic typed DB read, reject trailing bytes and bound the envelope
+// payload before decoding. Corruption fails closed, without overwriting
+// the saved record or changing the caller's current pool.
+inline bool LoadMempool(CEvoDB& db, const Consensus::Params& params, CBlockIndex& parent,
+                        CCoinsView& chain, const std::set<uint256>& confirmed,
+                        DevelopmentMempool& out, MempoolRestore& report,
+                        CValidationState& state)
+{
+    report = {};
+    if (!D::IndexShape(parent) || !CommittedMempoolContext(db, parent.GetBlockHash()))
+        return state.Error("AustraByte mempool requires committed active chain");
+    DevelopmentMempool candidate;
+    if (!candidate.Revalidate(params, parent, chain, confirmed, state)) return false;
+    MempoolRestore counts;
+    if (db.GetRawDB().Exists(MempoolKey())) {
+        CDataStream raw(SER_DISK, CLIENT_VERSION);
+        D::DiskEnvelope encoded;
+        SavedMempool saved;
+        try {
+            if (!db.GetRawDB().ReadDataStream(MempoolKey(), raw) ||
+                raw.size() > MEMPOOL_RECORD_MAX + 41)
+                return state.Error("AustraByte saved mempool record unreadable or oversized");
+            const auto size = ReadCompactSize(raw);
+            if (!size || size > MEMPOOL_RECORD_MAX || raw.size() != size + 32)
+                return state.Error("AustraByte saved mempool envelope invalid");
+            encoded.payload.resize(size);
+            raw.read(reinterpret_cast<char*>(encoded.payload.data()), size);
+            raw >> encoded.digest;
+            if (!raw.empty() || !DecodeMempoolRecord(encoded, saved))
+                return state.Error("AustraByte saved mempool checksum or format invalid");
+        } catch (const std::exception&) {
+            return state.Error("AustraByte saved mempool record malformed");
+        }
+        counts.found = true;
+        counts.staleTip = saved.tip != parent.GetBlockHash();
+        RelayImport imported;
+        const auto decoded = DecodeRelayTransactions(saved.transactions);
+        if (!candidate.Import(params, parent, chain, confirmed, decoded, imported, state))
+            return false;
+        counts.restored = imported.accepted;
+        counts.confirmed = imported.known;
+        counts.rejected = imported.rejected;
+    }
+    out = std::move(candidate);
+    report = counts;
+    return true;
+}
+
 } // namespace Development
 } // namespace AustrabyteConsensus
 #endif // AUSTRABYTE_NATIVE_MEMPOOL_H

@@ -440,3 +440,45 @@ This is a bounded local polling relay, not inventory-based public
 gossip, transaction storage, wallet signing or production P2P.
 Networking stays loopback-only and all agreed consensus parameters and
 the public runtime guard are unchanged.
+
+
+## Persistent development mempool
+
+The standalone daemon now saves pending transactions by default under a
+versioned local EvoDB key. The record contains only a source tip and
+canonical transaction encodings in dependency order, protected by a
+checksum. Resource budgets, version, exact framing and unique IDs are
+checked before import. Fees, signatures' validation status and confirmed
+coin state are not restored from metadata. Startup waits for committed
+chainstate recovery and independently rechecks every saved transaction
+at the current tip, discarding confirmed or invalid entries and updating
+the saved snapshot. The checksum detects corruption; it is not an
+authentication mechanism.
+
+Local and peer admission stage changes in a copied pool and synchronously
+save them before publishing them in memory or acknowledging acceptance.
+Following a committed chain update the pool is revalidated and saved
+before further service; a persistence failure stops the serving loop.
+No consensus record or confirmed UTXO is written by the mempool save.
+A crash between the chain and pool updates may leave a stale pool record,
+which is deliberately revalidated on startup. We do not claim atomicity
+across separate chainstate stores or guarantee storage-device durability.
+
+getmempoolinfo reports persistence and startup_restore counters (record
+found, stale tip, restored, already confirmed and rejected). Corrupt saved
+records fail startup without silently erasing the data. The explicit
+-nopersistmempool option runs with a fresh volatile pool and does not
+read, write or delete the saved key. On a later normal startup, still
+valid older saved transactions can reappear; this option is not a
+permanent discard command. It is accepted only for foreground operation.
+-init and -check retain their chainstate-only behavior.
+
+Native tests reopen a real disposable LevelDB with signed synthetic
+mature transactions, verify dependencies, fees and rejection of bad
+checksums, versions and trailing data, and test restoration against
+changed confirmation, conflict and maturity contexts. Process tests
+exercise empty snapshots, normal restarts, an opt-out chain advance,
+stale-tip normalization and abrupt termination followed by recovery.
+A populated daemon pool surviving restart still requires a longer
+verified development chain fixture. Wallet, mining and public networking
+remain disabled; consensus parameters are unchanged.
