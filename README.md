@@ -10,6 +10,8 @@ The runtime still uses Yerbas names, network settings and consensus rules. Build
 
 See the [project identity and decisions](doc/project-identity.md) for the confirmed working name, current status and implementation steps.
 
+The approved ticker is **ABYTE**. The offline [development network profile](doc/austrabyte-network.md) now binds the verified genesis, development-only magic and address prefixes to a separate parameter fixture. The approved ports and fee policies are recorded; the daemon/CLI names and live chain selection have not yet been implemented.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

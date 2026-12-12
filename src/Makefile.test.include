@@ -94,6 +94,7 @@ BITCOIN_TESTS =\
   test/subsidy_tests.cpp \
   test/austrabyte_consensus_tests.cpp \
   test/austrabyte_genesis_tests.cpp \
+  test/austrabyte_network_tests.cpp \
   test/test_yerbas.cpp \
   test/test_yerbas.h \
   test/test_yerbas_main.cpp \
