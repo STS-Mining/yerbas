@@ -19,7 +19,7 @@ This canonical order, mandatory exact claim, one miner output, one smartnode out
 
 ## Reward start and chain history
 
-The context takes a parent-history state and a resolved candidate-chain payee result. Unknown state, invalid phase combinations, missing required scripts and inappropriate special fees fail closed. Before height 100,000 the miner gets 90%. At or after that height, absent payees preserve 90% until the first positive eligible payout. That payout transitions history to Started and the split becomes 60/30/5/5. Subsequent absent payees receive no allocation and leave the 30% unissued; the miner stays at 60%. A zero-rounded share does not itself start the reward history. Ordinary fees always go to miners.
+The context takes a parent-history state and a resolved candidate-chain payee result. Unknown state, invalid phase combinations, missing required scripts and inappropriate special fees fail closed. Before height 8,800 the miner gets 90%. At or after that height, absent payees preserve 90% until the first positive eligible payout. That payout transitions history to Started and the split becomes 60/30/5/5. Subsequent absent payees receive no allocation and leave the 30% unissued; the miner stays at 60%. A zero-rounded share does not itself start the reward history. Ordinary fees always go to miners.
 
 The helper returns the proposed next history only on successful validation. It does not itself authenticate the supplied history or eligibility, persist anything, or derive the selected smartnode. These must come from deterministic state on the actual candidate ancestry; never from local peer status or the untrusted transaction. Commit state only after successful complete block validation, and undo or reconstruct it on disconnect, reorg, restart, reindex and pruning.
 
@@ -36,7 +36,7 @@ Compiled with GCC 14.2.0, C++11, warnings as errors and UBSan with recovery disa
 | All subsidy eras and terminal history | 3,750 |
 | Total | 3,949 |
 
-All 5 cases passed. No UBSan diagnostic. Coverage includes positive first payout; launch extension; subsequent absence and recovery; conflicting parent histories at the same height (not a real reorganization); one-atomic-unit over/underpayment; incorrect burn, fund and smartnode scripts; missing and duplicate outputs; incorrect order; fee double-counting; amount and fee bounds; unresolved eligibility/history; and exhaustion of the subsidy.
+All 5 cases passed, including the rerun after the change to height 8,800. No UBSan diagnostic. Coverage includes positive first payout; launch extension; subsequent absence and recovery; conflicting parent histories at the same height (not a real reorganization); one-atomic-unit over/underpayment; incorrect burn, fund and smartnode scripts; missing and duplicate outputs; incorrect order; fee double-counting; amount and fee bounds; unresolved eligibility/history; and exhaustion of the subsidy.
 
 Reproduce from repository root (compiler and Boost headers required):
 

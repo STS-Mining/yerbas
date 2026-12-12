@@ -6,19 +6,21 @@ Implemented and tested the pure candidate-parent rules in [austrabyte_smartnodes
 
 ## Collateral and registration
 
-| New tier starts at height | New collateral (ABYTE) | Last block on which a previously registered immediately preceding-tier node can qualify |
+The user supplied six replacement upgrade blocks (68,800; 86,800; 107,800; 134,800; 168,800; 209,800) in response to a table of upgrade deadlines. Interpret them as exclusive deadlines for the outgoing collateral tier, not the first block of the grace period. Retain the approved 43,200-block grace period; consequently each new-registration tier starts 43,200 blocks before its deadline. This is an explicit interpretation for review. The shortened intervals cause overlapping grace periods: each old registration retains eligibility only until its own tier's deadline, provided all other eligibility conditions remain satisfied. New registrations must use the current registration tier; they cannot restart an expired grace period. For example, at height 68,800, 200,000 ABYTE collateral ceases qualifying, existing 300,000 and 500,000 collateral may still qualify, and new registrations require 800,000 ABYTE. The 3-million cap is permanent. The original annual schedule is superseded.
+
+| Collateral (ABYTE) | Required for new registrations from height | Existing preceding-tier deadline (exclusive) |
 | ---: | ---: | ---: |
-| 0 | 200,000 | N/A |
-| 525,600 | 300,000 | 568,799 |
-| 1,051,200 | 500,000 | 1,094,399 |
-| 1,576,800 | 800,000 | 1,619,999 |
-| 2,102,400 | 1,300,000 | 2,145,599 |
-| 2,628,000 | 2,100,000 | 2,671,199 |
-| 3,153,600 | 3,000,000 | 3,196,799 |
+| 200,000 | 0 | N/A |
+| 300,000 | 25,600 | 68,800 |
+| 500,000 | 43,600 | 86,800 |
+| 800,000 | 64,600 | 107,800 |
+| 1,300,000 | 91,600 | 134,800 |
+| 2,100,000 | 125,600 | 168,800 |
+| 3,000,000 | 166,600 | 209,800 |
 
-A new registration must use exactly the tier applicable at its inclusion height. The proposed grace rule keeps only the immediately preceding collateral tier payable for registrations made before the increase, through transition + 43,199 inclusive. At transition + 43,200 those registrations stop qualifying. The new collateral must be registered and reach 50 inclusive UTXO confirmations on the candidate parent before it can qualify for a reward. It need not wait an additional 50 blocks after registration if its collateral was already mature. Existing PoSe bans exclude candidates. Actual registration transaction validation, owner authorization, single-UTXO collateral replacement/re-registration, wallet workflows and migration rules remain to be integrated. This exact grace and registration interpretation is an implementation decision for review.
+The new collateral must be registered and reach 50 inclusive UTXO confirmations on the candidate parent before it can qualify for a reward. It need not wait an additional 50 blocks after registration if its collateral was already mature. Existing PoSe bans exclude candidates. Actual registration transaction validation, owner authorization, single-UTXO collateral replacement/re-registration, wallet workflows and migration rules remain to be integrated. This exact grace and registration interpretation is an implementation decision for review.
 
-A node may register before reward start; the first payout cannot occur before height 100,000. One eligible node is sufficient for subsidy payments; quorum participation and the eventual ChainLocks/InstantSend safety thresholds remain separate. The proposed payment rule uses the parent list and pre-block UTXO state: a node spending its collateral in the candidate block could receive its last payment in that block, but cannot qualify from that spent collateral on the next parent. This matches the inherited parent-list timing and must be enforced and tested in real block processing.
+A node may register before reward start; the first payout cannot occur before height 8,800. One eligible node is sufficient for subsidy payments; quorum participation and the eventual ChainLocks/InstantSend safety thresholds remain separate. The proposed payment rule uses the parent list and pre-block UTXO state: a node spending its collateral in the candidate block could receive its last payment in that block, but cannot qualify from that spent collateral on the next parent. This matches the inherited parent-list timing and must be enforced and tested in real block processing.
 
 ## Selection and branch history
 
@@ -34,11 +36,11 @@ The versioned EvoDB record is stored under a separate abyte_reward_v1 namespace,
 
 ## Executed tests
 
-GCC 14.2.0 / C++11, warnings as errors, UBSan with recovery disabled: **6/6 cases and 147/147 assertions passed**.
+Rebuilt and reran after the revised deadline/activation change: GCC 14.2.0 / C++11, warnings as errors, UBSan with recovery disabled: **6/6 cases and 171/171 assertions passed**.
 
 | Case | Assertions |
 | --- | ---: |
-| All collateral tiers and exact grace boundaries | 70 |
+| All collateral tiers and exact grace boundaries | 94 |
 | Activation and 50 confirmations | 10 |
 | Payee order and grace in selection | 12 |
 | Incomplete/inconsistent parent state | 15 |

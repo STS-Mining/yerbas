@@ -30,16 +30,16 @@ The chosen magic, P2SH/WIF/extended key prefixes, development coin type, retarge
 
 - Eight decimal places; 0.01 ABYTE per kB minimum relay policy (not a mandatory consensus fee).
 - Ordinary transaction fees go entirely to miners, separate from the subsidy split.
-- Smartnode payouts cannot start before height 100,000. If no eligible node has ever qualified for a payout on the candidate chain, miners continue receiving 90%, even beyond that height. At the first eligible payout, the split becomes 60/30/5/5. If no eligible node remains after rewards have started, leave the 30% share unissued (retained post-start policy, subject to review). Eligibility and prior reward-start state must be derived from candidate ancestry. An unresolved state fails closed.
-- 43,200-block collateral upgrade grace period. Actual registration, previous-tier qualification, cutoff, reorg and migration rules need design and enforcement.
+- Smartnode payouts cannot start before height 8,800. If no eligible node has ever qualified for a payout on the candidate chain, miners continue receiving 90%, even beyond that height. At the first eligible payout, the split becomes 60/30/5/5. If no eligible node remains after rewards have started, leave the 30% share unissued (retained post-start policy, subject to review). Eligibility and prior reward-start state must be derived from candidate ancestry. An unresolved state fails closed.
+- 43,200-block collateral grace period, retained for the accelerated deadlines; overlapping grace windows use each tier's own exclusive cutoff. See [Smartnode rules](austrabyte-smartnodes.md). Actual registration, reorg and migration integration remain outstanding.
 - Dedicated 2-of-3 multisig development fund confirmed; public-key derivation helper prepared ([fund design](austrabyte-fund.md)); actual signers, scripts and key custody remain pending.
 - No governance superblock issuance. Asset creation remains deferred until validated. ChainLocks and InstantSend remain disabled in this fixture until adequate quorums and integration.
 
-At block 100,000, if no eligible payee has appeared yet, the miner receives 2,700, 150 are burned and 150 are allocated to the fund. After the first eligible payout, if none qualifies on a later block, the miner receives 1,800, 150 are burned, 150 go to development and 900 remain unissued at the initial subsidy. Ordinary fees go to miners separately. The scheduled gross supply ceiling is unchanged.
+At block 8,800, if no eligible payee has appeared yet, the miner receives 2,700, 150 are burned and 150 are allocated to the fund. After the first eligible payout, if none qualifies on a later block, the miner receives 1,800, 150 are burned, 150 go to development and 900 remain unissued at the initial subsidy. Ordinary fees go to miners separately. The scheduled gross supply ceiling is unchanged.
 
 ## Testing
 
-Executed locally: compiled the pure network-policy header with GCC 14.2.0, C++11, warnings as errors and UBSan. Checked the approved constants and both eligible/absent allocations at heights 0, 1, 99,999, 100,000, 100,001, 525,600, 555,554, 555,555, 63,888,824 and 63,888,825. All assertions passed. Independently checked the full possible Base58Check numeric range for version 23: both extrema encode to a 34-character string beginning A. The native test suite is registered but not compiled or run against the full branch in this environment; it checks profile separation, empty authority/seeds, fixed genesis, rejection of normal chain selection, address acceptance/rejection and message-magic isolation using the actual native APIs.
+Historical smoke test before the schedule revisions: compiled the pure network-policy header with GCC 14.2.0, C++11, warnings as errors and UBSan. Checked the approved constants and both eligible/absent allocations at heights 0, 1, 99,999, 100,000, 100,001, 525,600, 555,554, 555,555, 63,888,824 and 63,888,825. All assertions passed. Independently checked the full possible Base58Check numeric range for version 23: both extrema encode to a 34-character string beginning A. The native test suite is registered but not compiled or run against the full branch in this environment; it checks profile separation, empty authority/seeds, fixed genesis, rejection of normal chain selection, address acceptance/rejection and message-magic isolation using the actual native APIs.
 
 Once configured and built, run:
 
@@ -53,7 +53,7 @@ The entire node remains unbuilt here. The offline fixture must never be passed t
 
 ### Reward-start clarification tests
 
-Executed the updated standalone reward-transition suite with C++11, warnings as errors and UBSan: **4/4 cases, 2,531/2,531 assertions passed**. Checks cover extended launch rewards, first eligible payout, later absence, invalid/unknown reward states and conservation through every subsidy era. The earlier ten-height absent-payee test predates this correction. Reproduce with:
+Reran the standalone reward-transition suite after changing earliest activation to 8,800 with C++11, warnings as errors and UBSan: **4/4 cases, 2,531/2,531 assertions passed**. Checks cover extended launch rewards, first eligible payout, later absence, invalid/unknown reward states and conservation through every subsidy era. The earlier ten-height absent-payee test predates this correction. Reproduce with:
 
 ```bash
 g++ -std=c++11 -Wall -Wextra -Werror -pedantic -O0 -g0 -fsanitize=undefined -fno-sanitize-recover=all -DAUSTRABYTE_STANDALONE_TEST -Isrc src/test/austrabyte_reward_transition_tests.cpp -o /tmp/austrabyte-reward-transition-tests
@@ -68,7 +68,7 @@ The shared coinbase output builder and validator are now implemented and tested 
 
 ## Smartnode implementation progress
 
-The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 147 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
+The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 171 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
 
 ## Next implementation gate
 
