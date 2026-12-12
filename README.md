@@ -20,6 +20,8 @@ The next development gate is the [headless native build and test workflow](doc/a
 
 The [native monetary integration](doc/austrabyte-native-money.md) routes the inherited subsidy API, candidate transaction and block amount checks, and coinbase maturity through the offline AustraByte profile. The successful baseline build is recorded; the revised branch requires its own CI result. Live node operation is still disabled.
 
+The [native candidate payment bridge](doc/austrabyte-native-payments.md) constructs and checks actual native coinbases using a pinned canonical fund redeem script, validated parent history, and an authenticated parent-list/coin-view snapshot. The standalone mandatory-payment precheck passed. The new native cases still require CI verification; no live chain is enabled.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

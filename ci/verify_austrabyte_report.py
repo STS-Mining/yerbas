@@ -38,6 +38,14 @@ REQUIRED = {
         "native_subsidy_and_profile_isolation", "checked_amount_accumulation",
         "native_output_and_block_checks", "native_input_maturity_and_fees", "live_paths_remain_disabled",
     ),
+    "austrabyte_payment_rules_tests": (
+        "all_eras_and_reward_states", "mandatory_destinations_and_amount_bounds",
+        "precheck_is_not_full_reward_validation",
+    ),
+    "austrabyte_native_payment_tests": (
+        "pinned_fund_and_genesis_parent", "real_transaction_fees_and_burn",
+        "first_payment_and_branch_specific_outage", "malformed_native_candidate_payments",
+    ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")
 

@@ -67,7 +67,8 @@ run genesis-serialization python3 contrib/austrabyte/genesis_candidate.py
 for suite in austrabyte_consensus_tests austrabyte_genesis_tests austrabyte_network_tests \
     austrabyte_reward_transition_tests austrabyte_coinbase_tests austrabyte_native_coinbase_tests \
     austrabyte_fund_tests austrabyte_smartnode_tests austrabyte_native_smartnode_tests \
-    austrabyte_native_money_tests; do
+    austrabyte_native_money_tests austrabyte_payment_rules_tests \
+    austrabyte_native_payment_tests; do
     run "$suite" src/test/test_yerbas --run_test="$suite" --log_level=test_suite \
         --report_format=XML --report_level=detailed --report_sink="$logs/$suite.xml"
     run "$suite-verify" python3 ci/verify_austrabyte_report.py "$logs/$suite.xml" --suite "$suite"
