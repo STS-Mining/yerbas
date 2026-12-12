@@ -135,9 +135,27 @@ inline bool Initialize(CEvoDB& db, const Coinbase::Script& testFund,
            state.Error("AustraByte isolated genesis staging failed");
 }
 
+// Trusted, local development undo only. The checksum detects accidental
+// damage and binds the record to a particular block and parent; it is not
+// an authentication mechanism or a durable undo-file format.
+struct BodyUndo {
+    uint256 blockHash;
+    uint256 parentHash;
+    std::vector<std::vector<Coin>> spent;
+    uint256 digest;
+};
+
+inline uint256 UndoDigest(const BodyUndo& undo)
+{
+    CHashWriter writer(SER_GETHASH, PROTOCOL_VERSION);
+    writer << undo.blockHash << undo.parentHash << undo.spent;
+    return writer.GetHash();
+}
+
 struct PreparedBody {
     std::unique_ptr<CCoinsViewCache> coins;
     CAmount fees{0};
+    BodyUndo undo;
 };
 
 // Body-only preparation is deliberately not a block-acceptance API. It
@@ -168,6 +186,10 @@ inline bool PrepareBody(const Consensus::Params& params, const CBlock& block,
     const unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
         SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_NULLDUMMY;
     CAmount fees = 0;
+    BodyUndo undo;
+    undo.blockHash = block.GetHash();
+    undo.parentHash = index.pprev->GetBlockHash();
+    undo.spent.resize(block.vtx.size());
     uint64_t sigops = 0;
     std::set<uint256> txids;
     for (size_t i = 0; i < block.vtx.size(); ++i) {
@@ -208,15 +230,98 @@ inline bool PrepareBody(const Consensus::Params& params, const CBlock& block,
         if (sigops > MaxBlockSigOps(true))
             return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-sigops");
         if (i != 0) {
-            for (const auto& in : tx.vin)
-                if (!view->SpendCoin(in.prevout)) return state.Error("AustraByte input disappeared");
+            auto& inputs = undo.spent[i];
+            inputs.reserve(tx.vin.size());
+            for (const auto& in : tx.vin) {
+                Coin previous;
+                if (!view->SpendCoin(in.prevout, &previous) || previous.IsSpent())
+                    return state.Error("AustraByte input disappeared");
+                inputs.push_back(std::move(previous));
+            }
         }
         for (size_t n = 0; n < tx.vout.size(); ++n)
             view->AddCoin(COutPoint(tx.GetHash(), n), Coin(tx.vout[n], index.nHeight, i == 0), false);
     }
     view->SetBestBlock(index.GetBlockHash());
+    undo.digest = UndoDigest(undo);
     result.coins = std::move(view);
     result.fees = fees;
+    result.undo = std::move(undo);
+    return true;
+}
+
+// Reverse a validated body's effects in a private UTXO overlay, with
+// transaction order reversed so intra-block spends are restored correctly.
+// Caller must supply the original, trusted undo captured by PrepareBody.
+// No database writes or proof-of-work acceptance occur in this helper.
+inline bool PrepareDisconnectBody(const Consensus::Params& params, const CBlock& block,
+                                  const CBlockIndex& index, CCoinsViewCache& childCoins,
+                                  const BodyUndo& undo,
+                                  std::unique_ptr<CCoinsViewCache>& result,
+                                  CValidationState& state)
+{
+    result.reset();
+    if (!Payments::IsProfile(params) || !D::IndexShape(index) || index.nHeight <= 0 ||
+        block.GetHash() != index.GetBlockHash() || block.hashPrevBlock != index.pprev->GetBlockHash() ||
+        childCoins.GetBestBlock() != index.GetBlockHash() ||
+        undo.blockHash != index.GetBlockHash() || undo.parentHash != index.pprev->GetBlockHash() ||
+        block.vtx.empty() || block.vtx.size() > MaxBlockSize(true) ||
+        undo.spent.size() != block.vtx.size())
+        return state.Error("AustraByte undo block or tip mismatch");
+    std::set<uint256> txids;
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        if (!block.vtx[i] || !SupportedTransaction(*block.vtx[i]))
+            return state.Error("AustraByte undo transaction type invalid");
+        const auto& tx = *block.vtx[i];
+        if (!txids.insert(tx.GetHash()).second || tx.IsCoinBase() != (i == 0) ||
+            undo.spent[i].size() != (i == 0 ? 0 : tx.vin.size()))
+            return state.Error("AustraByte undo transaction shape invalid");
+        for (const auto& coin : undo.spent[i]) {
+            // Check before serialization, which asserts on spent coins.
+            if (coin.IsSpent() || coin.nHeight == 0 ||
+                coin.nHeight > static_cast<uint32_t>(index.nHeight) ||
+                coin.out.nValue < 0 || coin.out.nValue > MAX_GROSS_ISSUANCE ||
+                coin.out.scriptPubKey.IsUnspendable() || !NativeScript(coin.out.scriptPubKey))
+                return state.Error("AustraByte undo coin invalid");
+        }
+    }
+    bool mutated = false;
+    if (BlockMerkleRoot(block, &mutated) != block.hashMerkleRoot || mutated ||
+        UndoDigest(undo) != undo.digest)
+        return state.Error("AustraByte undo checksum or merkle mismatch");
+    auto view = std::make_unique<CCoinsViewCache>(static_cast<CCoinsView*>(&childCoins));
+    for (size_t i = block.vtx.size(); i-- > 0;) {
+        const auto& tx = *block.vtx[i];
+        for (size_t n = 0; n < tx.vout.size(); ++n) {
+            const COutPoint out(tx.GetHash(), n);
+            if (tx.vout[n].scriptPubKey.IsUnspendable()) {
+                if (view->HaveCoin(out)) return state.Error("AustraByte undo unexpected burn output");
+                continue;
+            }
+            const auto& coin = view->AccessCoin(out);
+            if (coin.IsSpent() || coin.nHeight != static_cast<uint32_t>(index.nHeight) ||
+                coin.IsCoinBase() != (i == 0) || !(coin.out == tx.vout[n]))
+                return state.Error("AustraByte undo output mismatch");
+            if (!view->SpendCoin(out)) return state.Error("AustraByte undo output disappeared");
+        }
+        if (i != 0) {
+            for (size_t n = 0; n < tx.vin.size(); ++n) {
+                const auto& prevout = tx.vin[n].prevout;
+                if (view->HaveCoin(prevout))
+                    return state.Error("AustraByte undo input already exists");
+                view->AddCoin(prevout, Coin(undo.spent[i][n]), false);
+            }
+        }
+    }
+    view->SetBestBlock(index.pprev->GetBlockHash());
+    // Re-run the original validation against the reconstructed parent.
+    // This additionally checks maturity, scripts, reward rules and fees.
+    PreparedBody replay;
+    CValidationState replayState;
+    if (!PrepareBody(params, block, index, *view, replay, replayState) ||
+        replay.undo.digest != undo.digest)
+        return state.Error("AustraByte undo forward replay failed");
+    result = std::move(view);
     return true;
 }
 
@@ -248,6 +353,32 @@ inline bool Connect(CEvoDB& db, const Coinbase::Script& testFund, const CBlock& 
                            true, true, justCheck, body.fees, 0, child, state)) return false;
     result.body = std::move(body);
     result.state = std::move(child);
+    return true;
+}
+
+// Isolated disconnect of an already validated active tip. Like Connect,
+// this stages state inside the caller's transaction and returns an unflushed
+// coin overlay. It does not choose a chain or coordinate durable writes.
+inline bool Disconnect(CEvoDB& db, const Coinbase::Script& testFund, const CBlock& block,
+                       const CBlockIndex& index, CCoinsViewCache& childCoins,
+                       const BodyUndo& undo, bool justCheck,
+                       std::unique_ptr<CCoinsViewCache>& result, CValidationState& state)
+{
+    result.reset();
+    D::StoredState child, parent;
+    if (!D::IndexShape(index) || index.nHeight <= 0 ||
+        !D::ReadTip(db, index, childCoins, true, child) ||
+        !D::ReadState(db, *index.pprev, parent) || child.previousDigest != parent.digest)
+        return state.Error("AustraByte disconnect state mismatch");
+    const auto params = Parameters(testFund);
+    std::unique_ptr<CCoinsViewCache> restored;
+    if (!CheckHeader(block, index, block.GetBlockTime(), state) ||
+        !PrepareDisconnectBody(params, block, index, childCoins, undo, restored, state))
+        return false;
+    if (!D::CheckCoins(*index.pprev, parent.list, *restored, true) ||
+        (!justCheck && !D::StageDisconnect(db, params, index, *restored, true)))
+        return state.Error("AustraByte disconnect parent state unavailable");
+    result = std::move(restored);
     return true;
 }
 

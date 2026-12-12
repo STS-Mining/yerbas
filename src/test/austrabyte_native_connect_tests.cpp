@@ -811,8 +811,8 @@ BOOST_AUTO_TEST_CASE(connected_disk_reopen_and_mismatched_tip)
 }
 BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
 {
-    // Private fixture only: the first two proofs are known, and the sibling
-    // search is bounded. No network, daemon or selectable chain parameters.
+    // Private fixture only: replay three previously verified proofs.
+    // No network, daemon or selectable chain parameters.
     GenesisFixture f;
     f.Initialize();
     auto first = f.FirstCandidate();
@@ -833,17 +833,14 @@ BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
     sibling.vtx[0] = MakeTransactionRef(siblingCb);
     sibling.hashMerkleRoot = BlockMerkleRoot(sibling);
     sibling.nBits = GetNextWorkRequired(&firstIndex, &sibling, f.params);
-    bool found = false;
-    uint256 siblingProof;
-    for (uint32_t nonce = 0; nonce < 16384; ++nonce) {
-        sibling.nNonce = nonce;
-        siblingProof = sibling.ComputeHash();
-        if (CheckProofOfWork(siblingProof, sibling.nBits, f.params)) {
-            found = true;
-            break;
-        }
-    }
-    BOOST_REQUIRE_MESSAGE(found, "No competing offline block in bounded search; do not bypass proof of work");
+    // Recorded by successful build gate 48931211277.
+    sibling.nNonce = 1657;
+    const auto siblingProof = sibling.ComputeHash();
+    BOOST_REQUIRE_EQUAL(sibling.GetHash().GetHex(),
+        "668058a5aaf2be3d806ee265543ba9c605933c44d0e1b2f6f2c8f9b2fe0d90c7");
+    BOOST_REQUIRE_EQUAL(siblingProof.GetHex(),
+        "000fcd12cd3ef5c2b245bfcb935bf0ef03a64f3c8c6a0bf53308e88f8f0fe5d3");
+    BOOST_REQUIRE(CheckProofOfWork(siblingProof, sibling.nBits, f.params));
     const auto siblingHash = sibling.GetHash();
     CBlockIndex siblingIndex;
     Index(siblingIndex, sibling, siblingHash, 2, &firstIndex);
@@ -858,6 +855,7 @@ BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
     const COutPoint secondBurn(second.vtx[0]->GetHash(), 1);
     const COutPoint siblingBurn(sibling.vtx[0]->GetHash(), 1);
     D::StoredState stored;
+    X::BodyUndo activeUndo;
     auto connect = [&](const CBlock& block, const CBlockIndex& index) {
         {
             auto txn = f.db.BeginTransaction();
@@ -866,6 +864,7 @@ BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
             BOOST_REQUIRE_MESSAGE(X::Connect(f.db, f.fund, block, index, f.coins,
                 block.GetBlockTime(), false, result, state), state.GetRejectReason());
             BOOST_REQUIRE(result.body.coins);
+            activeUndo = result.body.undo;
             BOOST_REQUIRE(result.body.coins->Flush());
             txn->Commit();
         }
@@ -873,35 +872,20 @@ BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
         BOOST_REQUIRE(D::ReadTip(f.db, index, f.coins, true, stored));
         BOOST_REQUIRE(D::AuditAncestry(f.db, index));
     };
-    // Coinbase-only rewind for this fixture. Verify the actual outputs before
-    // removing them in a private overlay; never pretend this is generic undo.
+    // Use the same checked undo path intended for ordinary transactions.
     auto rewind = [&](const CBlock& block, const CBlockIndex& index, bool commit) {
-        BOOST_REQUIRE_EQUAL(block.vtx.size(), 1U);
-        BOOST_REQUIRE(block.vtx[0]->IsCoinBase());
         BOOST_REQUIRE(D::ReadTip(f.db, index, f.coins, true, stored));
         auto txn = f.db.BeginTransaction();
-        CCoinsViewCache restored(static_cast<CCoinsView*>(&f.coins));
-        const auto& cb = *block.vtx[0];
-        for (size_t n = 0; n < cb.vout.size(); ++n) {
-            const COutPoint out(cb.GetHash(), n);
-            if (cb.vout[n].scriptPubKey.IsUnspendable()) {
-                BOOST_CHECK(!restored.HaveCoin(out));
-                continue;
-            }
-            const auto& coin = restored.AccessCoin(out);
-            BOOST_REQUIRE(!coin.IsSpent());
-            BOOST_CHECK(coin.IsCoinBase());
-            BOOST_CHECK_EQUAL(coin.nHeight, static_cast<unsigned int>(index.nHeight));
-            BOOST_CHECK(coin.out == cb.vout[n]);
-            BOOST_REQUIRE(restored.SpendCoin(out));
-        }
-        restored.SetBestBlock(index.pprev->GetBlockHash());
-        BOOST_REQUIRE(D::StageDisconnect(f.db, f.params, index, restored, true));
-        BOOST_REQUIRE(D::ReadTip(f.db, *index.pprev, restored, true, stored));
+        CValidationState state;
+        std::unique_ptr<CCoinsViewCache> restored;
+        BOOST_REQUIRE(X::Disconnect(f.db, f.fund, block, index, f.coins,
+            activeUndo, false, restored, state));
+        BOOST_REQUIRE(restored);
+        BOOST_REQUIRE(D::ReadTip(f.db, *index.pprev, *restored, true, stored));
         BOOST_CHECK(f.coins.GetBestBlock() == index.GetBlockHash());
-        BOOST_CHECK(restored.HaveCoin(firstReward));
+        BOOST_CHECK(restored->HaveCoin(firstReward));
         if (commit) {
-            BOOST_REQUIRE(restored.Flush());
+            BOOST_REQUIRE(restored->Flush());
             txn->Commit();
             BOOST_REQUIRE(f.db.CommitRootTransaction());
             BOOST_REQUIRE(D::ReadTip(f.db, *index.pprev, f.coins, true, stored));
@@ -997,5 +981,126 @@ BOOST_AUTO_TEST_CASE(competing_proof_of_work_branches)
     std::cout << "AUSTRABYTE_SIBLING_BLOCK_HASH=" << siblingHash.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_SIBLING_BLOCK_GHOSTRIDER=" << siblingProof.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_COMPETING_BRANCH_SWITCH=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(body_undo_restores_spent_inputs)
+{
+    // Explicit body-only test with synthetic mature funding. No unmined
+    // block becomes an accepted chain tip or is written to the EvoDB.
+    BodyFixture f;
+    CKey key;
+    key.MakeNewKey(true);
+    const auto lock = GetScriptForRawPubKey(key.GetPubKey());
+    const COutPoint original(uint256S("ba01"), 0), other(uint256S("ba02"), 0);
+    f.coins.AddCoin(original, Coin(CTxOut(100, lock), 1, true), false);
+    f.coins.AddCoin(other, Coin(CTxOut(70, CScript() << OP_TRUE), 20, false), false);
+    auto first = Spend(original, 90);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(key.Sign(SignatureHash(lock, CTransaction(first), 0,
+        SIGHASH_ALL, 100, SIGVERSION_BASE), sig));
+    sig.push_back(SIGHASH_ALL);
+    first.vin[0].scriptSig = CScript() << sig;
+    const COutPoint intermediate(first.GetHash(), 0);
+    auto child = Spend(intermediate, 140);
+    child.vin.emplace_back(other);
+    child.vout.emplace_back(5, CScript() << OP_RETURN);
+    const COutPoint finalOutput(child.GetHash(), 0), burn(child.GetHash(), 1);
+    const auto block = BodyCandidate(f.params, f.parent, {first, child}, 25);
+    const auto hash = block.GetHash();
+    CBlockIndex index;
+    Index(index, block, hash, 51, &f.parent);
+    X::PreparedBody prepared;
+    CValidationState valid;
+    BOOST_REQUIRE(f.Prepare(block, prepared, valid));
+    BOOST_REQUIRE(prepared.coins);
+    BOOST_CHECK_EQUAL(prepared.fees, 25);
+    const auto undo = prepared.undo;
+    BOOST_CHECK(undo.blockHash == hash);
+    BOOST_CHECK(undo.parentHash == f.parentHash);
+    BOOST_REQUIRE_EQUAL(undo.spent.size(), 3U);
+    BOOST_CHECK(undo.spent[0].empty());
+    BOOST_REQUIRE_EQUAL(undo.spent[1].size(), 1U);
+    BOOST_REQUIRE_EQUAL(undo.spent[2].size(), 2U);
+    BOOST_CHECK_EQUAL(undo.spent[1][0].out.nValue, 100);
+    BOOST_CHECK(undo.spent[1][0].IsCoinBase());
+    BOOST_CHECK_EQUAL(undo.spent[2][0].nHeight, 51U);
+    BOOST_CHECK_EQUAL(undo.spent[2][1].out.nValue, 70);
+    BOOST_CHECK(!prepared.coins->HaveCoin(original));
+    BOOST_CHECK(!prepared.coins->HaveCoin(other));
+    BOOST_CHECK(!prepared.coins->HaveCoin(intermediate));
+    BOOST_CHECK(!prepared.coins->HaveCoin(burn));
+    BOOST_CHECK(prepared.coins->HaveCoin(finalOutput));
+
+    // Failed undo checks never change the current logical UTXO view.
+    auto reject = [&](const X::BodyUndo& bad, CCoinsViewCache& coins) {
+        CValidationState state;
+        std::unique_ptr<CCoinsViewCache> restored;
+        BOOST_CHECK(!X::PrepareDisconnectBody(f.params, block, index, coins, bad, restored, state));
+        BOOST_CHECK(!restored);
+        BOOST_CHECK(coins.GetBestBlock() == hash);
+    };
+    auto bad = undo;
+    bad.spent[1][0].out.nValue += 1;
+    reject(bad, *prepared.coins);
+    bad = undo;
+    bad.blockHash = f.parentHash;
+    reject(bad, *prepared.coins);
+    bad = undo;
+    bad.spent[2].pop_back();
+    reject(bad, *prepared.coins);
+    bad = undo;
+    bad.spent[1][0].Clear();
+    reject(bad, *prepared.coins);
+    // Even with a newly computed checksum, an intra-block input with the
+    // wrong amount must fail against the original transaction output.
+    bad = undo;
+    bad.spent[2][0].out.nValue -= 1;
+    bad.digest = X::UndoDigest(bad);
+    reject(bad, *prepared.coins);
+    CCoinsViewCache incomplete(static_cast<CCoinsView*>(prepared.coins.get()));
+    BOOST_REQUIRE(incomplete.SpendCoin(finalOutput));
+    reject(undo, incomplete);
+    BOOST_CHECK(prepared.coins->HaveCoin(finalOutput));
+
+    BOOST_REQUIRE(prepared.coins->Flush());
+    BOOST_CHECK(f.coins.GetBestBlock() == hash);
+    std::unique_ptr<CCoinsViewCache> restored;
+    CValidationState disconnectState;
+    BOOST_REQUIRE(X::PrepareDisconnectBody(f.params, block, index, f.coins,
+        undo, restored, disconnectState));
+    BOOST_REQUIRE(restored);
+    BOOST_CHECK(restored->GetBestBlock() == f.parentHash);
+    BOOST_REQUIRE(restored->HaveCoin(original));
+    BOOST_CHECK_EQUAL(restored->AccessCoin(original).out.nValue, 100);
+    BOOST_CHECK(restored->AccessCoin(original).out.scriptPubKey == lock);
+    BOOST_CHECK(restored->AccessCoin(original).IsCoinBase());
+    BOOST_CHECK_EQUAL(restored->AccessCoin(original).nHeight, 1U);
+    BOOST_REQUIRE(restored->HaveCoin(other));
+    BOOST_CHECK_EQUAL(restored->AccessCoin(other).out.nValue, 70);
+    BOOST_CHECK_EQUAL(restored->AccessCoin(other).nHeight, 20U);
+    BOOST_CHECK(!restored->AccessCoin(other).IsCoinBase());
+    BOOST_CHECK(!restored->HaveCoin(finalOutput));
+    BOOST_CHECK(!restored->HaveCoin(intermediate));
+    BOOST_CHECK(!restored->HaveCoin(burn));
+    for (size_t n = 0; n < block.vtx[0]->vout.size(); ++n)
+        BOOST_CHECK(!restored->HaveCoin(COutPoint(block.vtx[0]->GetHash(), n)));
+    BOOST_CHECK(f.coins.GetBestBlock() == hash);
+    BOOST_CHECK(!f.coins.HaveCoin(original));
+    BOOST_CHECK(f.coins.HaveCoin(finalOutput));
+    BOOST_REQUIRE(restored->Flush());
+    BOOST_CHECK(f.coins.GetBestBlock() == f.parentHash);
+    BOOST_CHECK(f.coins.HaveCoin(original));
+    BOOST_CHECK(f.coins.HaveCoin(other));
+    BOOST_CHECK(!f.coins.HaveCoin(finalOutput));
+
+    X::PreparedBody replay;
+    CValidationState replayState;
+    BOOST_REQUIRE(f.Prepare(block, replay, replayState));
+    BOOST_CHECK_EQUAL(replay.fees, 25);
+    BOOST_CHECK(replay.undo.digest == undo.digest);
+    BOOST_REQUIRE(replay.coins);
+    BOOST_CHECK(!replay.coins->HaveCoin(original));
+    BOOST_CHECK(!replay.coins->HaveCoin(other));
+    BOOST_CHECK(replay.coins->HaveCoin(finalOutput));
+    std::cout << "AUSTRABYTE_BODY_UNDO_REPLAY=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
