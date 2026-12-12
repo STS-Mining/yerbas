@@ -211,6 +211,150 @@ bool CheckCandidateRegistration(const Consensus::Params& params, const CBlockInd
     return true;
 }
 
+namespace {
+template <typename Payload>
+uint256 ProviderUpdateHash(const Consensus::Params& params, const std::string& domain, const Payload& payload)
+{
+    CHashWriter writer(SER_GETHASH, 0);
+    writer << domain << params.hashGenesisBlock << ::SerializeHash(payload);
+    return writer.GetHash();
+}
+} // namespace
+
+uint256 UpdateSigningHash(const Consensus::Params& params, const CProUpServTx& payload)
+{
+    return ProviderUpdateHash(params, "AustraByte/ProUpServTx/v1", payload);
+}
+
+uint256 UpdateSigningHash(const Consensus::Params& params, const CProUpRegTx& payload)
+{
+    return ProviderUpdateHash(params, "AustraByte/ProUpRegTx/v1", payload);
+}
+
+uint256 UpdateSigningHash(const Consensus::Params& params, const CProUpRevTx& payload)
+{
+    return ProviderUpdateHash(params, "AustraByte/ProUpRevTx/v1", payload);
+}
+
+bool CheckCandidateUpdate(const Consensus::Params& params, const CBlockIndex& parent,
+                          const CDeterministicMNList& parentList, const CCoinsView& parentCoins,
+                          bool listAuthenticated, bool coinsAuthenticated,
+                          const CTransaction& tx, CandidateUpdate& result, CValidationState& state)
+{
+    result = {};
+    if (!Payments::IsProfile(params) || !listAuthenticated || !coinsAuthenticated ||
+        !parent.phashBlock || parent.nHeight < 0 || parent.nHeight == std::numeric_limits<int>::max() ||
+        parent.GetBlockHash().IsNull() || parentList.GetBlockHash() != parent.GetBlockHash() ||
+        parentList.GetHeight() != parent.nHeight || parentCoins.GetBestBlock() != parent.GetBlockHash())
+        return state.Error("AustraByte update parent state unresolved");
+    if (tx.nVersion != 3 || tx.IsCoinBase() || tx.vin.empty() || tx.vout.empty())
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-update-type");
+
+    CProUpServTx service;
+    CProUpRegTx registrar;
+    CProUpRevTx revoke;
+    uint256 id;
+    switch (tx.nType) {
+    case TRANSACTION_PROVIDER_UPDATE_SERVICE:
+        if (!GetTxPayload(tx, service) || service.nVersion != CProUpServTx::CURRENT_VERSION ||
+            !CheckInputsHash(tx, service, state))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-service-payload");
+        id = service.proTxHash;
+        break;
+    case TRANSACTION_PROVIDER_UPDATE_REGISTRAR:
+        if (!GetTxPayload(tx, registrar) || registrar.nVersion != CProUpRegTx::CURRENT_VERSION ||
+            registrar.nMode != 0 || !CheckInputsHash(tx, registrar, state))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registrar-payload");
+        id = registrar.proTxHash;
+        break;
+    case TRANSACTION_PROVIDER_UPDATE_REVOKE:
+        if (!GetTxPayload(tx, revoke) || revoke.nVersion != CProUpRevTx::CURRENT_VERSION ||
+            revoke.nReason > CProUpRevTx::REASON_LAST || !CheckInputsHash(tx, revoke, state))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-revocation-payload");
+        id = revoke.proTxHash;
+        break;
+    default:
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-update-type");
+    }
+    const auto node = parentList.GetMN(id);
+    if (id.IsNull() || !node)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-update-node");
+    if (!node->pdmnState || node->nOperatorReward != 0)
+        return state.Error("AustraByte update node state unsupported or incomplete");
+    const auto& old = *node->pdmnState;
+    Coin coin;
+    if (old.nRegisteredHeight <= 0 || old.nRegisteredHeight > parent.nHeight ||
+        !RegistrationAmount(old.nRegisteredHeight, old.nCollateralAmount) ||
+        old.keyIDOwner.IsNull() || old.keyIDVoting.IsNull() ||
+        !parentCoins.GetCoin(node->collateralOutpoint, coin) || coin.IsSpent() ||
+        coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(old.nRegisteredHeight) ||
+        coin.out.nValue != old.nCollateralAmount)
+        return state.Error("AustraByte update collateral state inconsistent");
+    for (const auto& in : tx.vin) {
+        if (in.prevout.IsNull() || in.prevout == node->collateralOutpoint)
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-update-spent-collateral");
+    }
+    const int height = parent.nHeight + 1;
+    auto updated = std::make_shared<CDeterministicMNState>(old);
+    if (tx.nType == TRANSACTION_PROVIDER_UPDATE_SERVICE) {
+        const auto& key = old.pubKeyOperator.Get();
+        if (!key.IsValid() || !service.sig.IsValid() ||
+            !service.sig.VerifyInsecure(key, UpdateSigningHash(params, service)))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-service-signature");
+        if (service.addr == CService() || !service.addr.IsValid() || service.addr.GetPort() == 0 ||
+            (!service.addr.IsIPv4() && !service.addr.IsIPv6()) || !service.scriptOperatorPayout.empty())
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-service-address-or-payout");
+        const auto other = parentList.GetUniquePropertyMN(service.addr);
+        if (other && other->proTxHash != id)
+            return state.DoS(100, false, REJECT_DUPLICATE, "bad-abyte-update-duplicate-service");
+        updated->addr = service.addr;
+        updated->scriptOperatorPayout.clear();
+        if (updated->nPoSeBanHeight != -1) {
+            updated->nPoSePenalty = 0;
+            updated->nPoSeBanHeight = -1;
+            updated->nPoSeRevivedHeight = height;
+        }
+    } else if (tx.nType == TRANSACTION_PROVIDER_UPDATE_REGISTRAR) {
+        std::string error;
+        if (registrar.vchSig.size() != 65 ||
+            !CHashSigner::VerifyHash(UpdateSigningHash(params, registrar), old.keyIDOwner, registrar.vchSig, error))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registrar-signature");
+        CTxDestination payout, collateral;
+        if (!registrar.pubKeyOperator.IsValid() || registrar.keyIDVoting.IsNull() ||
+            (!registrar.scriptPayout.IsPayToPublicKeyHash() && !registrar.scriptPayout.IsPayToScriptHash()) ||
+            !ExtractDestination(registrar.scriptPayout, payout) ||
+            payout == CTxDestination(old.keyIDOwner) || payout == CTxDestination(registrar.keyIDVoting) ||
+            !ExtractDestination(coin.out.scriptPubKey, collateral) ||
+            collateral == CTxDestination(old.keyIDOwner) || collateral == CTxDestination(registrar.keyIDVoting))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-registrar-key-or-payout");
+        const auto other = parentList.GetUniquePropertyMN(registrar.pubKeyOperator);
+        if (other && other->proTxHash != id)
+            return state.DoS(100, false, REJECT_DUPLICATE, "bad-abyte-update-duplicate-key");
+        if (old.pubKeyOperator.Get() != registrar.pubKeyOperator) {
+            updated->ResetOperatorFields();
+            updated->BanIfNotBanned(height);
+        }
+        updated->pubKeyOperator.Set(registrar.pubKeyOperator);
+        updated->keyIDVoting = registrar.keyIDVoting;
+        updated->scriptPayout = registrar.scriptPayout;
+    } else {
+        const auto& key = old.pubKeyOperator.Get();
+        if (!key.IsValid() || !revoke.sig.IsValid() ||
+            !revoke.sig.VerifyInsecure(key, UpdateSigningHash(params, revoke)))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-revocation-signature");
+        updated->ResetOperatorFields();
+        updated->BanIfNotBanned(height);
+        updated->nRevocationReason = revoke.nReason;
+    }
+    // Updating an expired node never changes registration height, collateral
+    // amount or the original deadline. Service revival does not revive an
+    // expired collateral tier's payment eligibility.
+    result.node = id;
+    result.collateral = node->collateralOutpoint;
+    result.updated = std::move(updated);
+    return true;
+}
+
 } // namespace Smartnodes
 } // namespace AustrabyteConsensus
 

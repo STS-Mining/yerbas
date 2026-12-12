@@ -675,18 +675,43 @@ bool BuildCandidateSmartnodeList(const Consensus::Params& params, CEvoDB& db,
 
     const int height = parent.nHeight + 1;
     CDeterministicMNList next = parentList;
-    std::set<COutPoint> registrations;
+    std::set<COutPoint> mutations;
     for (size_t i = 1; i < block.vtx.size(); ++i) {
         const auto& tx = *block.vtx[i];
         if (tx.nType == TRANSACTION_NORMAL && tx.vExtraPayload.empty()) continue;
-        if (tx.nVersion != 3 || tx.nType != TRANSACTION_PROVIDER_REGISTER)
-            return state.Error("AustraByte provider update or other special transaction not integrated");
+        if (tx.nVersion != 3)
+            return state.Error("AustraByte special transaction version not integrated");
+        if (tx.nType == TRANSACTION_PROVIDER_UPDATE_SERVICE ||
+            tx.nType == TRANSACTION_PROVIDER_UPDATE_REGISTRAR ||
+            tx.nType == TRANSACTION_PROVIDER_UPDATE_REVOKE) {
+            CandidateUpdate update;
+            if (!CheckCandidateUpdate(params, parent, parentList, parentCoins,
+                                      listAuthenticated, coinsAuthenticated, tx, update, state))
+                return false;
+            if (spent.count(update.collateral) || !mutations.insert(update.collateral).second ||
+                !next.HasMN(update.node))
+                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-update-conflict");
+            if (update.updated->addr != CService()) {
+                const auto other = next.GetUniquePropertyMN(update.updated->addr);
+                if (other && other->proTxHash != update.node)
+                    return state.DoS(100, false, REJECT_DUPLICATE, "bad-abyte-update-duplicate-service");
+            }
+            if (update.updated->pubKeyOperator.Get().IsValid()) {
+                const auto other = next.GetUniquePropertyMN(update.updated->pubKeyOperator.Get());
+                if (other && other->proTxHash != update.node)
+                    return state.DoS(100, false, REJECT_DUPLICATE, "bad-abyte-update-duplicate-key");
+            }
+            next.UpdateMN(update.node, update.updated);
+            continue;
+        }
+        if (tx.nType != TRANSACTION_PROVIDER_REGISTER)
+            return state.Error("AustraByte special transaction not integrated");
         CandidateRegistration reg;
         if (!CheckCandidateRegistration(params, parent, parentCoins, coinsAuthenticated, tx, reg, state))
             return false;
         // Prevent same-block reuse or spending of new collateral, including
         // spends in a different transaction later in the block.
-        if (spent.count(reg.collateral) || !registrations.insert(reg.collateral).second)
+        if (spent.count(reg.collateral) || !mutations.insert(reg.collateral).second)
             return state.DoS(100, false, REJECT_INVALID, "bad-abyte-collateral-conflict");
         const auto& ptx = reg.payload;
         // Retain inherited uniqueness policy, checking BOTH original and

@@ -577,11 +577,15 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, c
 {
     const CAmount moneyLimit = NativeMoneyLimit(consensusParams);
     if (consensusParams.fAustraByteMonetaryRules) {
-        // Candidate provider registrations use ordinary fee conservation.
+        // Candidate provider transactions use ordinary fee conservation.
         // Their payload, collateral and authorization are checked separately.
         const bool ordinary = tx.nType == TRANSACTION_NORMAL && tx.vExtraPayload.empty();
-        const bool registration = tx.nVersion == 3 && tx.nType == TRANSACTION_PROVIDER_REGISTER;
-        if (!ordinary && !registration)
+        const bool provider = tx.nVersion == 3 &&
+            (tx.nType == TRANSACTION_PROVIDER_REGISTER ||
+             tx.nType == TRANSACTION_PROVIDER_UPDATE_SERVICE ||
+             tx.nType == TRANSACTION_PROVIDER_UPDATE_REGISTRAR ||
+             tx.nType == TRANSACTION_PROVIDER_UPDATE_REVOKE);
+        if (!ordinary && !provider)
             return state.Error("AustraByte special transactions are not integrated");
         specialTxFee = 0;
     }

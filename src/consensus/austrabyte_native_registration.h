@@ -25,11 +25,30 @@ bool CheckCandidateRegistration(const Consensus::Params& params, const CBlockInd
                                 const CTransaction& tx, CandidateRegistration& result,
                                 CValidationState& state);
 
-// Registration/spend-only candidate list transition. The supplied list and
+// Development-only signing domains for all three provider updates. Use the
+// parent-authorized key, never the candidate's proposed replacement key.
+uint256 UpdateSigningHash(const Consensus::Params& params, const CProUpServTx& payload);
+uint256 UpdateSigningHash(const Consensus::Params& params, const CProUpRegTx& payload);
+uint256 UpdateSigningHash(const Consensus::Params& params, const CProUpRevTx& payload);
+
+struct CandidateUpdate {
+    uint256 node;
+    COutPoint collateral;
+    CDeterministicMNStateCPtr updated;
+};
+
+// Validate against the authenticated parent, not an evolving list or global
+// tip. Check same-block uniqueness and conflicts when applying the result.
+bool CheckCandidateUpdate(const Consensus::Params& params, const CBlockIndex& parent,
+                          const CDeterministicMNList& parentList, const CCoinsView& parentCoins,
+                          bool listAuthenticated, bool coinsAuthenticated,
+                          const CTransaction& tx, CandidateUpdate& result, CValidationState& state);
+
+// Candidate registration/update/spend list transition. The supplied list and
 // UTXO view must be authenticated by the caller, and fees must come from
 // complete input validation. Uses the actual candidate payment checker.
 // No DB writes, global active-chain reads, runtime activation or quorum
-// processing. Unsupported provider updates fail closed for now.
+// processing. At most one provider mutation per collateral per block.
 bool BuildCandidateSmartnodeList(const Consensus::Params& params, CEvoDB& db,
                                 const CBlockIndex& parent, const CDeterministicMNList& parentList,
                                 const CCoinsView& parentCoins, bool listAuthenticated,
