@@ -8,6 +8,16 @@ The dedicated [AustraByte workflow](../.github/workflows/austrabyte-build.yml) r
 
 ## Build caching
 
+The workflow also verifies the optional Qt configuration in an isolated
+Debian 13 container, using its supported system Qt 6.8+ packages and a
+separate cache scope. Set `AUSTRA_QT_MODE=system` locally only when the Qt
+development prerequisites are installed. The default remains headless.
+Both modes run the full native and private-runtime tests. Qt mode adds all
+seven existing Qt suites with checked JUnit reports and never runs the
+normal inherited GUI. Both modes also build and inspect the actual source
+distribution archive. See the [migration record](austrabyte-rebranding.md)
+for the exact scope and remaining release/GUI limitations.
+
 The development workflow now restores the pinned dependency source archives and built package archives (`depends/sources`, `depends/built`) with the pinned actions/cache v5.1.0 revision (Node.js 24). The exact dependency cache key includes the headless wallet-enabled x86-64 profile, dependency recipes and build-tool/runner fingerprint. The original depends Makefile still runs its package/source checks, assembles the prefix and generates config.site. Do not cache a complete configured tree, final binaries, wallets, logs, or test reports.
 
 A separate ccache directory under runner temporary storage is bounded to 1 GiB (ccache 1G setting) and restored from the latest compatible successful run. Its key includes the same scope plus the run ID and attempt, so a newer run can save new compiler objects rather than being stuck with an immutable first cache. ccache checks compiler content; no relaxed matching options are configured. The native configure stage explicitly requires ccache in CI (`--enable-ccache`), using its existing compiler-wrapper support. Cache counters are reset at the beginning and the build emits ccache-version, ccache-reset and ccache-stats logs, uploaded with the existing build evidence. Local builds retain automatic detection unless AUSTRA_REQUIRE_CCACHE=1 is specified. The build still uses two parallel jobs and still executes every native test and verifies fresh XML evidence. A cache hit never replaces the test run.

@@ -1,0 +1,99 @@
+#!/usr/bin/env python3
+"""Verify actual optional Qt reports or development source archive contents."""
+import argparse
+import pathlib
+import re
+import tarfile
+import xml.etree.ElementTree as ET
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+QT_CASES = {
+    "AssetViewTests": {"assetManagerSelection", "mainnetIssuanceLock", "contentUrls",
+                       "filteringAndSorting", "quantities", "detailsWithoutContent", "imagePreview"},
+    "URITests": {"uriTests"},
+    "PaymentServerTests": {"paymentServerTests"},
+    "RPCNestedTests": {"rpcNestedTests"},
+    "CompatTests": {"bswapTests", "pathConversionTests"},
+    "WalletTests": {"walletTests"},
+    "TrafficGraphDataTests": {"simpleCurrentSampleQueueTests", "accumulationCurrentSampleQueueTests",
+                              "getRangeTests", "switchRangeTests", "clearTests",
+                              "averageBandwidthTest", "averageBandwidthEvery2EmptyTest"},
+}
+DIST_FILES = (
+    "README.md", "README.yerbas.md", "COPYING", "configure.ac",
+    "src/config/austrabyte-config.h.in", "src/austrabyted.cpp", "src/austrabyte-cli.cpp",
+    "src/austrabyte_local_control.h", "src/austrabyte_loopback_peer.h", "src/austrabyte_wallet_file.h",
+    "src/chainparams_austrabyte.h", "src/test/test_austrabyte.cpp", "src/test/test_austrabyte.h",
+    "src/test/test_austrabyte_main.cpp", "src/test/test_austrabyte_fuzzy.cpp",
+    "src/bench/bench_austrabyte.cpp", "doc/austrabyte-rebranding.md",
+)
+
+
+def verify_qt(directory):
+    reports = list(directory.glob("qt-*.xml"))
+    if {p.name for p in reports} != {f"qt-{name}.xml" for name in QT_CASES}:
+        raise ValueError("Missing or unexpected Qt suite reports")
+    total = 0
+    for name, required in QT_CASES.items():
+        root = ET.parse(directory / f"qt-{name}.xml").getroot()
+        if root.tag != "testsuite" or root.get("name") != name:
+            raise ValueError(f"Wrong Qt suite identity: {name}")
+        for counter in ("failures", "errors"):
+            if int(root.attrib[counter]) != 0:
+                raise ValueError(f"Qt suite failed: {name}")
+        if int(root.get("skipped", "0")) != 0:
+            raise ValueError(f"Qt suite skipped cases: {name}")
+        cases = root.findall("testcase")
+        if int(root.attrib["tests"]) != len(cases) or not cases:
+            raise ValueError(f"Incomplete Qt suite: {name}")
+        names = [case.attrib["name"] for case in cases]
+        if len(names) != len(set(names)):
+            raise ValueError(f"Duplicate Qt case: {name}")
+        for case in cases:
+            if any(case.find(tag) is not None for tag in ("failure", "error", "skipped")):
+                raise ValueError(f"Qt case failed or skipped: {name}/{case.get('name')}")
+        methods = {re.split(r"[(:\[]", method, maxsplit=1)[0] for method in names}
+        if not required <= methods:
+            raise ValueError(f"Missing Qt methods: {name}: {sorted(required - methods)}")
+        total += len(cases)
+    print(f"AUSTRABYTE_QT_REPORTS=1 suites={len(QT_CASES)} cases={total}")
+
+
+def verify_dist(archive, source=ROOT):
+    makefile = (source / "Makefile").read_text()
+    version = re.search(r"^VERSION = ([A-Za-z0-9.+-]+)$", makefile, re.M)
+    if not version:
+        raise ValueError("Missing configured source version")
+    prefix = "austrabyte-development-" + version.group(1)
+    if archive.name != prefix + ".tar.gz":
+        raise ValueError("Wrong source archive identity")
+    with tarfile.open(archive, "r:gz") as package:
+        members = package.getmembers()
+        names = [item.name.rstrip("/") for item in members]
+        if len(names) != len(set(names)):
+            raise ValueError("Duplicate source archive paths")
+        for name in names:
+            path = pathlib.PurePosixPath(name)
+            if path.is_absolute() or ".." in path.parts or path.parts[0] != prefix:
+                raise ValueError("Invalid source archive root or path")
+        for path in DIST_FILES:
+            member = package.getmember(prefix + "/" + path)
+            if not member.isfile() or package.extractfile(member).read() != (source / path).read_bytes():
+                raise ValueError("Missing, stale or substituted distribution source: " + path)
+    print(f"AUSTRABYTE_SOURCE_DISTRIBUTION=1 files={len(members)}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--qt-reports", type=pathlib.Path)
+    mode.add_argument("--archive", type=pathlib.Path)
+    args = parser.parse_args()
+    if args.qt_reports:
+        verify_qt(args.qt_reports)
+    else:
+        verify_dist(args.archive)
+
+
+if __name__ == "__main__":
+    main()

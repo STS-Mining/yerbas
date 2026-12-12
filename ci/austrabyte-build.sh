@@ -12,6 +12,17 @@ if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
     echo 'BUILD_JOBS must be a positive integer' >&2
     exit 2
 fi
+qt_mode=${AUSTRA_QT_MODE:-no}
+depends_qt=(NO_QT=1 USE_SYSTEM_QT=)
+configure_qt=(--with-gui=no)
+case "$qt_mode" in
+    no) ;;
+    system)
+        depends_qt=(NO_QT= USE_SYSTEM_QT=1)
+        configure_qt=(--with-gui=qt6 --with-qtdbus=no)
+        ;;
+    *) echo 'AUSTRA_QT_MODE must be no or system' >&2; exit 2 ;;
+esac
 if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
     echo 'This build gate currently supports native Linux x86_64 only' >&2
     exit 2
@@ -98,12 +109,12 @@ if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
 fi
 # The existing dependency build pins its library versions, including BDB.
 host=x86_64-pc-linux-gnu
-run depends make -C depends -j"$jobs" HOST="$host" NO_QT=1 NO_UPNP=1 NO_WALLET= USE_SYSTEM_QT=
+run depends make -C depends -j"$jobs" HOST="$host" "${depends_qt[@]}" NO_UPNP=1 NO_WALLET=
 site="$root/depends/$host/share/config.site"
 test -f "$site"
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
-    --with-gui=no --without-miniupnpc --enable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
+    "${configure_qt[@]}" --without-miniupnpc --enable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
 # Require the canonical generated configuration and reject stale compatibility
 # output; use a fresh checkout when migrating from the previous build stage.
 test -s src/config/austrabyte-config.h
@@ -188,7 +199,7 @@ printf 'AUSTRABYTE_TEST_TARGET_NAMES=1\n' | tee -a "$logs/branding-test-names.lo
 mkdir -p "$logs/test-home" "$logs/test-tmp" "$logs/test-config" "$logs/test-data" "$logs/test-cache"
 export HOME="$logs/test-home" TMPDIR="$logs/test-tmp" XDG_CONFIG_HOME="$logs/test-config" \
     XDG_DATA_HOME="$logs/test-data" XDG_CACHE_HOME="$logs/test-cache" AUSTRABYTE_MINE_GENESIS=0 AUSTRABYTE_MINE_FIRST_BLOCK=0
-run report-selftest python3 -m unittest discover -s ci/tests -p test_austrabyte_report.py -v
+run report-selftest python3 -m unittest discover -s ci/tests -p 'test_austrabyte_*.py' -v
 run fund-python python3 -m unittest discover -s contrib/austrabyte -p test_development_fund.py -v
 run genesis-serialization python3 contrib/austrabyte/genesis_candidate.py
 # Explicitly execute each new suite first, then the full native unit suite.
@@ -225,6 +236,17 @@ grep -Fq 'AUSTRABYTE_OFFLINE_ENCRYPTED_WALLET=1' "$logs/standalone-local-runtime
 grep -Fq 'AUSTRABYTE_OFFLINE_WALLET_BALANCE=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_OFFLINE_WALLET_SIGNING_RUNTIME=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_READONLY_WALLET_RPC=1' "$logs/standalone-local-runtime.log"
+if [[ "$qt_mode" == system ]]; then
+    test -s src/qt/libaustrabyteqt.a
+    test -x src/qt/yerbas-qt
+    test -x src/qt/test/test_austrabyte-qt
+    # Exercise inherited Qt unit fixtures only, never the normal GUI/node.
+    # HOME, TMPDIR and XDG paths are already disposable and private.
+    (cd "$logs"; run qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-qt")
+    run qt-reports python3 ci/verify_austrabyte_optional.py --qt-reports "$logs/test-results"
+    grep -Fq 'AUSTRABYTE_QT_REPORTS=1' "$logs/qt-reports.log"
+    printf 'AUSTRABYTE_QT_BUILD=1\n' | tee "$logs/branding-qt.log"
+fi
 # One explicit mining smoke run, separate from the fast regression suite.
 # Once its verified nonce is captured, replace the search with a fixed fixture.
 if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
@@ -234,4 +256,9 @@ if [[ ${AUSTRA_FIRST_BLOCK_SMOKE:-0} == 1 ]]; then
         --report_sink="$logs/first-block-smoke.xml"
     grep -Fq 'AUSTRABYTE_FIRST_BLOCK_CONNECTED=1' "$logs/first-block-smoke.log"
 fi
+run source-dist make -j"$jobs" dist
+archives=(austrabyte-development-*.tar.gz)
+[[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
+run source-dist-verify python3 ci/verify_austrabyte_optional.py --archive "${archives[0]}"
+grep -Fq 'AUSTRABYTE_SOURCE_DISTRIBUTION=1' "$logs/source-dist-verify.log"
 printf 'PASS: headless build, native tests and private local runtime; public runtime activation remains disabled.\n' | tee "$logs/result.txt"

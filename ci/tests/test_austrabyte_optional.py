@@ -1,0 +1,103 @@
+"""Reject incomplete optional-build evidence and stale source packages."""
+import importlib.util
+import io
+import pathlib
+import tarfile
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+
+SPEC = importlib.util.spec_from_file_location(
+    "optional_evidence", pathlib.Path(__file__).parents[1] / "verify_austrabyte_optional.py")
+VERIFY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(VERIFY)
+
+
+class OptionalEvidenceTests(unittest.TestCase):
+    def reports(self, root):
+        for name, methods in VERIFY.QT_CASES.items():
+            suite = ET.Element("testsuite", name=name, tests=str(len(methods)), failures="0", errors="0")
+            for method in sorted(methods):
+                ET.SubElement(suite, "testcase", name=method)
+            ET.ElementTree(suite).write(root / f"qt-{name}.xml")
+
+    def test_qt_complete(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            self.reports(root)
+            VERIFY.verify_qt(root)
+
+    def test_qt_missing_report(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            self.reports(root)
+            (root / "qt-WalletTests.xml").unlink()
+            with self.assertRaises(ValueError):
+                VERIFY.verify_qt(root)
+
+    def test_qt_invalid_evidence(self):
+        for mutation in ("failed", "skipped", "empty", "duplicate", "missing_method", "truncated"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as name:
+                root = pathlib.Path(name)
+                self.reports(root)
+                path = root / "qt-WalletTests.xml"
+                suite = ET.parse(path).getroot()
+                case = suite[0]
+                if mutation == "failed":
+                    ET.SubElement(case, "failure")
+                elif mutation == "skipped":
+                    ET.SubElement(case, "skipped")
+                elif mutation == "empty":
+                    suite.remove(case)
+                    suite.set("tests", "0")
+                elif mutation == "duplicate":
+                    ET.SubElement(suite, "testcase", name=case.get("name"))
+                    suite.set("tests", "2")
+                elif mutation == "missing_method":
+                    case.set("name", "cleanupTestCase")
+                ET.ElementTree(suite).write(path)
+                if mutation == "truncated":
+                    path.write_text("<testsuite")
+                with self.assertRaises((ValueError, ET.ParseError)):
+                    VERIFY.verify_qt(root)
+
+    def archive(self, root, mutation=""):
+        (root / "Makefile").write_text("VERSION = 1.2.3\n")
+        archive = root / "austrabyte-development-1.2.3.tar.gz"
+        for path in VERIFY.DIST_FILES:
+            target = root / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(path.encode())
+        with tarfile.open(archive, "w:gz") as package:
+            for index, path in enumerate(VERIFY.DIST_FILES):
+                if mutation == "missing" and index == 0:
+                    continue
+                content = (root / path).read_bytes()
+                if mutation == "stale" and index == 0:
+                    content = b"stale data"
+                prefix = "wrong" if mutation == "root" else "austrabyte-development-1.2.3"
+                member = tarfile.TarInfo(prefix + "/" + path)
+                member.size = len(content)
+                package.addfile(member, io.BytesIO(content))
+                if mutation == "duplicate" and index == 0:
+                    package.addfile(member, io.BytesIO(content))
+        return archive
+
+    def test_distribution_complete(self):
+        with tempfile.TemporaryDirectory() as name:
+            root = pathlib.Path(name)
+            VERIFY.verify_dist(self.archive(root), root)
+
+    def test_distribution_invalid(self):
+        for mutation in ("missing", "stale", "root", "duplicate", "identity"):
+            with self.subTest(mutation=mutation), tempfile.TemporaryDirectory() as name:
+                root = pathlib.Path(name)
+                archive = self.archive(root, mutation)
+                if mutation == "identity":
+                    archive = archive.rename(root / "wrong.tar.gz")
+                with self.assertRaises((ValueError, KeyError)):
+                    VERIFY.verify_dist(archive, root)
+
+
+if __name__ == "__main__":
+    unittest.main()

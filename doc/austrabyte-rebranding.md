@@ -168,3 +168,35 @@ its addresses, currency and examples must not be mislabeled as AustraByte.
 5. Repository rename to `STS-Mining/austrabyte` is last, after reviewing branch isolation, existing repository consumers, CI links and remotes. This stage leaves the current repo and main unchanged.
 
 Rebranding alone must not alter network magic, genesis, chain selection, monetary rules, transaction validity, reward schedule or smartnode collateral. Never give inherited public-network binaries AustraByte names just to satisfy a text search. Miningcore integration and public testnet remain later gated work.
+
+## Optional Qt and source-distribution verification
+
+The private RPC identity change passed [build #49](https://github.com/STS-Mining/yerbas/actions/runs/48978899594)
+at `ef4e5121905eb035961fd6ddfecc3fa934a92ec0`: all 404 executed native cases,
+77 required AustraByte cases / 13,864 assertions, the new raw-socket/CLI
+identity regression and all previous runtime checks. Downloaded XML passed
+the report verifier; compiler hits were 476/479 (99.37%).
+
+The development workflow now has a second, isolated Debian 13 job using
+Debian's Qt 6.8-or-newer development packages through the existing supported
+`USE_SYSTEM_QT=1` depends mode. It compiles the inherited Qt application,
+the renamed internal Qt archive and Qt test target. It runs the same full
+native and private-runtime gates plus every existing Qt suite, with
+disposable HOME/TMPDIR/XDG locations and the minimal display backend.
+It never starts the normal GUI application or a public-network daemon.
+The seven JUnit reports must contain all mandatory methods and no failures,
+errors or skipped cases. Both jobs retain fresh test execution and have
+separate toolchain/dependency-scoped caches. Reports and logs alone are
+uploaded, never binaries, wallets or source archives.
+
+Both configurations now run `make dist` and verify the actual development
+source archive's name, single root and exact key source/header/attribution
+contents. Include both current and original upstream READMEs explicitly.
+The evidence verifier has negative regression coverage for missing/stale
+archive files, wrong roots/names, duplicate paths and incomplete/failed/
+skipped Qt reports. These new checks require a successful workflow result.
+
+This is optional-build compatibility verification of the staged source
+changes. It does not make the inherited GUI an AustraByte wallet, approve
+artwork, verify pinned static Qt/cross-platform release installers, or
+establish a rebuild from the source archive. Those remain separate work.
