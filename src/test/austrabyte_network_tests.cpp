@@ -20,7 +20,7 @@ BOOST_AUTO_TEST_CASE(approved_defaults_and_reward_transition)
     BOOST_CHECK_EQUAL(N::P2P_PORT, 17420);
     BOOST_CHECK_EQUAL(N::RPC_PORT, 17419);
     BOOST_CHECK_EQUAL(N::MIN_RELAY_FEE_PER_KB, 1000000);
-    BOOST_CHECK_EQUAL(N::COLLATERAL_GRACE_BLOCKS, 43200);
+    BOOST_CHECK_EQUAL(N::COLLATERAL_GRACE_BLOCKS, 21600);
     BOOST_CHECK_EQUAL(N::DECIMAL_PLACES, 8);
     BOOST_CHECK(N::MINERS_RECEIVE_ALL_ORDINARY_FEES);
     BOOST_CHECK(N::DEVELOPMENT_FUND_REQUIRES_MULTISIG);
@@ -63,7 +63,7 @@ BOOST_AUTO_TEST_CASE(offline_profile_and_no_inherited_authority)
     BOOST_CHECK_EQUAL(consensus.llmqTypeInstantSend, Consensus::LLMQ_NONE);
     BOOST_CHECK_EQUAL(consensus.nSuperblockStartBlock, INT_MAX);
     BOOST_CHECK_EQUAL(consensus.nAssetsForkBlock, INT_MAX);
-    BOOST_CHECK_EQUAL(consensus.nPowTargetSpacing, 60);
+    BOOST_CHECK_EQUAL(consensus.nPowTargetSpacing, 120);
     BOOST_CHECK_EQUAL(consensus.nSmartnodePaymentsStartBlock, 8800);
     BOOST_CHECK(!N::RUNTIME_ENABLED);
     BOOST_CHECK_THROW(CreateChainParams(N::DEVELOPMENT_ID), std::runtime_error);

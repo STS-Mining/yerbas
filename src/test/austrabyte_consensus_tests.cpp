@@ -111,16 +111,19 @@ BOOST_AUTO_TEST_CASE(lifetime_issuance_and_rounding)
 
 BOOST_AUTO_TEST_CASE(collateral_tier_boundaries)
 {
-    const A::Amount coins[] = {200000, 300000, 500000, 800000, 1300000, 2100000, 3000000};
+    const A::Amount coins[] = {200000, 350000, 500000, 800000, 1200000, 1800000};
+    BOOST_CHECK_EQUAL(A::TARGET_SPACING, 120);
+    BOOST_CHECK_EQUAL(A::COLLATERAL_GRACE_BLOCKS, 21600);
+    BOOST_CHECK_EQUAL(A::COLLATERAL_GRACE_BLOCKS * A::TARGET_SPACING, 30 * 24 * 60 * 60);
     BOOST_CHECK_EQUAL(A::RequiredCollateral(-1), 0);
-    const int64_t starts[] = {0, 25600, 43600, 64600, 91600, 125600, 166600};
-    for (int64_t year = 0; year <= 6; ++year) {
+    const int64_t starts[] = {0, 65200, 86200, 113200, 147200, 188200};
+    for (int64_t year = 0; year <= 5; ++year) {
         const int64_t h = starts[year];
         BOOST_CHECK_EQUAL(A::RequiredCollateral(h), coins[year] * 100000000LL);
         if (year > 0) BOOST_CHECK_EQUAL(A::RequiredCollateral(h - 1), coins[year - 1] * 100000000LL);
         BOOST_CHECK_EQUAL(A::RequiredCollateral(h + 1), coins[year] * 100000000LL);
     }
-    BOOST_CHECK_EQUAL(A::RequiredCollateral(std::numeric_limits<int64_t>::max()), 300000000000000LL);
+    BOOST_CHECK_EQUAL(A::RequiredCollateral(std::numeric_limits<int64_t>::max()), 180000000000000LL);
 }
 
 BOOST_AUTO_TEST_CASE(maturity_and_confirmation_boundaries)

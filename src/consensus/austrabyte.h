@@ -12,14 +12,15 @@ using Amount = int64_t;
 constexpr Amount COIN = 100000000LL;
 constexpr Amount MAX_GROSS_ISSUANCE = 8400000000LL * COIN;
 constexpr Amount INITIAL_SUBSIDY = 3000 * COIN;
-constexpr int64_t TARGET_SPACING = 60;
+constexpr int64_t TARGET_SPACING = 120;
 constexpr int64_t REDUCTION_INTERVAL = 555555;
 constexpr int64_t SMARTNODE_START = 8800;
-constexpr int64_t COLLATERAL_GRACE_BLOCKS = 43200;
+constexpr int64_t COLLATERAL_GRACE_BLOCKS = 30 * 24 * 60 * 60 / TARGET_SPACING;
+// Height 68,800 is a no-change milestone: launch collateral is already 200,000.
 // Deadlines are exclusive: the outgoing tier stops qualifying at this height.
-constexpr int64_t COLLATERAL_UPGRADE_DEADLINES[] = {68800, 86800, 107800, 134800, 168800, 209800};
-constexpr Amount COLLATERAL_TIERS[] = {200000, 300000, 500000, 800000, 1300000, 2100000, 3000000};
-constexpr int COLLATERAL_UPGRADES = 6;
+constexpr int64_t COLLATERAL_UPGRADE_DEADLINES[] = {86800, 107800, 134800, 168800, 209800};
+constexpr Amount COLLATERAL_TIERS[] = {200000, 350000, 500000, 800000, 1200000, 1800000};
+constexpr int COLLATERAL_UPGRADES = 5;
 
 inline int64_t CollateralUpgradeStart(int upgrade)
 {

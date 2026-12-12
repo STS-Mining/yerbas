@@ -88,10 +88,9 @@ public:
         // confirmations. The actual UTXO maturity check needs integration.
         consensus.nSmartnodeMinimumConfirmations = COLLATERAL_CONFIRMATIONS;
         consensus.nCollaterals = SmartnodeCollaterals(
-            {{25599, 200000 * COIN}, {43599, 300000 * COIN},
-             {64599, 500000 * COIN}, {91599, 800000 * COIN},
-             {125599, 1300000 * COIN}, {166599, 2100000 * COIN},
-             {INT_MAX, 3000000 * COIN}},
+            {{65199, 200000 * COIN}, {86199, 350000 * COIN},
+             {113199, 500000 * COIN}, {147199, 800000 * COIN},
+             {188199, 1200000 * COIN}, {INT_MAX, 1800000 * COIN}},
             {{SMARTNODE_START - 1, 0}, {INT_MAX, 30}});
         // The inherited collateral class is not sufficient to enforce the
         // new grace period or current-height-only registration eligibility.
