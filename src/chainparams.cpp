@@ -11,6 +11,7 @@
 #include "evo/specialtx.h"
 #include "consensus/merkle.h"
 #include "consensus/consensus.h"
+#include "consensus/austrabyte.h"
 
 #include "tinyformat.h"
 #include "util.h"
@@ -1220,8 +1221,16 @@ void CChainParams::UpdateLLMQParams(size_t totalMnCount, int height, bool lowLLM
     }
 }
 
-int GetCoinbaseMaturity()
+int GetCoinbaseMaturity(const Consensus::Params& consensusParams)
 {
+    if (consensusParams.fAustraByteMonetaryRules)
+        return AustrabyteConsensus::COINBASE_MATURITY;
+    // Preserve the existing legacy private-testnet behavior.
     return Params().NetworkIDString() == CBaseChainParams::TESTNET &&
            gArgs.GetBoolArg("-testnetfastcollateral", false) ? 10 : COINBASE_MATURITY;
+}
+
+int GetCoinbaseMaturity()
+{
+    return GetCoinbaseMaturity(Params().GetConsensus());
 }

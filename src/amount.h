@@ -25,6 +25,18 @@ static const CAmount CENT = 1000000;
  * */
 static const CAmount MAX_MONEY = 21000000 * COIN;
 static const CAmount MAX_ASSET_MONEY = 21000000000 * COIN;
-inline bool MoneyRange(const CAmount& nValue) { return (nValue >= 0 && nValue <= MAX_MONEY); }
+inline bool MoneyRange(const CAmount& nValue, CAmount limit) { return nValue >= 0 && nValue <= limit; }
+inline bool MoneyRange(const CAmount& nValue) { return MoneyRange(nValue, MAX_MONEY); }
+
+// Add two nonnegative native amounts without evaluating an overflowing sum.
+// On failure the accumulator is unchanged. The limit comes from trusted
+// chain parameters, not a serialized transaction or block.
+inline bool CheckedMoneyAdd(CAmount& total, CAmount amount, CAmount limit)
+{
+    if (!MoneyRange(total, limit) || !MoneyRange(amount, limit) || amount > limit - total)
+        return false;
+    total += amount;
+    return true;
+}
 
 #endif //  BITCOIN_AMOUNT_H

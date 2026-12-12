@@ -127,6 +127,8 @@ struct AssetsRewardShare {
  * Parameters that influence chain consensus.
  */
 struct Params {
+    // Only the offline AustraByte profile sets this. Not a user/config option.
+    bool fAustraByteMonetaryRules{false};
     // Fixed-height regression fixture; public networks leave this at -1.
     // Public activation uses the first signed record instead.
     int nLLMQRecoveryHeight{-1};

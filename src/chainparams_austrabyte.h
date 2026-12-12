@@ -24,6 +24,7 @@ public:
     {
         static_assert(!RUNTIME_ENABLED, "Offline profile must remain disabled");
         consensus = Consensus::Params{};
+        consensus.fAustraByteMonetaryRules = true;
         strNetworkID = DEVELOPMENT_ID;
         std::copy(std::begin(DEVELOPMENT_MAGIC), std::end(DEVELOPMENT_MAGIC), pchMessageStart);
         nDefaultPort = P2P_PORT;

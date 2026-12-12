@@ -106,10 +106,14 @@ CTransaction::CTransaction(CMutableTransaction &&tx) : nVersion(tx.nVersion), nT
 
 CAmount CTransaction::GetValueOut() const
 {
+    return GetValueOut(MAX_MONEY);
+}
+
+CAmount CTransaction::GetValueOut(CAmount moneyLimit) const
+{
     CAmount nValueOut = 0;
     for (const auto& tx_out : vout) {
-        nValueOut += tx_out.nValue;
-        if (!MoneyRange(tx_out.nValue) || !MoneyRange(nValueOut))
+        if (!CheckedMoneyAdd(nValueOut, tx_out.nValue, moneyLimit))
             throw std::runtime_error(std::string(__func__) + ": value out of range");
     }
     return nValueOut;

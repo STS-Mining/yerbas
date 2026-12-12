@@ -267,6 +267,8 @@ public:
 
     // Return sum of txouts.
     CAmount GetValueOut() const;
+    // Explicit native-chain amount limit; legacy callers keep the old limit.
+    CAmount GetValueOut(CAmount moneyLimit) const;
     // GetValueIn() is a method on CCoinsViewCache, because
     // inputs must be known to compute value in.
 
