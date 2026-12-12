@@ -68,3 +68,50 @@ src/test/test_yerbas --run_test=austrabyte_native_smartnode_tests
 1. Compile the complete branch, run inherited and new native suites and fix any API/build issues. GitHub direct clone remains unavailable in the current environment.
 2. Integrate the current-height subsidy, native amount/maturity rules, fund script, provider transaction registration/upgrade validation, authenticated parent-list reconstruction and the shared coinbase checks in miner/validation paths. Use identical selection for last-paid list updates and reward outputs; do not inherit chainActive-dependent checks or old founder/superblock rules.
 3. Test full-block connect/disconnect, real reorg around first payout and tier boundaries, restart/reindex/pruning, operator payout policy and multi-node consistency before enabling the independent development network. Do not claim a production-ready Smartnode system from these offline tests.
+
+
+## Read-only collateral schedule RPC
+
+Use the eventual AustraByte CLI with an active AustraByte chain:
+
+```sh
+austrabyte-cli smartnode info
+austrabyte-cli smartnode info current collateral
+austrabyte-cli smartnode info next collateral
+austrabyte-cli smartnode info max collateral
+```
+
+An optional nonnegative block height evaluates the schedule at that height
+instead of the active tip. The current development build still produces
+the inherited `yerbas-cli` and `yerbasd` binaries and does not select
+AustraByte as a live network. On an inherited network, the following is
+an explicit **AustraByte schedule preview**, not a statement of that
+network's collateral requirement:
+
+```sh
+yerbas-cli smartnode info
+yerbas-cli smartnode info current collateral 50000
+yerbas-cli smartnode info next collateral 50000
+yerbas-cli smartnode info max collateral
+```
+
+Responses include the network, ticker, active network, height source,
+payment start, grace blocks and collateral confirmations. `current` is
+the required amount for new registrations at the evaluated height;
+`next_block_registration_amount` helps distinguish the next candidate
+block from the current tip. `next` is the next registration tier and
+`max` is the final scheduled tier. Each tier includes its activation
+height, the previous tier's expiration and its own expiration. Null
+means no such event or no evaluated height. The first tier's start
+height of zero is a schedule boundary, not permission to register
+in genesis.
+
+`next_upgrade_deadline` is independently calculated from the outgoing
+tier's exclusive expiration height and reports which amount expires,
+blocks remaining and the amount required for new registrations at that
+deadline. Grace windows can overlap; the two next events need not be
+the same. `nonexpired_collateral_tiers` is a schedule-only list, not
+proof that any particular registration qualifies. Existing nodes must
+still meet registration, confirmation, UTXO and other eligibility rules.
+No wallet, smartnode mode, network activation or consensus changes are
+required for the preview. The command does not upgrade or move funds.

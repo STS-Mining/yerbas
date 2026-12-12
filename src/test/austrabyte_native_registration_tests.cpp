@@ -9,6 +9,11 @@
 #include "messagesigner.h"
 #include "netbase.h"
 #include "test/test_yerbas.h"
+#include "core_io.h"
+#include "rpc/client.h"
+#include "rpc/server.h"
+
+extern UniValue smartnode(const JSONRPCRequest& request);
 
 #include <boost/test/unit_test.hpp>
 #include <limits>
@@ -1133,4 +1138,104 @@ BOOST_AUTO_TEST_CASE(persistent_missing_corrupt_and_noncanonical_records)
     BOOST_CHECK(D::AuditAncestry(db, third));
 }
 
+BOOST_AUTO_TEST_CASE(collateral_schedule_rpc)
+{
+    // Call the actual registered command dispatcher using the same argument
+    // conversion as the CLI. BasicTestingSetup uses inherited chain params;
+    // the preview must never silently read that chain's height as ABYTE.
+    auto call = [](const std::vector<std::string>& args) {
+        JSONRPCRequest request;
+        request.strMethod = "smartnode";
+        request.params = RPCConvertValues("smartnode", args);
+        return smartnode(request);
+    };
+    auto amount = [](const UniValue& object, const char* key, CAmount expected) {
+        BOOST_CHECK_EQUAL(object[key].write(), ValueFromAmount(expected).write());
+    };
+    const auto schedule = call({"info"});
+    BOOST_CHECK_EQUAL(schedule["network"].get_str(), "AustraByte");
+    BOOST_CHECK_EQUAL(schedule["ticker"].get_str(), "ABYTE");
+    BOOST_CHECK(!schedule["active_chain_is_austrabyte"].get_bool());
+    BOOST_CHECK_EQUAL(schedule["height_source"].get_str(), "schedule_only");
+    BOOST_CHECK(schedule["height"].isNull());
+    BOOST_CHECK(schedule["current"].isNull());
+    BOOST_CHECK(schedule["next"].isNull());
+    BOOST_CHECK_EQUAL(schedule["schedule"].size(), 7U);
+    BOOST_CHECK_EQUAL(schedule["smartnode_payment_start_height"].get_int64(), 8800);
+    BOOST_CHECK_EQUAL(schedule["grace_blocks"].get_int64(), 21600);
+    BOOST_CHECK_EQUAL(schedule["collateral_confirmations"].get_int64(), 50);
+    BOOST_CHECK_THROW(call({"info", "current", "collateral"}), UniValue);
+    BOOST_CHECK_THROW(call({"info", "next", "collateral"}), UniValue);
+    const auto max = call({"info", "max", "collateral"});
+    amount(max["max"], "amount", 1800000 * A::COIN);
+    BOOST_CHECK_EQUAL(max["max"]["registration_from_height"].get_int64(), 188200);
+    BOOST_CHECK_EQUAL(max["max"]["previous_tier_expires_at_height"].get_int64(), 209800);
+    BOOST_CHECK(max["max"]["existing_collateral_expires_at_height"].isNull());
+
+    const int64_t starts[] = {0, 47200, 65200, 86200, 113200, 147200, 188200};
+    const int64_t deadlines[] = {68800, 86800, 107800, 134800, 168800, 209800};
+    const int64_t amounts[] = {100000, 200000, 350000, 500000, 800000, 1200000, 1800000};
+    for (int tier = 0; tier <= A::COLLATERAL_UPGRADES; ++tier) {
+        const auto& row = schedule["schedule"][tier];
+        amount(row, "amount", amounts[tier] * A::COIN);
+        BOOST_CHECK_EQUAL(row["registration_from_height"].get_int64(), starts[tier]);
+        if (tier == 0) BOOST_CHECK(row["previous_tier_expires_at_height"].isNull());
+        else BOOST_CHECK_EQUAL(row["previous_tier_expires_at_height"].get_int64(), deadlines[tier - 1]);
+        if (tier == A::COLLATERAL_UPGRADES) BOOST_CHECK(row["existing_collateral_expires_at_height"].isNull());
+        else BOOST_CHECK_EQUAL(row["existing_collateral_expires_at_height"].get_int64(), deadlines[tier]);
+        const auto at = call({"info", "current", "collateral", std::to_string(starts[tier])});
+        BOOST_CHECK_EQUAL(at["height_source"].get_str(), "explicit_height_preview");
+        BOOST_CHECK_EQUAL(at["height"].get_int64(), starts[tier]);
+        amount(at["current"], "amount", amounts[tier] * A::COIN);
+        if (tier == 0) continue;
+        const auto before = call({"info", "current", "collateral", std::to_string(starts[tier] - 1)});
+        amount(before["current"], "amount", amounts[tier - 1] * A::COIN);
+        amount(before, "next_block_registration_amount", amounts[tier] * A::COIN);
+        const auto next = call({"info", "next", "collateral", std::to_string(starts[tier] - 1)});
+        amount(next["next"], "amount", amounts[tier] * A::COIN);
+        BOOST_CHECK_EQUAL(next["next"]["registration_from_height"].get_int64(), starts[tier]);
+        BOOST_CHECK_EQUAL(next["next"]["previous_tier_expires_at_height"].get_int64(), deadlines[tier - 1]);
+        const auto expiring = call({"info", std::to_string(deadlines[tier - 1] - 1)});
+        BOOST_CHECK_EQUAL(expiring["next_upgrade_deadline"]["height"].get_int64(), deadlines[tier - 1]);
+        BOOST_CHECK_EQUAL(expiring["next_upgrade_deadline"]["blocks_remaining"].get_int64(), 1);
+        amount(expiring["next_upgrade_deadline"], "expiring_amount", amounts[tier - 1] * A::COIN);
+        amount(expiring["next_upgrade_deadline"], "new_registration_amount_at_deadline",
+               A::RequiredCollateral(deadlines[tier - 1]));
+        const auto expired = call({"info", std::to_string(deadlines[tier - 1])});
+        if (tier < A::COLLATERAL_UPGRADES)
+            BOOST_CHECK_EQUAL(expired["next_upgrade_deadline"]["height"].get_int64(), deadlines[tier]);
+        else BOOST_CHECK(expired["next_upgrade_deadline"].isNull());
+        for (unsigned int n = 0; n < expired["nonexpired_collateral_tiers"].size(); ++n)
+            BOOST_CHECK(expired["nonexpired_collateral_tiers"][n]["amount"].write() !=
+                        ValueFromAmount(amounts[tier - 1] * A::COIN).write());
+    }
+    const auto overlap = call({"info", "65200"});
+    amount(overlap["current"], "amount", 350000 * A::COIN);
+    BOOST_CHECK_EQUAL(overlap["nonexpired_collateral_tiers"].size(), 3U);
+    BOOST_CHECK_EQUAL(overlap["next_upgrade_deadline"]["height"].get_int64(), 68800);
+    amount(overlap["next_upgrade_deadline"], "new_registration_amount_at_deadline", 350000 * A::COIN);
+    const auto finalGrace = call({"info", "next collateral", "188200"});
+    BOOST_CHECK(finalGrace["next"].isNull());
+    BOOST_CHECK_EQUAL(finalGrace["next_upgrade_deadline"]["height"].get_int64(), 209800);
+    const auto done = call({"info", "209800"});
+    BOOST_CHECK(done["next"].isNull());
+    BOOST_CHECK(done["next_upgrade_deadline"].isNull());
+    BOOST_CHECK_EQUAL(done["nonexpired_collateral_tiers"].size(), 1U);
+
+    BOOST_CHECK_THROW(call({"info", "-1"}), UniValue);
+    BOOST_CHECK_THROW(call({"info", "2147483648"}), UniValue);
+    BOOST_CHECK_THROW(call({"info", "1.5"}), UniValue);
+    BOOST_CHECK_THROW(call({"info", "invalid"}), UniValue);
+    BOOST_CHECK_THROW(call({"info", "current", "collateral", "0", "extra"}), UniValue);
+    JSONRPCRequest numeric;
+    numeric.params.setArray();
+    numeric.params.push_back("info");
+    numeric.params.push_back(UniValue(68800));
+    amount(smartnode(numeric)["current"], "amount", 350000 * A::COIN);
+    JSONRPCRequest help;
+    help.fHelp = true;
+    help.params.setArray();
+    help.params.push_back("info");
+    BOOST_CHECK_THROW(smartnode(help), std::runtime_error);
+}
 BOOST_AUTO_TEST_SUITE_END()

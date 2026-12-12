@@ -53,7 +53,7 @@ REQUIRED = {
         "service_update_authorization_and_ordinary_fees", "registrar_key_rotation_and_later_service_revival",
         "revocation_requires_operator_and_owner_recovery", "update_conflicts_and_expired_collateral",
         "persistent_genesis_and_atomic_candidate_rollback", "persistent_disk_reopen_and_branch_switch",
-        "persistent_missing_corrupt_and_noncanonical_records",
+        "persistent_missing_corrupt_and_noncanonical_records", "collateral_schedule_rpc",
     ),
     "austrabyte_native_connect_tests": (
         "signed_spends_fees_and_private_overlay", "maturity_relative_locks_and_asset_exclusion",

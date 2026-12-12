@@ -6,6 +6,8 @@
 #include "smartnode/activesmartnode.h"
 #include "base58.h"
 #include "clientversion.h"
+#include "consensus/austrabyte_network.h"
+#include "core_io.h"
 #include "init.h"
 #include "netbase.h"
 #include "validation.h"
@@ -29,6 +31,7 @@
 
 #include <fstream>
 #include <iomanip>
+#include <limits>
 #include <univalue.h>
 
 UniValue smartnodelist(const JSONRPCRequest& request);
@@ -245,6 +248,148 @@ UniValue smartnode_outputs(const JSONRPCRequest& request)
 
 #endif // ENABLE_WALLET
 
+namespace {
+namespace AB = AustrabyteConsensus;
+
+// Read-only presentation of the exact consensus schedule. In particular,
+// the next registration tier and the next expiration are separate events:
+// grace windows overlap. Do not derive either from the legacy collateral map.
+UniValue AustraByteCollateralTier(int tier)
+{
+    if (tier < 0 || tier > AB::COLLATERAL_UPGRADES) return NullUniValue;
+    UniValue out(UniValue::VOBJ);
+    out.push_back(Pair("amount", ValueFromAmount(AB::COLLATERAL_TIERS[tier] * AB::COIN)));
+    out.push_back(Pair("registration_from_height", tier == 0 ? int64_t{0} : AB::CollateralUpgradeStart(tier - 1)));
+    out.push_back(Pair("previous_tier_expires_at_height", tier == 0 ?
+        NullUniValue : UniValue(AB::COLLATERAL_UPGRADE_DEADLINES[tier - 1])));
+    out.push_back(Pair("existing_collateral_expires_at_height", tier == AB::COLLATERAL_UPGRADES ?
+        NullUniValue : UniValue(AB::COLLATERAL_UPGRADE_DEADLINES[tier])));
+    return out;
+}
+
+void smartnode_info_help()
+{
+    throw std::runtime_error(
+        "smartnode info ( current|next|max collateral ) ( height )\n"
+        "Show the AustraByte smartnode collateral schedule (read-only).\n"
+        "Without a selector, return current, next, maximum and the full schedule.\n"
+        "  current collateral - Required collateral for new registrations at height.\n"
+        "  next collateral    - Next registration tier and nearest expiration deadline.\n"
+        "  max collateral     - Final scheduled tier.\n"
+        "Height is optional on an active AustraByte chain; otherwise supply an\n"
+        "explicit nonnegative height for a schedule preview. Without a height on\n"
+        "another network, only the full schedule or maximum can be shown.\n"
+        "Expiration heights are exclusive; old collateral is no longer payable\n"
+        "at its expiration height. Eligibility also requires valid registration,\n"
+        "unspent collateral, confirmations and other consensus checks.\n"
+        "\nExamples:\n"
+        "  smartnode info\n"
+        "  smartnode info current collateral\n"
+        "  smartnode info next collateral 50000\n"
+        "  smartnode info max collateral\n");
+}
+} // namespace
+
+UniValue smartnode_info(const JSONRPCRequest& request)
+{
+    if (request.fHelp) smartnode_info_help();
+
+    std::string mode = "all";
+    unsigned int arg = 2;
+    if (arg < request.params.size() && request.params[arg].isStr()) {
+        const auto selector = request.params[arg].get_str();
+        if (selector == "current" || selector == "next" || selector == "max") {
+            mode = selector;
+            ++arg;
+            if (arg < request.params.size() && request.params[arg].isStr() &&
+                request.params[arg].get_str() == "collateral") ++arg;
+        } else if (selector == "current collateral" || selector == "next collateral" ||
+                   selector == "max collateral") {
+            mode = selector.substr(0, selector.find(' '));
+            ++arg;
+        }
+    }
+    int64_t height = -1;
+    const bool activeAustraByte = Params().GetConsensus().fAustraByteMonetaryRules;
+    std::string source = "schedule_only";
+    if (arg < request.params.size()) {
+        const auto& value = request.params[arg++];
+        if (!value.isStr() && !value.isNum())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "height must be a nonnegative integer");
+        height = ParseInt64V(value, "height");
+        if (height < 0 || height > std::numeric_limits<int>::max())
+            throw JSONRPCError(RPC_INVALID_PARAMETER, "height is outside the supported block-height range");
+        source = "explicit_height_preview";
+    } else if (activeAustraByte) {
+        LOCK(cs_main);
+        const auto* tip = chainActive.Tip();
+        if (!tip) throw JSONRPCError(RPC_INTERNAL_ERROR, "AustraByte chain tip unavailable");
+        height = tip->nHeight;
+        source = "active_chain_tip";
+    } else if (mode == "current" || mode == "next") {
+        throw JSONRPCError(RPC_INVALID_PARAMETER,
+            "AustraByte is not the active network; provide an explicit height for a collateral schedule preview");
+    }
+    if (arg != request.params.size())
+        throw JSONRPCError(RPC_INVALID_PARAMETER, "Too many smartnode info arguments");
+
+    UniValue out(UniValue::VOBJ);
+    out.push_back(Pair("network", AB::Network::NAME));
+    out.push_back(Pair("ticker", AB::Network::TICKER));
+    out.push_back(Pair("active_network", Params().NetworkIDString()));
+    out.push_back(Pair("active_chain_is_austrabyte", activeAustraByte));
+    out.push_back(Pair("height_source", source));
+    out.push_back(Pair("height", height < 0 ? NullUniValue : UniValue(height)));
+    out.push_back(Pair("smartnode_payment_start_height", AB::SMARTNODE_START));
+    out.push_back(Pair("grace_blocks", AB::COLLATERAL_GRACE_BLOCKS));
+    out.push_back(Pair("collateral_confirmations", AB::COLLATERAL_CONFIRMATIONS));
+
+    const int current = AB::CollateralTier(height);
+    if (mode == "all" || mode == "current") {
+        out.push_back(Pair("current", AustraByteCollateralTier(current)));
+        UniValue nonexpired(UniValue::VARR);
+        for (int tier = 0; tier <= current; ++tier) {
+            if (tier == AB::COLLATERAL_UPGRADES || height < AB::COLLATERAL_UPGRADE_DEADLINES[tier])
+                nonexpired.push_back(AustraByteCollateralTier(tier));
+        }
+        out.push_back(Pair("nonexpired_collateral_tiers", height < 0 ? NullUniValue : nonexpired));
+        out.push_back(Pair("next_block_registration_amount",
+            height < 0 || height == std::numeric_limits<int>::max() ? NullUniValue :
+                ValueFromAmount(AB::RequiredCollateral(height + 1))));
+    }
+    if (mode == "all" || mode == "next") {
+        out.push_back(Pair("next", current < 0 ? NullUniValue : AustraByteCollateralTier(current + 1)));
+    }
+    if (mode == "all" || mode == "max") {
+        out.push_back(Pair("max", AustraByteCollateralTier(AB::COLLATERAL_UPGRADES)));
+    }
+    if (mode == "all") {
+        UniValue schedule(UniValue::VARR);
+        for (int tier = 0; tier <= AB::COLLATERAL_UPGRADES; ++tier)
+            schedule.push_back(AustraByteCollateralTier(tier));
+        out.push_back(Pair("schedule", schedule));
+    }
+
+    // The nearest deadline is not necessarily the activation of the next
+    // registration tier. For example, 350,000 is already required for new
+    // registrations when the original 100,000 expires at height 68,800.
+    UniValue deadline;
+    if (height >= 0) {
+        for (int tier = 0; tier < AB::COLLATERAL_UPGRADES; ++tier) {
+            const int64_t expires = AB::COLLATERAL_UPGRADE_DEADLINES[tier];
+            if (expires <= height) continue;
+            deadline.setObject();
+            deadline.push_back(Pair("height", expires));
+            deadline.push_back(Pair("blocks_remaining", expires - height));
+            deadline.push_back(Pair("expiring_amount", ValueFromAmount(AB::COLLATERAL_TIERS[tier] * AB::COIN)));
+            deadline.push_back(Pair("new_registration_amount_at_deadline", ValueFromAmount(AB::RequiredCollateral(expires))));
+            break;
+        }
+    }
+    out.push_back(Pair("next_upgrade_deadline", deadline));
+    return out;
+}
+
 void smartnode_status_help()
 {
     throw std::runtime_error(
@@ -354,6 +499,7 @@ UniValue smartnode_winners(const JSONRPCRequest& request)
 #ifdef ENABLE_WALLET
         "  outputs      - Print smartnode compatible outputs\n"
 #endif // ENABLE_WALLET
+        "  info         - Show AustraByte collateral schedule and upgrade deadlines (see help smartnode info)\n"
         "  status       - Print smartnode status information\n"
         "  list         - Print list of all known smartnodes (see smartnodelist for more info)\n"
         "  winner       - Print info on next smartnode winner to vote for\n"
@@ -386,6 +532,8 @@ UniValue smartnode(const JSONRPCRequest& request)
     } else if (strCommand == "outputs") {
         return smartnode_outputs(request);
 #endif // ENABLE_WALLET
+    } else if (strCommand == "info") {
+        return smartnode_info(request);
     } else if (strCommand == "status") {
         return smartnode_status(request);
     } else if (strCommand == "winners") {
