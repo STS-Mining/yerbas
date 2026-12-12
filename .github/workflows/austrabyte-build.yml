@@ -20,7 +20,6 @@ jobs:
     env:
       BUILD_JOBS: '2'
       FALLBACK_DOWNLOAD_PATH: https://bitcoincore.org/depends-sources
-      AUSTRA_BUILD_LOG_DIR: ${{ runner.temp }}/austrabyte-build-logs
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -31,6 +30,8 @@ jobs:
           sudo apt-get install -y build-essential autoconf automake libtool autotools-dev \
             pkg-config curl ca-certificates python3 python3-venv bsdextrautils cmake zip file
       - name: Build headless node and run native unit tests
+        env:
+          AUSTRA_BUILD_LOG_DIR: ${{ runner.temp }}/austrabyte-build-logs
         run: bash ci/austrabyte-build.sh
       - name: Upload build logs and test reports only
         if: always()
