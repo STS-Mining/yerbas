@@ -1,10 +1,8 @@
-# STSBIT consensus implementation and security test record
+# AustraByte consensus implementation and security test record
 
-## Status: stage 1, monetary rules (not a runnable STSBIT network)
+## Status: stage 1, monetary rules (not a runnable AustraByte network)
 
 The code in [src/consensus/austrabyte.h](../src/consensus/austrabyte.h) is a deterministic reference implementation of the agreed monetary schedule, collateral tiers, maturity and asset burn charge amounts. The new tests are included in the existing unit-test build manifest and can also run without compiling the full node. No production or test network has been configured to use the module yet. In particular, building this branch still builds Yerbas software with the original network identity and live consensus.
-
-The project was renamed from Austrabyte to STSBIT on 12 December 2026. The underlying consensus module, unit tests, their historical test results and source identifiers are unchanged by the branding update. The filenames and commands below retain the original internal name until a coordinated runtime rename.
 
 ## Implementation decisions
 
@@ -37,7 +35,7 @@ After configuring/building the full upstream node, the new suite should be avail
 
 | Area | Finding / next implementation step |
 | --- | --- |
-| Chain separation | A separate zero-issuance development genesis is mined and pinned, with native GhostRider proof and independently verified block ID ([record](austrabyte-genesis.md)); full branch native tests and chain activation remain pending. Generate distinct network magic, ports, datadir and address formats; remove upstream seeds, chainwork, checkpoints, spork keys and historic activation exceptions. Do not enable STSBIT monetary code on any existing Yerbas chain. |
+| Chain separation | A separate zero-issuance development genesis is mined and pinned, with native GhostRider proof and independently verified block ID ([record](austrabyte-genesis.md)); full branch native tests and chain activation remain pending. Generate distinct network magic, ports, datadir and address formats; remove upstream seeds, chainwork, checkpoints, spork keys and historic activation exceptions. Do not enable AustraByte monetary code on any existing Yerbas chain. |
 | Subsidy | Replace inherited height-dependent subsidy only in the new network. Its API takes previous height, whereas the new module takes current height; use an explicit safe conversion. Disable or explicitly account for governance/superblock and any extra issuance paths. |
 | Amount bounds | Inherited src/amount.h MAX_MONEY is 21 million coins, not a supply counter. Audit native range checks, cumulative sums, conversions and all asset/native amount paths before setting the new network limit. Signed 64-bit range alone is not a proof that every intermediate expression is safe. |
 | Coinbase validation | Share one authoritative payout calculator between miner/template creation and block validation; independently enforce total reward, exact burn script and amount, fund script, eligible deterministic payee, fees, no double-counting, and rounding. Existing miner.cpp calls FillBlockPayments and FounderPayment using a reward that includes transaction fees, whereas contextual founder checks compute a subsidy. Do not inherit this mismatch. |
