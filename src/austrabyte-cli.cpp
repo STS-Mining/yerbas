@@ -17,7 +17,8 @@ int main(int argc, char* argv[])
                   << "Commands: getblockchaininfo, getblockcount, getbestblockhash, getchain, getpeerinfo, stop\n"
                   << "            syncfrom /absolute/peer/datadir, submitblock hex (development only)\n"
                   << "            addpeer PORT, removepeer PORT (requires -persistpeers)\n"
-                  << "            getmempoolinfo, getrawmempool, sendrawtransaction HEX (local only)\n";
+                  << "            getmempoolinfo, getrawmempool, sendrawtransaction HEX (local only)\n"
+                  << "            getwalletinfo, getbalance (requires daemon -walletreadonly; read-only)\n";
         return 0;
     }
     try {

@@ -663,3 +663,59 @@ and unchanged saved wallet/pool on an actual validated development
 chain. Positive funded process signing remains outstanding until
 a longer real-development-PoW funding fixture exists. No consensus
 or reward rules are changed.
+
+
+## Private read-only wallet RPC
+
+The first online wallet integration is opt-in and watch-only. Start
+the private foreground development daemon with its existing initialized
+datadir and encrypted wallet:
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-a -walletreadonly
+# From another terminal, same OS user:
+src/austrabyte-cli -datadir=/tmp/abyte-node-a getwalletinfo
+src/austrabyte-cli -datadir=/tmp/abyte-node-a getbalance
+```
+
+The daemon prompts for the existing wallet passphrase before opening
+the committed databases or listening sockets. It authenticates the
+encrypted record under the exclusive datadir lock, derives the public
+ownership scripts and address metadata, and destroys the password and
+decrypted keys before entering foreground service. No passphrase or
+private key is sent through RPC, stored in plaintext, supplied through
+argv, or kept as an unlocked online wallet. The process disables
+dumps while handling the secret. This is not protection against a
+compromised machine or the same OS user.
+
+Both read-only commands return the same structured wallet overview,
+including all addresses and exact atomic/decimal balances. The
+calculation uses the currently validated active coin database,
+smartnode list and in-memory admitted local mempool, not the saved
+startup snapshot. Queries execute on the serialized local control
+thread, so they reflect completed chain transitions and pending
+admission/revalidation without re-opening or mutating the stores.
+The result identifies the active tip, live pending source and whether
+mempool persistence is enabled. The existing blockchain info reports
+whether read-only wallet access is enabled and keeps spending disabled.
+
+Only the private same-user AF_UNIX control socket accepts these wallet
+methods. The separate loopback TCP peer export protocol has no wallet
+operations or wallet metadata. By default, wallet methods are denied,
+even if the encrypted file exists. The option is not persisted; stop
+the process to revoke access. Same-user programs with socket access
+can read the wallet overview during this explicitly enabled session.
+It is not an HTTP/JSON-RPC server, and there is no online passphrase
+unlock, key export, address generation, wallet signing or spending RPC.
+Offline wallet commands remain exclusive and require the daemon to stop.
+The existing manual local raw transaction admission path is unchanged.
+
+The native wallet balance regression suite continues to validate
+positive synthetic balances and pending spends. A new disposable
+runtime gate tests opt-in and wrong-password refusal, read-only
+addresses, disabled spending, live balances following valid blocks
+and a verified stronger-branch switch, nonpersistent mempool mode,
+TCP wallet command refusal, and unchanged encrypted wallet contents
+after shutdown and restart. Funded live-node RPC testing still needs
+a longer valid development funding chain. No public networking or
+consensus changes are introduced.

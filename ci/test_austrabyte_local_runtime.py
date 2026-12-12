@@ -36,6 +36,8 @@ def verify_info(info):
     assert info["development_only"] is True
     assert info["networkactive"] is False
     assert info["wallet_enabled"] is False
+    assert info["wallet_readonly_enabled"] is False
+    assert info["wallet_spending_enabled"] is False
     assert info["mining_enabled"] is False
     assert info["coin_generation"] == 0
     assert info["recovered"] is False
@@ -115,6 +117,7 @@ def main():
     wallet_test()
     wallet_balance_test()
     wallet_signing_test()
+    wallet_readonly_rpc_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -152,10 +155,15 @@ def child(parent, script, nonce):
 
 
 @contextlib.contextmanager
-def running_node(arg, *options):
+def running_node(arg, *options, input_text=None):
     proc = subprocess.Popen([str(DAEMON), arg, *options], stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, text=True)
+                            stderr=subprocess.PIPE, text=True,
+                            stdin=subprocess.PIPE if input_text is not None else None)
     try:
+        if input_text is not None:
+            proc.stdin.write(input_text)
+            proc.stdin.close()
+            proc.stdin = None
         deadline = time.monotonic() + 20
         while time.monotonic() < deadline:
             if proc.poll() is not None:
@@ -1126,6 +1134,119 @@ def wallet_signing_test():
         with running_node(arg):
             assert json.loads(call(CLI, arg, "getmempoolinfo").stdout)["size"] == 0
     print("AUSTRABYTE_OFFLINE_WALLET_SIGNING_RUNTIME=1")
+
+
+def wallet_readonly_rpc_test():
+    password = "disposable read only rpc passphrase\n"
+    wrong = "incorrect read only rpc passphrase\n"
+
+    with tempfile.TemporaryDirectory(prefix="abyte-wrpc-", dir="/tmp") as name:
+        root = pathlib.Path(name).resolve()
+        node, peer = root / "node", root / "peer"
+        for directory in (node, peer):
+            directory.mkdir(mode=0o700)
+            call(DAEMON, "-datadir=" + str(directory), "-init")
+        arg, peer_arg = "-datadir=" + str(node), "-datadir=" + str(peer)
+        primary = node / "abyte-wallet-v1.dat"
+        call(DAEMON, arg, "-walletreadonly", ok=False, input_text=password)
+        assert not (node / "abyte-control.sock").exists()
+        created = json.loads(call(DAEMON, arg, "-walletcreate", input_text=password * 2).stdout)
+        added = json.loads(call(DAEMON, arg, "-walletnewaddress", input_text=password).stdout)
+        addresses = [created["latest_address"], added["latest_address"]]
+        original = primary.read_bytes()
+
+        for args in (("-walletreadonly", "-check"), ("-walletreadonly", "-walletreadonly"),
+                     ("-walletreadonly", "-walletinfo")):
+            call(DAEMON, arg, *args, ok=False, input_text=password)
+        failed = call(DAEMON, arg, "-walletreadonly", "-peerlisten=0", ok=False, input_text=wrong)
+        assert "Wallet authentication failed" in failed.stderr
+        assert password.strip() not in failed.stderr
+        assert not (node / "abyte-control.sock").exists()
+        assert primary.read_bytes() == original
+
+        def rpc(command, *extra, ok=True):
+            reply = call(CLI, arg, command, *extra, ok=ok)
+            if not ok:
+                assert not reply.stdout.strip()
+                return reply
+            assert password.strip() not in reply.stdout + reply.stderr
+            return json.loads(reply.stdout)
+
+        def check(height, tip, persistent):
+            info = rpc("getwalletinfo")
+            assert info == rpc("getbalance")
+            assert info["operation"] == "watch_only"
+            assert info["development_only"] and info["encrypted"] and info["watch_only"]
+            assert not info["spending_enabled"] and not info["private_keys_loaded"]
+            assert info["wallet_rpc_transport"] == "same_user_unix_socket"
+            assert info["key_count"] == 2 and info["addresses"] == addresses
+            assert info["latest_address"] == addresses[-1]
+            assert info["blocks"] == height and info["bestblockhash"] == tip
+            assert info["coinbase_maturity"] == 50
+            assert info["maturity_evaluated_at_height"] == height + 1
+            assert info["balance_source"] == "validated_active_chainstate"
+            assert info["pending_source"] == "live_validated_local_mempool"
+            assert info["mempool_persistent"] is persistent
+            assert info["mempool_transactions"] == 0
+            assert info["balances_atoms"]["confirmed_total"] == 0
+            assert all(value == 0 for value in info["balances_atoms"].values())
+            assert all(value == "0.00000000" for value in info["balances_abyte"].values())
+            assert "snapshot_found" not in info
+            chain = rpc("getblockchaininfo")
+            assert chain["wallet_enabled"] and chain["wallet_readonly_enabled"]
+            assert not chain["wallet_spending_enabled"] and not chain["networkactive"]
+            return info
+
+        with running_node(arg):
+            assert not rpc("getblockchaininfo")["wallet_readonly_enabled"]
+            for command in ("getwalletinfo", "getbalance"):
+                assert "-walletreadonly" in rpc(command, ok=False).stderr
+
+        with running_node(arg, "-walletreadonly", "-peerlisten=0", input_text=password), running_node(peer_arg):
+            check(0, GENESIS, True)
+            for command in ("getnewaddress", "sendtoaddress", "dumpprivkey", "walletpassphrase",
+                            "walletlock", "walletsign", "backupwallet"):
+                rpc(command, ok=False)
+            rpc("getbalance", "extra", ok=False)
+            call(DAEMON, arg, "-walletinfo", ok=False, input_text=password)
+            # The loopback TCP export protocol is not the wallet RPC.
+            port = rpc("getpeerinfo")["listen_port"]
+            for command in ("getwalletinfo", "getbalance"):
+                with socket.create_connection(("127.0.0.1", port), timeout=5) as sock:
+                    sock.sendall((command + "\n").encode())
+                    sock.shutdown(socket.SHUT_WR)
+                    with sock.makefile("rb") as stream:
+                        raw = stream.read()
+                response = json.loads(raw)
+                assert "error" in response and "result" not in response
+                assert all(address.encode() not in raw for address in addresses)
+            rpc("submitblock", FIRST.hex())
+            check(1, FIRST_ID, True)
+            rpc("submitblock", child(FIRST, b"\x52\x00", 802).hex())
+            check(2, SECOND_ID, True)
+            for block in (FIRST, child(FIRST, b"\x52\x51", 1657)):
+                call(CLI, peer_arg, "submitblock", block.hex())
+            sibling = child(FIRST, b"\x52\x51", 1657)
+            call(CLI, peer_arg, "submitblock", child(sibling, b"\x53\x00", 1265).hex())
+            # Real stronger-branch switch must refresh the next query;
+            # the cached wallet holds scripts, never stale balances.
+            switched = rpc("syncfrom", str(peer))
+            assert switched["switched"] and switched["bestblockhash"] == THIRD_ID
+            check(3, THIRD_ID, True)
+
+        with running_node(arg, "-walletreadonly", "-nopersistmempool", input_text=password):
+            check(3, THIRD_ID, False)
+        # Opt-in is not persisted, and the encrypted file is untouched.
+        with running_node(arg):
+            assert not rpc("getblockchaininfo")["wallet_readonly_enabled"]
+            rpc("getbalance", ok=False)
+        offline = json.loads(call(DAEMON, arg, "-walletbalance", input_text=password).stdout)
+        assert offline["bestblockhash"] == THIRD_ID and offline["addresses"] == addresses
+        assert all(value == 0 for value in offline["balances_atoms"].values())
+        assert primary.read_bytes() == original
+        assert not (node / "wallet.dat").exists()
+        assert not list(node.glob(".abyte-wallet-*"))
+    print("AUSTRABYTE_READONLY_WALLET_RPC=1")
 
 
 if __name__ == "__main__":
