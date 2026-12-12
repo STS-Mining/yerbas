@@ -5,6 +5,8 @@
 #include "tx_verify.h"
 
 #include "consensus.h"
+#include "consensus/austrabyte_native_money.h"
+#include <stdexcept>
 #include "chainparams.h"
 #include "primitives/transaction.h"
 #include "script/interpreter.h"
@@ -181,7 +183,7 @@ unsigned int GetTransactionSigOpCount(const CTransaction& tx, const CCoinsViewCa
     return nSigOps;
 }
 
-bool CheckTransaction(const CTransaction& tx, CValidationState &state, int nHeight, CAmount blockReward, bool fMempoolCheck, bool fBlockCheck)
+static bool CheckTransactionWithLimit(const CTransaction& tx, CValidationState &state, int nHeight, CAmount blockReward, bool fMempoolCheck, bool fBlockCheck, CAmount moneyLimit)
 {
     bool allowEmptyTxInOut = false;
     if (tx.nType == TRANSACTION_QUORUM_COMMITMENT) {
@@ -211,10 +213,9 @@ bool CheckTransaction(const CTransaction& tx, CValidationState &state, int nHeig
     {
         if (txout.nValue < 0)
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-vout-negative");
-        if (txout.nValue > MAX_MONEY)
+        if (txout.nValue > moneyLimit)
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-vout-toolarge");
-        nValueOut += txout.nValue;
-        if (!MoneyRange(nValueOut))
+        if (!CheckedMoneyAdd(nValueOut, txout.nValue, moneyLimit))
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-txouttotal-toolarge");
 
         /** YERB START */
@@ -557,8 +558,31 @@ bool CheckTransaction(const CTransaction& tx, CValidationState &state, int nHeig
     return true;
 }
 
+bool CheckTransaction(const CTransaction& tx, CValidationState &state, int nHeight, CAmount blockReward, bool fMempoolCheck, bool fBlockCheck)
+{
+    return CheckTransactionWithLimit(tx, state, nHeight, blockReward, fMempoolCheck, fBlockCheck, MAX_MONEY);
+}
+
+bool CheckTransaction(const CTransaction& tx, CValidationState &state, int nHeight, CAmount blockReward, bool fMempoolCheck, bool fBlockCheck, const Consensus::Params& consensusParams)
+{
+    return CheckTransactionWithLimit(tx, state, nHeight, blockReward, fMempoolCheck, fBlockCheck, Consensus::NativeMoneyLimit(consensusParams));
+}
+
 bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, CAmount& specialTxFee, bool fFeeVerify)
 {
+    return CheckTxInputs(tx, state, inputs, nSpendHeight, txfee, specialTxFee, fFeeVerify, ::Params().GetConsensus());
+}
+
+bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, const CCoinsViewCache& inputs, int nSpendHeight, CAmount& txfee, CAmount& specialTxFee, bool fFeeVerify, const Consensus::Params& consensusParams)
+{
+    const CAmount moneyLimit = NativeMoneyLimit(consensusParams);
+    if (consensusParams.fAustraByteMonetaryRules) {
+        // Asset and other special-fee accounting has not yet been integrated.
+        // Do not allow the inherited special fee collector to mint ABYTE.
+        if (tx.nType != TRANSACTION_NORMAL || !tx.vExtraPayload.empty())
+            return state.Error("AustraByte special transactions are not integrated");
+        specialTxFee = 0;
+    }
     // are the actual inputs available?
     if (!inputs.HaveInputs(tx)) {
         return state.DoS(100, false, REJECT_INVALID, "bad-txns-inputs-missingorspent", false,
@@ -572,20 +596,26 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, c
         assert(!coin.IsSpent());
 
         // If prev is coinbase, check that it's matured
-        if (coin.IsCoinBase() && nSpendHeight - coin.nHeight < GetCoinbaseMaturity()) {
+        const int64_t depth = static_cast<int64_t>(nSpendHeight) - coin.nHeight;
+        if (coin.IsCoinBase() && depth < GetCoinbaseMaturity(consensusParams)) {
             return state.Invalid(false,
                 REJECT_INVALID, "bad-txns-premature-spend-of-coinbase",
-                strprintf("tried to spend coinbase at depth %d", nSpendHeight - coin.nHeight));
+                strprintf("tried to spend coinbase at depth %d", depth));
         }
 
-        // Check for negative or overflow input values
-        nValueIn += coin.out.nValue;
-        if (!MoneyRange(coin.out.nValue) || !MoneyRange(nValueIn)) {
+        // Check before adding: corrupted or attacker-controlled values must
+        // not trigger signed overflow.
+        if (!CheckedMoneyAdd(nValueIn, coin.out.nValue, moneyLimit)) {
             return state.DoS(100, false, REJECT_INVALID, "bad-txns-inputvalues-outofrange");
         }
     }
 
-    const CAmount value_out = tx.GetValueOut();
+    CAmount value_out;
+    try {
+        value_out = tx.GetValueOut(moneyLimit);
+    } catch (const std::runtime_error&) {
+        return state.DoS(100, false, REJECT_INVALID, "bad-txns-txouttotal-toolarge");
+    }
     if (nValueIn < value_out) {
         return state.DoS(100, false, REJECT_INVALID, "bad-txns-in-belowout", false,
             strprintf("value in (%s) < value out (%s)", FormatMoney(nValueIn), FormatMoney(value_out)));
@@ -593,7 +623,7 @@ bool Consensus::CheckTxInputs(const CTransaction& tx, CValidationState& state, c
 
     // Tally transaction fees
     const CAmount txfee_aux = nValueIn - value_out;
-    if (!MoneyRange(txfee_aux)) {
+    if (!MoneyRange(txfee_aux, moneyLimit)) {
         return state.DoS(100, false, REJECT_INVALID, "bad-txns-fee-outofrange");
     }
 

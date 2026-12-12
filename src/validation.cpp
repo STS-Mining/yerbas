@@ -15,6 +15,7 @@
 #include "llmq/quorums_recovery.h"
 #include "checkqueue.h"
 #include "consensus/consensus.h"
+#include "consensus/austrabyte_native_money.h"
 #include "consensus/merkle.h"
 #include "consensus/tx_verify.h"
 #include "consensus/validation.h"
@@ -577,8 +578,11 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
     AssertLockHeld(cs_main);
     if (pfMissingInputs)
         *pfMissingInputs = false;
-    // skip foudner check here
-    if (!CheckTransaction(tx, state, 0, 0))
+    // Do not allow the incomplete AustraByte profile into a live mempool.
+    if (chainparams.GetConsensus().fAustraByteMonetaryRules)
+        return state.Error("AustraByte live mempool integration is disabled");
+    // skip founder check here
+    if (!CheckTransaction(tx, state, 0, 0, false, false, chainparams.GetConsensus()))
         return false; // state filled in by CheckTransaction
 
     if (!ContextualCheckTransaction(tx, state, chainparams.GetConsensus(), chainActive.Tip()))
@@ -687,7 +691,7 @@ static bool AcceptToMemoryPoolWorker(const CChainParams& chainparams, CTxMemPool
 
         CAmount nFees = 0;
         CAmount specialTxFees = 0;
-        if (!Consensus::CheckTxInputs(tx, state, view, GetSpendHeight(view), nFees, specialTxFees, true)) {
+        if (!Consensus::CheckTxInputs(tx, state, view, GetSpendHeight(view), nFees, specialTxFees, true, chainparams.GetConsensus())) {
             return error("%s: Consensus::CheckTxInputs: %s, %s", __func__, tx.GetHash().ToString(), FormatStateMessage(state));
         }
 
@@ -1118,6 +1122,13 @@ NOTE:   unlike bitcoin we are using PREVIOUS block height here,
 */
 CAmount GetBlockSubsidy(int nPrevBits, int nPrevHeight, const Consensus::Params& consensusParams, bool fSuperblockPartOnly)
 {
+    if (consensusParams.fAustraByteMonetaryRules) {
+        // This inherited API takes the previous height. Widen before adding
+        // one, and do not reserve or issue any governance superblock subsidy.
+        if (fSuperblockPartOnly)
+            return 0;
+        return AustrabyteConsensus::SubsidyAtHeight(static_cast<int64_t>(nPrevHeight) + 1);
+    }
 	double nSubsidy = 100;      // (declaring the reward variable and its original/default amount)
     const short owlings = 21262; // amount of blocks between 2 owlings
     int multiplier;              // integer number of owlings
@@ -2234,6 +2245,10 @@ static int64_t nTimeTotal = 0;
 bool CheckBlockFounderPayment(const CBlock& block, CValidationState& state,
                              const Consensus::Params& consensusParams, int blockHeight)
 {
+    // The old founder payment test is not a valid ABYTE reward check.
+    // Until the full candidate-state coinbase path is wired, fail closed.
+    if (consensusParams.fAustraByteMonetaryRules)
+        return state.Error("AustraByte block reward integration is disabled");
     // Preserve the historical previous-height subsidy/payment convention.
     // This check must not be cached by CBlock::fChecked: compact reconstruction
     // and out-of-order delivery do not yet know the block's chain height.
@@ -2256,6 +2271,9 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
 {
     AssertLockHeld(cs_main);
     assert(pindex);
+    // Do not connect even genesis via the incomplete live profile.
+    if (chainparams.GetConsensus().fAustraByteMonetaryRules)
+        return state.Error("AustraByte block connection is disabled");
     // pindex->phashBlock can be null if called by CreateNewBlock/TestBlockValidity
     assert((pindex->phashBlock == nullptr) ||
            (*pindex->phashBlock == block.GetHash()));
@@ -2382,19 +2400,22 @@ static bool ConnectBlock(const CBlock& block, CValidationState& state, CBlockInd
         {
             CAmount txfee = 0;
             CAmount specialTxFee = 0;
-            if (!Consensus::CheckTxInputs(tx, state, view, pindex->nHeight, txfee, specialTxFee, !isSyncing)) {
+            if (!Consensus::CheckTxInputs(tx, state, view, pindex->nHeight, txfee, specialTxFee, !isSyncing, chainparams.GetConsensus())) {
                 return error("%s: Consensus::CheckTxInputs: %s, %s", __func__, tx.GetHash().ToString(), FormatStateMessage(state));
             }
-            nFees += txfee;
-            specialTxFees += specialTxFee;
-            if (!MoneyRange(nFees)) {
+            const CAmount moneyLimit = Consensus::NativeMoneyLimit(chainparams.GetConsensus());
+            if (!CheckedMoneyAdd(nFees, txfee, moneyLimit)) {
                 return state.DoS(100, error("%s: accumulated fee in the block out of range.", __func__),
                                  REJECT_INVALID, "bad-txns-accumulated-fee-outofrange");
             }
-            if (!MoneyRange(specialTxFees)) {
+            // Preserve the legacy signed-special-fee accumulator semantics,
+            // but reject any addition that would leave its valid range.
+            if (specialTxFee < 0 ? specialTxFee < -specialTxFees :
+                                  specialTxFee > moneyLimit - specialTxFees) {
                 return state.DoS(100, error("%s: accumulated specialTxFees in the block out of range.", __func__),
                                  REJECT_INVALID, "bad-txns-accumulated-specialTxFees-outofrange");
             }
+            specialTxFees += specialTxFee;
              /** YERB START START */
             if (!isAssetsactive) {
                 for (auto out : tx.vout)
@@ -4026,8 +4047,9 @@ static bool CheckBlockHeader(const CBlockHeader& block, CValidationState& state,
 
 bool CheckBlock(const CBlock& block, CValidationState& state, const Consensus::Params& consensusParams, int nHeight, bool fCheckPOW, bool fCheckMerkleRoot, bool fDBCheck)
 {
-    // These are checks that are independent of context.
-    if (block.fChecked)
+    // A cached legacy validation result cannot certify a different monetary
+    // profile. Keep the offline ABYTE structural checks uncached.
+    if (!consensusParams.fAustraByteMonetaryRules && block.fChecked)
         return true;
 
     // Check that the header is valid (particularly PoW).  This is mostly
@@ -4074,7 +4096,7 @@ bool CheckBlock(const CBlock& block, CValidationState& state, const Consensus::P
         if (fDBCheck){
             fCheckBlock = false;
         }
-        if (!CheckTransaction(*tx, state, 0, 0, fCheckMempool, fCheckBlock))
+        if (!CheckTransaction(*tx, state, 0, 0, fCheckMempool, fCheckBlock, consensusParams))
             return state.Invalid(false, state.GetRejectCode(), state.GetRejectReason(),
                                  strprintf("Transaction check failed (tx hash %s) %s", tx->GetHash().ToString(), state.GetDebugMessage()));
     }
@@ -4088,7 +4110,7 @@ bool CheckBlock(const CBlock& block, CValidationState& state, const Consensus::P
     if (nSigOps > MaxBlockSigOps(true))
         return state.DoS(100, false, REJECT_INVALID, "bad-blk-sigops", false, "out-of-bounds SigOpCount");
 
-    if (fCheckPOW && fCheckMerkleRoot)
+    if (!consensusParams.fAustraByteMonetaryRules && fCheckPOW && fCheckMerkleRoot)
         block.fChecked = true;
 
     return true;

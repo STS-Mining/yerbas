@@ -44,6 +44,7 @@
 #include <boost/thread.hpp>
 #include <algorithm>
 #include <queue>
+#include <stdexcept>
 #include <utility>
 
 //////////////////////////////////////////////////////////////////////////////
@@ -128,6 +129,9 @@ void BlockAssembler::resetBlock()
 
 std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& scriptPubKeyIn)
 {
+    // Never fall back to the inherited Yerbas payment/template construction.
+    if (chainparams.GetConsensus().fAustraByteMonetaryRules)
+        throw std::runtime_error("AustraByte block template integration is disabled");
     int64_t nTimeStart = GetTimeMicros();
 
     resetBlock();
@@ -197,7 +201,7 @@ std::unique_ptr<CBlockTemplate> BlockAssembler::CreateNewBlock(const CScript& sc
     coinbaseTx.vout[0].scriptPubKey = scriptPubKeyIn;
 
     // NOTE: unlike in bitcoin, we need to pass PREVIOUS block height here
-    CAmount blockReward = nFees + GetBlockSubsidy(pindexPrev->nBits, pindexPrev->nHeight, Params().GetConsensus());
+    CAmount blockReward = nFees + GetBlockSubsidy(pindexPrev->nBits, pindexPrev->nHeight, chainparams.GetConsensus());
     CAmount blockRewardWithSpecialtx = blockReward + nSpecialTxFees;
 
     // Compute regular coinbase transaction.
