@@ -1298,6 +1298,8 @@ int main(int argc, char* argv[])
     if (argc == 2 && (std::string(argv[1]) == "-help" || std::string(argv[1]) == "--help")) {
         std::cout << "AustraByte isolated Linux development node (no real funds or public network)\n"
                   << "Usage: austrabyted -datadir=/absolute/private/path [-init|-check]\n"
+                  << "Suggested directory: $HOME/.austrabyte-development (explicit canonical path required).\n"
+                  << "No default directory or configuration file is loaded; -conf is unsupported.\n"
                   << "-init creates genesis in a new empty mode-0700 directory and exits.\n"
                   << "-check verifies/rebuilds chainstate and exits. Default: foreground local control.\n"
                   << "-peerlisten=PORT enables read-only TCP export on 127.0.0.1 (0 selects a port).\n"

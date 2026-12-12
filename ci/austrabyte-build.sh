@@ -103,7 +103,7 @@ site="$root/depends/$host/share/config.site"
 test -f "$site"
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
-    --with-gui=no --without-miniupnpc --disable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
+    --with-gui=no --without-miniupnpc --enable-bench --enable-wallet --enable-tests "${ccache_args[@]}"
 # Require the canonical generated configuration and reject stale compatibility
 # output; use a fresh checkout when migrating from the previous build stage.
 test -s src/config/austrabyte-config.h
@@ -177,7 +177,10 @@ for source in src/test/test_austrabyte.cpp src/test/test_austrabyte.h \
               src/bench/bench_austrabyte.cpp; do
     test -f "$source"
 done
-# Qt test and benchmark execution require separate future platform gates.
+# Compile/link the renamed benchmark, without executing inherited benchmarks.
+# Qt test compilation still needs the separate GUI configuration.
+test -x src/bench/bench_austrabyte
+printf 'AUSTRABYTE_BENCHMARK_BUILD=1\n' | tee "$logs/branding-benchmark.log"
 test -x src/test/test_austrabyte_fuzzy
 printf 'AUSTRABYTE_TEST_TARGET_NAMES=1\n' | tee -a "$logs/branding-test-names.log"
 # No test sees the user's existing wallets, configuration or data directory.
@@ -207,6 +210,7 @@ run native-all-verify python3 ci/verify_austrabyte_report.py "$logs/native-all.x
 # Only the new local-only development binaries, with disposable private dirs.
 run standalone-local-runtime python3 ci/test_austrabyte_local_runtime.py
 grep -Fq 'AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1' "$logs/standalone-local-runtime.log"
+grep -Fq 'AUSTRABYTE_DIRECTORY_IDENTITY=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_PRIVATE_PROCESS_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_LOOPBACK_AUTO_SYNC=1' "$logs/standalone-local-runtime.log"
 grep -Fq 'AUSTRABYTE_INCREMENTAL_MULTI_PEER_SYNC=1' "$logs/standalone-local-runtime.log"

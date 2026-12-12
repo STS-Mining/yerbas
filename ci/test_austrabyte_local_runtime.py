@@ -19,9 +19,10 @@ CLI = ROOT / "src" / "austrabyte-cli"
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
 
 
-def call(binary, *args, ok=True, input_text=None):
+def call(binary, *args, ok=True, input_text=None, env=None):
     result = subprocess.run([str(binary), *map(str, args)], capture_output=True,
-                            input=input_text, text=True, timeout=30, check=False)
+                            input=input_text, text=True, timeout=30, check=False,
+                            env=env)
     if (result.returncode == 0) != ok:
         raise AssertionError(f"{binary.name} {args}: {result.returncode}\n"
                              f"{result.stdout}\n{result.stderr}")
@@ -106,6 +107,7 @@ def main():
         assert not (node / "wallet.dat").exists()
         assert not (node / "yerbas.conf").exists()
     print("AUSTRABYTE_STANDALONE_LOCAL_RUNTIME=1")
+    directory_identity_test()
     peer_sync_test()
     print("AUSTRABYTE_PRIVATE_PROCESS_SYNC=1")
     loopback_sync_test()
@@ -155,10 +157,11 @@ def child(parent, script, nonce):
 
 
 @contextlib.contextmanager
-def running_node(arg, *options, input_text=None):
+def running_node(arg, *options, input_text=None, env=None):
     proc = subprocess.Popen([str(DAEMON), arg, *options], stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, text=True,
-                            stdin=subprocess.PIPE if input_text is not None else None)
+                            stdin=subprocess.PIPE if input_text is not None else None,
+                            env=env)
     try:
         if input_text is not None:
             proc.stdin.write(input_text)
@@ -170,14 +173,14 @@ def running_node(arg, *options, input_text=None):
                 stdout, stderr = proc.communicate()
                 raise AssertionError(f"Daemon exited: {stdout}\n{stderr}")
             check = subprocess.run([str(CLI), arg, "getblockcount"],
-                                   capture_output=True, text=True, timeout=5)
+                                   capture_output=True, text=True, timeout=5, env=env)
             if check.returncode == 0:
                 break
             time.sleep(0.1)
         else:
             raise AssertionError("Private local control socket unavailable")
         yield
-        call(CLI, arg, "stop")
+        call(CLI, arg, "stop", env=env)
         stdout, stderr = proc.communicate(timeout=10)
         assert proc.returncode == 0, (stdout, stderr)
     finally:
@@ -188,6 +191,81 @@ def running_node(arg, *options, input_text=None):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.communicate()
+
+
+def directory_identity_test():
+    # Test only in a disposable simulated home. The name is a convention,
+    # not a default-path resolver or an automatic migration of existing data.
+    with tempfile.TemporaryDirectory(prefix="abyte-path-", dir="/tmp") as name:
+        home = pathlib.Path(name).resolve()
+        legacy = home / ".yerbascore"
+        legacy.mkdir(mode=0o700)
+        foreign_config = legacy / "yerbas.conf"
+        foreign_wallet = legacy / "wallet.dat"
+        foreign_config.write_bytes(b"unrecognized-foreign-option=1\n")
+        foreign_wallet.write_bytes(b"disposable foreign wallet sentinel")
+        env = dict(os.environ, HOME=str(home),
+                   XDG_CONFIG_HOME=str(home / "config"),
+                   XDG_DATA_HOME=str(home / "data"),
+                   XDG_CACHE_HOME=str(home / "cache"))
+        node = home / ".austrabyte-development"
+        arg = "-datadir=" + str(node)
+        foreign_arg = "-datadir=" + str(legacy)
+        expected_legacy = {foreign_config.name: foreign_config.read_bytes(),
+                           foreign_wallet.name: foreign_wallet.read_bytes()}
+        def check_foreign():
+            assert {p.name: p.read_bytes() for p in legacy.iterdir()} == expected_legacy
+
+        for binary in (DAEMON, CLI):
+            help_text = call(binary, "--help", env=env).stdout
+            assert ".austrabyte-development" in help_text
+            assert "No default directory or configuration file" in help_text
+        call(DAEMON, "-init", ok=False, env=env)
+        call(DAEMON, "-check", ok=False, env=env)
+        call(CLI, "getblockcount", ok=False, env=env)
+        call(DAEMON, foreign_arg, "-init", ok=False, env=env)
+        call(DAEMON, foreign_arg, "-check", ok=False, env=env)
+        call(CLI, foreign_arg, "getblockcount", ok=False, env=env)
+        assert not node.exists()
+        check_foreign()
+
+        node.mkdir(mode=0o700)
+        verify_info(json.loads(call(DAEMON, arg, "-init", env=env).stdout))
+        assert (node / "abyte-development.identity").is_file()
+        assert (node / "abyte-development.lock").is_file()
+        assert (node / "abyte-evodb").is_dir()
+        assert (node / "abyte-coins-0").is_dir()
+        assert not (node / "wallet.dat").exists()
+        assert not (node / "abyte-wallet-v1.dat").exists()
+        for config_name in ("austrabyte.conf", "yerbas.conf"):
+            assert not (node / config_name).exists()
+
+        # Neither configuration spelling is currently a supported input.
+        # Invalid options would fail startup if accidentally parsed.
+        config_files = {node / "austrabyte.conf": b"invalid-development-option=1\n",
+                        node / "yerbas.conf": b"invalid-inherited-option=1\n"}
+        for config, content in config_files.items():
+            config.write_bytes(content)
+            assert "Unsupported or duplicate development option" in call(
+                DAEMON, arg, "-check", "-conf=" + str(config),
+                ok=False, env=env).stderr
+            call(CLI, "-conf=" + str(config), "getblockcount", ok=False, env=env)
+
+        # Even an initialized, conventionally named directory is not an
+        # implicit default. The caller must explicitly select it.
+        call(DAEMON, "-check", ok=False, env=env)
+        call(CLI, "getblockcount", ok=False, env=env)
+        verify_info(json.loads(call(DAEMON, arg, "-check", env=env).stdout))
+        with running_node(arg, env=env):
+            assert (node / "abyte-control.sock").is_socket()
+            verify_info(json.loads(call(CLI, arg, "getblockchaininfo", env=env).stdout))
+            call(CLI, "getblockcount", ok=False, env=env)
+            call(CLI, foreign_arg, "getblockcount", ok=False, env=env)
+        assert not (node / "abyte-control.sock").exists()
+        for config, content in config_files.items():
+            assert config.read_bytes() == content
+        check_foreign()
+    print("AUSTRABYTE_DIRECTORY_IDENTITY=1")
 
 
 def peer_sync_test():

@@ -107,9 +107,29 @@ package is for development, not a release of AustraByte public-network
 binaries. Qt, benchmark, actual distribution archive, installer and
 Gitian builds still need their own verification.
 
+## Stage 4a — private development directory and configuration identity
+
+Build #47 verified the source-package identity and inherited application
+separation with zero active legacy configuration-header references.
+Enable compilation/linking of the renamed headless benchmark in the
+existing CI gate without running the inherited benchmarks. Optional Qt
+and release packaging verification remain separate.
+
+For the private development programs, document
+`$HOME/.austrabyte-development` as the suggested explicit directory, never
+an automatic default. Both programs explain this in their help. Preserve
+the existing `abyte-` storage names, formats, private-directory checks,
+and explicit path requirement. No configuration file is supported; do
+not introduce implicit reads, migration, or fallback to the inherited
+data directory. Add a required disposable-home runtime regression covering
+missing paths, rejection of inherited directories and config options,
+the conventionally named directory, unchanged legacy sentinel files and
+ignored configuration-file names. No inherited runtime default, service,
+wallet or network setting is modified.
+
 ## Remaining stages
 
-1. Verify the generated source-package identity and optional Qt/benchmark and packaging builds. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
+1. Verify the private directory identity regression and benchmark build. Verify optional Qt and packaging builds separately. Review the public shared consensus ABI and its symbols separately; avoid silent binary-incompatible substitution.
 2. Separate or retire the inherited network entry points before assigning production AustraByte binary names. The existing private `austrabyted` and `austrabyte-cli` are not aliases for inherited executables. Keep public runtime disabled.
 3. Migrate configuration/data-directory names, user-facing logs/RPC strings, translation resources, UI assets, icons, installer and package metadata. Verify actual binary images separately. Do not silently access or migrate existing upstream wallets/configuration.
 4. Review every remaining tracked match and path against a narrow explicit list of copyright, provenance/history and immutable consensus-data exceptions. Add a final zero-unapproved-reference gate and separately verify generated output and GUI/package builds.

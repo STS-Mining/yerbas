@@ -160,6 +160,36 @@ src/austrabyte-cli -datadir=/tmp/abyte-my-dev stop
 src/austrabyted -datadir=/tmp/abyte-my-dev -check
 ```
 
+### Development directory and configuration identity
+
+The suggested persistent development directory on Linux is
+`$HOME/.austrabyte-development`. This is a naming convention, **not a
+default**. For a new private development instance, explicitly create a
+directory and pass its canonical path:
+
+```sh
+devdir="$(realpath "$HOME")/.austrabyte-development"
+mkdir -m 700 "$devdir"
+src/austrabyted -datadir="$devdir" -init
+src/austrabyted -datadir="$devdir"
+# From a second terminal, set devdir again before using it.
+```
+
+The local CLI requires the same explicit `-datadir`. Existing marked
+AustraByte development directories at other valid paths remain supported.
+Neither program reads a configuration file or accepts `-conf`; neither
+`austrabyte.conf` nor `yerbas.conf` is created or read. Configure the
+supported development options explicitly on the command line. Do not
+copy an inherited config or wallet into a development directory.
+
+The identity marker, process lock, local socket, EvoDB, numbered coin
+generations and encrypted development wallet already use the distinct
+`abyte-` prefix. Their on-disk names and formats are intentionally
+unchanged to preserve existing development state. The native directory
+regression uses a disposable simulated home, proves the absence of a
+default or configuration fallback, verifies the private file namespace
+and checks that a foreign directory and its contents remain untouched.
+
 Do not use any existing Yerbas or other wallet/coin data directory.
 The runtime refuses unmarked directories on normal startup and
 nonempty directories on initialization (except its own lock file).
