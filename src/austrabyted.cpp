@@ -7,6 +7,7 @@
 #include "austrabyte_local_control.h"
 #include "austrabyte_loopback_peer.h"
 #include "consensus/austrabyte_native_startup.h"
+#include "consensus/austrabyte_native_mempool.h"
 #include "crypto/sha256.h"
 #include "key.h"
 #include "random.h"
@@ -92,6 +93,7 @@ UniValue Info(const X::OpenedChainstate& opened)
     result.push_back(Pair("local_peer_sync", true));
     result.push_back(Pair("wallet_enabled", false));
     result.push_back(Pair("mining_enabled", false));
+    result.push_back(Pair("mempool_enabled", true));
     result.push_back(Pair("blocks", tip.index.nHeight));
     result.push_back(Pair("bestblockhash", tip.hash.GetHex()));
     result.push_back(Pair("genesis", opened.history.front()->hash.GetHex()));
@@ -319,6 +321,44 @@ public:
     ~Listener() { if (!path.empty()) ::unlink(path.c_str()); }
     int Get() const { return fd.Get(); }
 };
+
+std::set<uint256> ConfirmedTransactions(const X::OpenedChainstate& opened)
+{
+    std::set<uint256> ids;
+    for (const auto& entry : opened.history)
+        for (const auto& tx : entry->block.vtx)
+            ids.insert(tx->GetHash());
+    return ids;
+}
+
+CTransactionRef DecodePendingTransaction(const std::string& hex)
+{
+    if (hex.empty() || hex.size() > 2 * X::DEVELOPMENT_MEMPOOL_MAX_TX_BYTES ||
+        hex.size() % 2 || !IsHex(hex))
+        throw std::runtime_error("Invalid or oversized development transaction encoding");
+    CDataStream stream(ParseHex(hex), SER_NETWORK, PROTOCOL_VERSION);
+    CMutableTransaction tx;
+    stream >> tx;
+    CDataStream encoded(SER_NETWORK, PROTOCOL_VERSION);
+    encoded << tx;
+    if (!stream.empty() || HexStr(encoded.begin(), encoded.end()) != hex)
+        throw std::runtime_error("Noncanonical development transaction encoding");
+    return MakeTransactionRef(tx);
+}
+
+UniValue MempoolInfo(const X::DevelopmentMempool& pool)
+{
+    UniValue result(UniValue::VOBJ);
+    result.push_back(Pair("size", static_cast<uint64_t>(pool.Entries().size())));
+    result.push_back(Pair("bytes", static_cast<uint64_t>(pool.Bytes())));
+    result.push_back(Pair("total_fee_atoms", pool.Fees()));
+    result.push_back(Pair("bestblockhash", pool.Tip().GetHex()));
+    result.push_back(Pair("max_transactions", static_cast<uint64_t>(X::DEVELOPMENT_MEMPOOL_MAX_TXS)));
+    result.push_back(Pair("max_bytes", static_cast<uint64_t>(X::DEVELOPMENT_MEMPOOL_MAX_BYTES)));
+    result.push_back(Pair("persistent", false));
+    result.push_back(Pair("relay_enabled", false));
+    return result;
+}
 
 P::Snapshot PeerSnapshot(const X::OpenedChainstate& opened, const std::string& instance,
                          bool discovery, const std::vector<int>& hints)
@@ -683,6 +723,22 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
+    X::DevelopmentMempool mempool;
+    const auto mempoolParams = X::Parameters(fund);
+    auto revalidateMempool = [&]() {
+        CValidationState state;
+        // An unexpected internal failure after a committed chain change
+        // must stop service rather than expose a stale pool.
+        try {
+            if (!mempool.Revalidate(mempoolParams, opened.history.back()->index,
+                *opened.coins, ConfirmedTransactions(opened), state))
+                throw std::runtime_error("Development mempool revalidation failed: " + state.GetRejectReason());
+        } catch (...) {
+            stopping = 1;
+            throw;
+        }
+    };
+    revalidateMempool();
     PeerStatus peers;
     peers.persistent = persistent;
     peers.discovery = discovery;
@@ -741,6 +797,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                     peer.lastSwitched = result["switched"].get_bool();
                     if (!peer.lastSwitched)
                         throw std::runtime_error("Verified higher-work candidate was not activated");
+                    revalidateMempool();
                     refreshSnapshot();
                     peer.downloaded += delta.downloaded;
                     peer.hexBytes += delta.hexBytes;
@@ -784,7 +841,21 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
             try {
                 const auto command = L::ReadLine(client.Get(), L::MAX_REQUEST);
                 const auto prior = opened.history.back()->hash;
-                if (command == "getpeerinfo") {
+                if (command == "getmempoolinfo") {
+                    response.push_back(Pair("result", MempoolInfo(mempool)));
+                } else if (command == "getrawmempool") {
+                    UniValue ids(UniValue::VARR);
+                    for (const auto& entry : mempool.Entries())
+                        ids.push_back(entry.tx->GetHash().GetHex());
+                    response.push_back(Pair("result", ids));
+                } else if (command.compare(0, 19, "sendrawtransaction ") == 0) {
+                    const auto tx = DecodePendingTransaction(command.substr(19));
+                    CValidationState state;
+                    if (!mempool.Admit(mempoolParams, opened.history.back()->index,
+                        *opened.coins, ConfirmedTransactions(opened), tx, state))
+                        throw std::runtime_error("Development transaction rejected: " + state.GetRejectReason());
+                    response.push_back(Pair("result", tx->GetHash().GetHex()));
+                } else if (command == "getpeerinfo") {
                     response.push_back(Pair("result", peers.Info()));
                 } else if (command.compare(0, 8, "addpeer ") == 0 ||
                            command.compare(0, 11, "removepeer ") == 0) {
@@ -820,7 +891,10 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                     response.push_back(Pair("result", peers.Info()));
                 } else {
                     const auto result = Dispatch(command, root, db, fund, opened);
-                    if (opened.history.back()->hash != prior) refreshSnapshot();
+                    if (opened.history.back()->hash != prior) {
+                        revalidateMempool();
+                        refreshSnapshot();
+                    }
                     response.push_back(Pair("result", result));
                 }
             } catch (const std::exception& e) {

@@ -110,6 +110,7 @@ def main():
     print("AUSTRABYTE_LOOPBACK_AUTO_SYNC=1")
     header_rejection_test()
     discovery_test()
+    mempool_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -645,6 +646,50 @@ def discovery_test():
                 with running_node(a, "-persistpeers"):
                     assert [p["port"] for p in peers(a)["peers"]] == [bport, cport]
     print("AUSTRABYTE_PEER_HANDSHAKE_DISCOVERY=1")
+
+
+def mempool_test():
+    # At height one no spendable mature reward exists. Verify real daemon
+    # admission refuses invalid, missing-input and immature transactions.
+    # Positive signed/dependent admission is covered by the native suite.
+    with tempfile.TemporaryDirectory(prefix="abyte-mempool-", dir="/tmp") as name:
+        node = pathlib.Path(name).resolve() / "node"
+        node.mkdir(mode=0o700)
+        arg = "-datadir=" + str(node)
+        call(DAEMON, arg, "-init")
+
+        def pool(tip):
+            info = json.loads(call(CLI, arg, "getmempoolinfo").stdout)
+            assert info["bestblockhash"] == tip
+            assert info["size"] == info["bytes"] == info["total_fee_atoms"] == 0
+            assert not info["relay_enabled"] and not info["persistent"]
+            assert json.loads(call(CLI, arg, "getrawmempool").stdout) == []
+
+        def spend(txid):
+            # Version 2 normal tx, one input/output, no unlocking script
+            # required for the pinned public OP_TRUE reward fixture.
+            return (struct.pack("<I", 2) + b"\x01" + txid + struct.pack("<I", 0) +
+                    b"\x00" + b"\xff" * 4 + b"\x01" + struct.pack("<Q", 100) +
+                    b"\x01\x51" + struct.pack("<I", 0))
+
+        with running_node(arg):
+            pool(GENESIS)
+            call(CLI, arg, "sendrawtransaction", "invalid", ok=False)
+            call(CLI, arg, "sendrawtransaction", FIRST[81:].hex(), ok=False)
+            missing = spend(b"\xaa" * 32)
+            result = call(CLI, arg, "sendrawtransaction", missing.hex(), ok=False)
+            assert "missingorspent" in result.stderr, result.stderr
+            call(CLI, arg, "submitblock", FIRST.hex())
+            pool(FIRST_ID)
+            immature = spend(hash256(FIRST[81:]))
+            result = call(CLI, arg, "sendrawtransaction", immature.hex(), ok=False)
+            assert "premature-spend-of-coinbase" in result.stderr, result.stderr
+            call(CLI, arg, "sendrawtransaction", (immature + b"\x00").hex(), ok=False)
+            pool(FIRST_ID)
+            assert call(CLI, arg, "getbestblockhash").stdout.strip() == FIRST_ID
+        with running_node(arg):
+            pool(FIRST_ID)
+    print("AUSTRABYTE_LOCAL_MEMPOOL_RPC=1")
 
 
 if __name__ == "__main__":

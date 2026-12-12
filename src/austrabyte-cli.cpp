@@ -16,7 +16,8 @@ int main(int argc, char* argv[])
                   << "Usage: austrabyte-cli -datadir=/absolute/private/path command\n"
                   << "Commands: getblockchaininfo, getblockcount, getbestblockhash, getchain, getpeerinfo, stop\n"
                   << "            syncfrom /absolute/peer/datadir, submitblock hex (development only)\n"
-                  << "            addpeer PORT, removepeer PORT (requires -persistpeers)\n";
+                  << "            addpeer PORT, removepeer PORT (requires -persistpeers)\n"
+                  << "            getmempoolinfo, getrawmempool, sendrawtransaction HEX (local only)\n";
         return 0;
     }
     try {
@@ -24,7 +25,8 @@ int main(int argc, char* argv[])
             throw std::runtime_error("Use -datadir=/absolute/private/path command [argument]");
         std::string command(argv[2]);
         const bool needsArg = command == "syncfrom" || command == "submitblock" ||
-                              command == "addpeer" || command == "removepeer";
+                              command == "addpeer" || command == "removepeer" ||
+                              command == "sendrawtransaction";
         if ((needsArg && argc != 4) || (!needsArg && argc != 3))
             throw std::runtime_error("Incorrect number of development command arguments");
         if (needsArg) command += " " + std::string(argv[3]);

@@ -296,6 +296,34 @@ struct PreparedBody {
 // returns an unflushed UTXO overlay, not durable or authenticated state.
 // Full Connect below adds header/PoW checks, exact reward selection,
 // provider authorization and persistent child-state staging.
+// Shared spend checks for the block connector and the bounded development
+// mempool. Requires a structurally checked non-coinbase transaction and
+// the candidate spend height/parent. Does not mutate the coin view.
+inline bool CheckSpendInputs(const Consensus::Params& params, const CTransaction& tx,
+                             const CBlockIndex& index, const CCoinsViewCache& view,
+                             unsigned int flags, CAmount& fee, CValidationState& state)
+{
+    CAmount special = 0;
+    if (!Consensus::CheckTxInputs(tx, state, view, index.nHeight, fee, special, true, params))
+        return false;
+    if (special != 0)
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-fees");
+    if (!RelativeLocks(tx, view, index))
+        return state.DoS(100, false, REJECT_INVALID, "bad-abyte-relative-lock");
+    for (unsigned int n = 0; n < tx.vin.size(); ++n) {
+        const auto& coin = view.AccessCoin(tx.vin[n].prevout);
+        if (coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(index.nHeight) ||
+            !NativeSpend(tx.vin[n].scriptSig, coin.out.scriptPubKey) ||
+            !VerifyScript(tx.vin[n].scriptSig, coin.out.scriptPubKey, flags,
+                          TransactionSignatureChecker(&tx, n, coin.out.nValue)))
+            return state.DoS(100, false, REJECT_INVALID, "bad-abyte-input-script");
+    }
+    return true;
+}
+
+constexpr unsigned int DEVELOPMENT_SCRIPT_FLAGS = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
+    SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_NULLDUMMY;
+
 inline bool PrepareBody(const Consensus::Params& params, const CBlock& block,
                         const CBlockIndex& index, CCoinsViewCache& parentCoins,
                         PreparedBody& result, CValidationState& state)
@@ -317,8 +345,7 @@ inline bool PrepareBody(const Consensus::Params& params, const CBlock& block,
         return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-merkle");
     if (!Payments::CheckMandatory(params, block, index.nHeight, state)) return false;
     auto view = std::make_unique<CCoinsViewCache>(static_cast<CCoinsView*>(&parentCoins));
-    const unsigned int flags = SCRIPT_VERIFY_P2SH | SCRIPT_VERIFY_DERSIG |
-        SCRIPT_VERIFY_CHECKLOCKTIMEVERIFY | SCRIPT_VERIFY_CHECKSEQUENCEVERIFY | SCRIPT_VERIFY_NULLDUMMY;
+    const unsigned int flags = DEVELOPMENT_SCRIPT_FLAGS;
     CAmount fees = 0;
     BodyUndo undo;
     undo.blockHash = block.GetHash();
@@ -344,21 +371,11 @@ inline bool PrepareBody(const Consensus::Params& params, const CBlock& block,
                 return state.DoS(100, false, REJECT_INVALID, "bad-abyte-duplicate-utxo");
         }
         if (i != 0) {
-            CAmount fee = 0, special = 0;
-            if (!Consensus::CheckTxInputs(tx, state, *view, index.nHeight, fee, special, true, params))
+            CAmount fee = 0;
+            if (!CheckSpendInputs(params, tx, index, *view, flags, fee, state))
                 return false;
-            if (special != 0 || !CheckedMoneyAdd(fees, fee, MAX_GROSS_ISSUANCE))
+            if (!CheckedMoneyAdd(fees, fee, MAX_GROSS_ISSUANCE))
                 return state.DoS(100, false, REJECT_INVALID, "bad-abyte-block-fees");
-            if (!RelativeLocks(tx, *view, index))
-                return state.DoS(100, false, REJECT_INVALID, "bad-abyte-relative-lock");
-            for (unsigned int n = 0; n < tx.vin.size(); ++n) {
-                const auto& coin = view->AccessCoin(tx.vin[n].prevout);
-                if (coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(index.nHeight) ||
-                    !NativeSpend(tx.vin[n].scriptSig, coin.out.scriptPubKey) ||
-                    !VerifyScript(tx.vin[n].scriptSig, coin.out.scriptPubKey, flags,
-                                  TransactionSignatureChecker(&tx, n, coin.out.nValue)))
-                    return state.DoS(100, false, REJECT_INVALID, "bad-abyte-input-script");
-            }
         }
         sigops += GetTransactionSigOpCount(tx, *view, flags);
         if (sigops > MaxBlockSigOps(true))

@@ -361,3 +361,38 @@ and three real processes discovering and explicitly approving a peer.
 All previous header/body/reorganisation and persistence checks remain.
 No external addresses, public seed servers, real-value funds, public
 network activation or consensus changes are introduced.
+
+
+## Bounded ordinary-transaction development mempool
+
+The independent node now maintains an in-memory pending pool. Local
+sendrawtransaction HEX accepts canonical serialized ordinary transactions;
+getrawmempool returns pending transaction IDs, and getmempoolinfo reports
+counts, bytes, atomic-unit fees and the checked chain tip. The shared
+CheckSpendInputs helper retains the isolated block connector's input,
+amount, maturity, relative-lock and script checks; the fee sum check
+remains in the connector. The pool uses private overlays only and never
+writes confirmed coins or reward state. Pending parents can fund children
+in insertion order, and first accepted spend wins (no replacement).
+The pool revalidates on any committed chain change, dropping confirmed
+entries, conflicts, newly invalid spends and their dependent children.
+It does not resurrect disconnected block transactions.
+
+Temporary policy: 64 transactions, 16 KiB per transaction, 128 KiB total.
+Zero fees are permitted by this local test policy; no production relay
+fee policy, package selection, expiry or persistent pool is implemented.
+Provider/asset and coinbase transactions are refused at admission. Normal
+block validation remains authoritative; pool admission is not a promise
+that a transaction can be mined in a particular block. The new pool does
+not invoke the inherited global-chain mempool. No transaction relay,
+wallet, signing service, mining template, or new network capability
+is enabled in this change. All agreed consensus settings are unchanged.
+
+The required native case uses synthetic mature funding to check signed
+spends, dependent transactions, fees, maturity, locks, invalid scripts,
+double spends, confirmation, conflicting branch revalidation and capacity.
+A process test exercises canonical CLI rejection, an immature actual
+first-block reward, missing inputs, and pool status after chain changes
+and restart. Positive mature transaction admission through the running
+daemon and multi-node transaction relay require a later verified longer
+development chain fixture.

@@ -1,6 +1,7 @@
 // Distributed under the MIT software license, see COPYING.
 #include "consensus/austrabyte_native_connect.h"
 #include "consensus/austrabyte_native_startup.h"
+#include "consensus/austrabyte_native_mempool.h"
 #include "key.h"
 #include "test/test_yerbas.h"
 #include "utilstrencodings.h"
@@ -2397,5 +2398,173 @@ BOOST_AUTO_TEST_CASE(startup_selects_verified_coin_generation)
         BOOST_CHECK(!fs::exists(X::CoinGenerationPath(temp.path, 5)));
     }
     std::cout << "AUSTRABYTE_STARTUP_RECOVERY_GENERATION=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(development_mempool_admission_and_revalidation)
+{
+    // Synthetic body-only UTXOs test ordinary spending without mining
+    // 50 blocks in CI. No fixture becomes an accepted network state.
+    BodyFixture f;
+    X::DevelopmentMempool pool;
+    std::set<uint256> confirmed;
+    CValidationState init;
+    BOOST_REQUIRE(pool.Revalidate(f.params, f.parent, f.coins, confirmed, init));
+    CKey key;
+    key.MakeNewKey(true);
+    const CScript lock = GetScriptForRawPubKey(key.GetPubKey());
+    const COutPoint original(uint256S("ab01"), 0), immature(uint256S("ab02"), 0),
+        regular(uint256S("ab03"), 0), missing(uint256S("ab04"), 0);
+    f.coins.AddCoin(original, Coin(CTxOut(100, lock), 1, true), false);
+    f.coins.AddCoin(immature, Coin(CTxOut(100, CScript() << OP_TRUE), 2, true), false);
+    f.coins.AddCoin(regular, Coin(CTxOut(100, CScript() << OP_TRUE), 50, false), false);
+    auto first = Spend(original, 90);
+    std::vector<unsigned char> sig;
+    BOOST_REQUIRE(key.Sign(SignatureHash(lock, CTransaction(first), 0,
+        SIGHASH_ALL, 100, SIGVERSION_BASE), sig));
+    sig.push_back(SIGHASH_ALL);
+    first.vin[0].scriptSig = CScript() << sig;
+    const auto firstId = first.GetHash();
+    const COutPoint intermediate(firstId, 0);
+    auto child = Spend(intermediate, 83);
+    const auto childId = child.GetHash();
+    const COutPoint childOutput(childId, 0);
+
+    auto admit = [&](const CMutableTransaction& tx) {
+        CValidationState state;
+        BOOST_REQUIRE_MESSAGE(pool.Admit(f.params, f.parent, f.coins, confirmed,
+            MakeTransactionRef(tx), state), state.GetRejectReason());
+    };
+    auto reject = [&](const CMutableTransaction& tx, const std::string& reason) {
+        const auto count = pool.Entries().size();
+        const auto bytes = pool.Bytes();
+        const auto fees = pool.Fees();
+        CValidationState state;
+        BOOST_CHECK(!pool.Admit(f.params, f.parent, f.coins, confirmed,
+            MakeTransactionRef(tx), state));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), reason);
+        BOOST_CHECK_EQUAL(pool.Entries().size(), count);
+        BOOST_CHECK_EQUAL(pool.Bytes(), bytes);
+        BOOST_CHECK_EQUAL(pool.Fees(), fees);
+        BOOST_CHECK(f.coins.GetBestBlock() == f.parentHash);
+    };
+    auto invalidSig = first;
+    invalidSig.vin[0].scriptSig = CScript();
+    reject(invalidSig, "bad-abyte-input-script");
+    reject(Spend(immature, 99), "bad-txns-premature-spend-of-coinbase");
+    reject(Spend(missing, 1), "bad-txns-inputs-missingorspent");
+    reject(Spend(regular, 101), "bad-txns-in-belowout");
+    auto locked = Spend(regular, 99);
+    locked.vin[0].nSequence = 2;
+    reject(locked, "bad-abyte-relative-lock");
+    locked.nLockTime = 51;
+    reject(locked, "bad-abyte-transaction-size-or-finality");
+    reject(Spend(regular, 99, CScript() << OP_YERB_ASSET << OP_TRUE),
+           "bad-abyte-asset-or-output-script");
+    auto special = Spend(regular, 99);
+    special.nVersion = 3;
+    special.nType = TRANSACTION_PROVIDER_REGISTER;
+    special.vExtraPayload = {1};
+    reject(special, "bad-abyte-mempool-transaction-type");
+    const auto coinbase = BodyCandidate(f.params, f.parent, {}, 0);
+    reject(CMutableTransaction(*coinbase.vtx[0]), "bad-abyte-mempool-transaction-type");
+    reject(child, "bad-txns-inputs-missingorspent");
+    admit(first);
+    reject(first, "bad-abyte-mempool-duplicate");
+    auto conflict = first;
+    conflict.vout[0].nValue = 89;
+    reject(conflict, "bad-txns-inputs-missingorspent");
+    auto lockedChild = child;
+    lockedChild.vin[0].nSequence = 1;
+    reject(lockedChild, "bad-abyte-relative-lock");
+    admit(child);
+    BOOST_REQUIRE_EQUAL(pool.Entries().size(), 2U);
+    BOOST_CHECK(pool.Entries()[0].tx->GetHash() == firstId);
+    BOOST_CHECK(pool.Entries()[1].tx->GetHash() == childId);
+    BOOST_CHECK_EQUAL(pool.Fees(), 17);
+    BOOST_CHECK_EQUAL(pool.Bytes(), ::GetSerializeSize(CTransaction(first), SER_NETWORK, PROTOCOL_VERSION) +
+                                   ::GetSerializeSize(CTransaction(child), SER_NETWORK, PROTOCOL_VERSION));
+    BOOST_CHECK(f.coins.HaveCoin(original));
+    BOOST_CHECK(!f.coins.HaveCoin(intermediate));
+    BOOST_CHECK(!f.coins.HaveCoin(childOutput));
+
+    // The block body connector independently agrees on these two
+    // transactions and fees.
+    X::PreparedBody together;
+    BOOST_REQUIRE(f.Prepare({first, child}, together, 17));
+    BOOST_CHECK_EQUAL(together.fees, pool.Fees());
+    BOOST_CHECK(together.coins->HaveCoin(childOutput));
+
+    // Confirm only the first transaction. The child is still valid
+    // against its now-confirmed input, and must remain in the pool.
+    const auto mined = BodyCandidate(f.params, f.parent, {first}, 10);
+    const auto minedHash = mined.GetHash();
+    CBlockIndex minedIndex;
+    Index(minedIndex, mined, minedHash, 51, &f.parent);
+    X::PreparedBody minedBody;
+    CValidationState validBlock;
+    BOOST_REQUIRE(f.Prepare(mined, minedBody, validBlock));
+    confirmed.insert(firstId);
+    CValidationState stale;
+    BOOST_CHECK(!pool.Admit(f.params, minedIndex, *minedBody.coins,
+        confirmed, MakeTransactionRef(child), stale));
+    CValidationState afterMine;
+    BOOST_REQUIRE(pool.Revalidate(f.params, minedIndex, *minedBody.coins, confirmed, afterMine));
+    BOOST_REQUIRE_EQUAL(pool.Entries().size(), 1U);
+    BOOST_CHECK(pool.Entries()[0].tx->GetHash() == childId);
+    BOOST_CHECK_EQUAL(pool.Fees(), 7);
+    BOOST_CHECK(minedBody.coins->HaveCoin(intermediate));
+    BOOST_CHECK(!minedBody.coins->HaveCoin(childOutput));
+
+    // Model a conflicting active branch: the original input is spent
+    // by another transaction and the pending child no longer has input.
+    CCoinsViewCache alternate(static_cast<CCoinsView*>(&f.coins));
+    BOOST_REQUIRE(alternate.SpendCoin(original));
+    const uint256 alternateHash = uint256S("abcd");
+    alternate.SetBestBlock(alternateHash);
+    CBlockIndex alternateIndex = minedIndex;
+    alternateIndex.phashBlock = &alternateHash;
+    confirmed.clear();
+    CValidationState reorg;
+    BOOST_REQUIRE(pool.Revalidate(f.params, alternateIndex, alternate, confirmed, reorg));
+    BOOST_CHECK(pool.Entries().empty());
+    BOOST_CHECK_EQUAL(pool.Bytes(), 0U);
+    BOOST_CHECK_EQUAL(pool.Fees(), 0);
+    BOOST_CHECK(f.coins.HaveCoin(original));
+    BOOST_CHECK(!alternate.HaveCoin(intermediate));
+
+    // Revalidation also evicts a parent and its dependent child when a
+    // previously mature coinbase becomes immature on a shorter branch.
+    CValidationState back;
+    BOOST_REQUIRE(pool.Revalidate(f.params, f.parent, f.coins, confirmed, back));
+    admit(first);
+    admit(child);
+    BodyFixture shorter(49);
+    shorter.coins.AddCoin(original, Coin(CTxOut(100, lock), 1, true), false);
+    CValidationState shorterState;
+    BOOST_REQUIRE(pool.Revalidate(shorter.params, shorter.parent, shorter.coins,
+        confirmed, shorterState));
+    BOOST_CHECK(pool.Entries().empty());
+    BOOST_CHECK(shorter.coins.HaveCoin(original));
+
+    // Bounded admission policy and fee accounting, independent of mining.
+    BodyFixture capacity;
+    X::DevelopmentMempool capped;
+    CValidationState capInit;
+    BOOST_REQUIRE(capped.Revalidate(capacity.params, capacity.parent,
+        capacity.coins, {}, capInit));
+    for (size_t i = 0; i <= X::DEVELOPMENT_MEMPOOL_MAX_TXS; ++i) {
+        const COutPoint out(uint256S("ac01"), i);
+        capacity.coins.AddCoin(out, Coin(CTxOut(10, CScript() << OP_TRUE), 1, false), false);
+        CValidationState state;
+        const bool accepted = capped.Admit(capacity.params, capacity.parent, capacity.coins,
+            {}, MakeTransactionRef(Spend(out, 9)), state);
+        BOOST_CHECK_EQUAL(accepted, i < X::DEVELOPMENT_MEMPOOL_MAX_TXS);
+        BOOST_CHECK(capacity.coins.HaveCoin(out));
+    }
+    BOOST_CHECK_EQUAL(capped.Entries().size(), X::DEVELOPMENT_MEMPOOL_MAX_TXS);
+    BOOST_CHECK_EQUAL(capped.Fees(), X::DEVELOPMENT_MEMPOOL_MAX_TXS);
+    CValidationState wrongTip;
+    BOOST_CHECK(!capped.Revalidate(capacity.params, capacity.parent, alternate, {}, wrongTip));
+    BOOST_CHECK_EQUAL(capped.Entries().size(), X::DEVELOPMENT_MEMPOOL_MAX_TXS);
+    std::cout << "AUSTRABYTE_MEMPOOL_ADMISSION_REVALIDATION=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
