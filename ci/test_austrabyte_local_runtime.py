@@ -109,6 +109,7 @@ def main():
     loopback_sync_test()
     print("AUSTRABYTE_LOOPBACK_AUTO_SYNC=1")
     header_rejection_test()
+    discovery_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -258,13 +259,13 @@ def loopback_sync_test():
                 if not chunk:
                     break
                 data += chunk
-                assert len(data) <= 65 * 256 + 64
+                assert len(data) <= 65 * 256 + 256
             fields = bytes(data).decode().split()
-            assert fields[:2] == ["abyte-dev-v3", "getheaders"]
-            assert fields[-1] == GENESIS
-            reply = {"result": {"protocol": 3, "chain": "austrabyte-dev",
-                                "genesis": "00" * 32, "ancestor": GENESIS,
-                                "tip": GENESIS, "headers": []}}
+            assert fields[:3] == ["abyte-dev-v4", "hello", GENESIS]
+            reply = {"result": {"protocol": 4, "chain": "austrabyte-dev",
+                                "genesis": "00" * 32, "challenge": fields[3],
+                                "instance": "ab" * 32, "listen_port": self.server.server_address[1],
+                                "capabilities": ["headers-v1", "blocks-v1"], "peer_hints": []}}
             self.request.sendall(json.dumps(reply).encode() + b"\n")
             self.request.shutdown(socket.SHUT_WR)
 
@@ -364,11 +365,21 @@ def loopback_sync_test():
                 with sock.makefile("rb") as response:
                     return json.loads(response.read())
 
+        def hello(port):
+            challenge = "cd" * 32
+            result = request(port, f"abyte-dev-v4 hello {GENESIS} {challenge}\n")["result"]
+            assert result["protocol"] == 4 and result["challenge"] == challenge
+            assert result["listen_port"] == port
+            assert {"headers-v1", "blocks-v1"} <= set(result["capabilities"])
+            return result
+
         def locator(port, hashes):
-            return request(port, "abyte-dev-v3 getheaders " + " ".join(hashes) + "\n")
+            instance = hello(port)["instance"]
+            return request(port, f"abyte-dev-v4 getheaders {instance} " + " ".join(hashes) + "\n")
 
         def bodies(port, ancestor, tip):
-            return request(port, f"abyte-dev-v3 getblocks {ancestor} {tip}\n")
+            instance = hello(port)["instance"]
+            return request(port, f"abyte-dev-v4 getblocks {instance} {ancestor} {tip}\n")
 
         # A third independent process can catch up while one configured
         # peer persistently returns incompatible chain identity.
@@ -381,7 +392,7 @@ def loopback_sync_test():
         with running_node(arg_b, "-peerlisten=0"):
             good_port = peers(arg_b)["listen_port"]
             fork = locator(good_port, [SECOND_ID, FIRST_ID, GENESIS])["result"]
-            assert fork["protocol"] == 3 and fork["genesis"] == GENESIS
+            assert fork["protocol"] == 4 and fork["genesis"] == GENESIS
             assert fork["ancestor"] == FIRST_ID and fork["tip"] == THIRD_ID
             assert fork["headers"] == [sibling[:80].hex(), third[:80].hex()]
             assert "blocks" not in fork
@@ -399,6 +410,8 @@ def loopback_sync_test():
             assert "error" in locator(good_port, [GENESIS, GENESIS])
             assert "error" in request(good_port, "abyte-dev-v1 getchain\n")
             assert "error" in request(good_port, "abyte-dev-v2 getblocks " + GENESIS + "\n")
+            assert "error" in request(good_port, "abyte-dev-v3 getheaders " + GENESIS + "\n")
+            assert "error" in request(good_port, "abyte-dev-v4 getheaders " + "00" * 32 + " " + GENESIS + "\n")
             with socketserver.TCPServer(("127.0.0.1", 0), WrongGenesis) as fake:
                 bad_port = fake.server_address[1]
                 worker = threading.Thread(target=fake.serve_forever, daemon=True)
@@ -415,7 +428,9 @@ def loopback_sync_test():
                                  "already-current incremental poll")
                         status = peers(arg_c)
                         entries = {entry["port"]: entry for entry in status["peers"]}
-                        assert status["protocol"] == 3 and status["sync_port"] is None
+                        assert status["protocol"] == 4 and status["sync_port"] is None
+                        assert entries[good_port]["handshake_successes"] >= 2
+                        assert entries[bad_port]["handshake_successes"] == 0
                         assert status["persistent_peers"] is True
                         assert entries[bad_port]["sync_failures"] > 0
                         assert "identity" in entries[bad_port]["last_error"]
@@ -474,11 +489,28 @@ def header_rejection_test():
                 if not chunk:
                     break
                 data += chunk
-                assert len(data) <= 65 * 256 + 64
+                assert len(data) <= 65 * 256 + 256
             fields = bytes(data).decode().split()
             self.server.requests.append(fields[1])
-            result = {"protocol": 3, "chain": "austrabyte-dev", "genesis": GENESIS,
-                      "ancestor": FIRST_ID, "tip": THIRD_ID}
+            instance = "ab" * 32
+            result = {"protocol": 4, "chain": "austrabyte-dev", "genesis": GENESIS,
+                      "instance": instance}
+            if fields[1] == "hello":
+                assert fields[2] == GENESIS
+                result.update(challenge=fields[3], listen_port=self.server.server_address[1],
+                              capabilities=["headers-v1", "blocks-v1"], peer_hints=[])
+                if self.server.mode == "missing-capability":
+                    result["capabilities"] = ["headers-v1"]
+                elif self.server.mode == "wrong-challenge":
+                    result["challenge"] = "00" * 32
+                elif self.server.mode == "malformed-hints":
+                    result["capabilities"].append("peer-hints-v1")
+                    result["peer_hints"] = ["8.8.8.8:17420"]
+                self.request.sendall(json.dumps({"result": result}).encode() + b"\n")
+                self.request.shutdown(socket.SHUT_WR)
+                return
+            result.update(ancestor=FIRST_ID, tip=THIRD_ID)
+            assert fields[2] == instance
             if fields[1] == "getheaders":
                 result["headers"] = [sibling[:80].hex(), third[:80].hex()]
                 if self.server.mode == "bad-difficulty":
@@ -488,11 +520,13 @@ def header_rejection_test():
                     result["tip"] = block_id(wrong)
                 elif self.server.mode == "bad-tip":
                     result["tip"] = SECOND_ID
+                elif self.server.mode == "changed-instance":
+                    result["instance"] = "ac" * 32
                 elif self.server.mode == "equal":
                     result["headers"] = [sibling[:80].hex()]
                     result["tip"] = SIBLING_ID
             else:
-                assert fields == ["abyte-dev-v3", "getblocks", FIRST_ID, THIRD_ID]
+                assert fields == ["abyte-dev-v4", "getblocks", instance, FIRST_ID, THIRD_ID]
                 assert self.server.mode in ("wrong-body-header", "bad-body")
                 bad = bytearray(third)
                 if self.server.mode == "wrong-body-header":
@@ -512,6 +546,10 @@ def header_rejection_test():
             call(CLI, arg, "submitblock", FIRST.hex())
             call(CLI, arg, "submitblock", second.hex())
         for mode, expected_error, requests in [
+            ("missing-capability", "capability", 0),
+            ("wrong-challenge", "challenge", 0),
+            ("malformed-hints", "hint", 0),
+            ("changed-instance", "identity", 0),
             ("bad-difficulty", "difficulty", 0),
             ("bad-tip", "tip", 0),
             ("equal", "", 0),
@@ -541,7 +579,9 @@ def header_rejection_test():
                         assert status["downloaded_blocks"] == 0
                         assert bool(status["block_requests"]) == bool(requests)
                         assert call(CLI, arg, "getbestblockhash").stdout.strip() == SECOND_ID
-                    assert "getheaders" in fake.requests
+                    assert "hello" in fake.requests
+                    assert ("getheaders" in fake.requests) == (mode not in (
+                        "missing-capability", "wrong-challenge", "malformed-hints"))
                     assert ("getblocks" in fake.requests) == bool(requests)
                 finally:
                     fake.shutdown()
@@ -549,6 +589,62 @@ def header_rejection_test():
         checked = json.loads(call(DAEMON, arg, "-check").stdout)
         assert checked["bestblockhash"] == SECOND_ID and not checked["recovered"]
     print("AUSTRABYTE_HEADER_FIRST_VALIDATION=1")
+
+
+def discovery_test():
+    with tempfile.TemporaryDirectory(prefix="abyte-discovery-", dir="/tmp") as name:
+        root = pathlib.Path(name).resolve()
+        args = []
+        for label in ("a", "b", "c"):
+            node = root / label
+            node.mkdir(mode=0o700)
+            arg = "-datadir=" + str(node)
+            call(DAEMON, arg, "-init")
+            args.append(arg)
+        a, b, c = args
+
+        def peers(arg):
+            return json.loads(call(CLI, arg, "getpeerinfo").stdout)
+
+        def wait_for(predicate, description):
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                if predicate():
+                    return
+                time.sleep(0.1)
+            raise AssertionError("Timed out: " + description)
+
+        with running_node(c, "-peerlisten=0"):
+            cport = peers(c)["listen_port"]
+            with running_node(b, "-peerlisten=0", "-discoverpeers", f"-peerport={cport}"):
+                bport = peers(b)["listen_port"]
+                wait_for(lambda: peers(b)["sync_successes"] > 0, "B verifies C")
+                # Discovery disabled by default, even if the peer advertises.
+                with running_node(a, f"-peerport={bport}"):
+                    wait_for(lambda: peers(a)["sync_successes"] > 0, "A verifies B")
+                    assert not peers(a)["discovery_enabled"]
+                    assert peers(a)["discovered_peers"] == []
+                # Opt in, but a hint alone must not open a connection to C.
+                with running_node(a, "-discoverpeers", "-persistpeers", f"-peerport={bport}"):
+                    wait_for(lambda: bool(peers(a)["discovered_peers"]), "A learns C from B")
+                    info = peers(a)
+                    assert info["discovered_peers"] == [
+                        {"port": cport, "learned_from_port": bport, "verified": False}]
+                    assert [p["port"] for p in info["peers"]] == [bport]
+                    assert "peer-hints-v1" in info["peers"][0]["capabilities"]
+                # Hints are volatile. Only B was saved.
+                with running_node(a, "-persistpeers"):
+                    assert [p["port"] for p in peers(a)["peers"]] == [bport]
+                    assert peers(a)["discovered_peers"] == []
+                with running_node(a, "-persistpeers", "-discoverpeers"):
+                    wait_for(lambda: bool(peers(a)["discovered_peers"]), "rediscover C")
+                    call(CLI, a, "addpeer", str(cport))
+                    wait_for(lambda: any(p["port"] == cport and p["sync_successes"] > 0
+                                         for p in peers(a)["peers"]), "approved C connects")
+                    assert peers(a)["discovered_peers"] == []
+                with running_node(a, "-persistpeers"):
+                    assert [p["port"] for p in peers(a)["peers"]] == [bport, cport]
+    print("AUSTRABYTE_PEER_HANDSHAKE_DISCOVERY=1")
 
 
 if __name__ == "__main__":

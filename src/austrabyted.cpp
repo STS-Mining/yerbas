@@ -18,6 +18,7 @@
 #include <univalue.h>
 #include <csignal>
 #include <iostream>
+#include <map>
 #include <poll.h>
 
 namespace A = AustrabyteConsensus;
@@ -319,10 +320,14 @@ public:
     int Get() const { return fd.Get(); }
 };
 
-P::Snapshot PeerSnapshot(const X::OpenedChainstate& opened)
+P::Snapshot PeerSnapshot(const X::OpenedChainstate& opened, const std::string& instance,
+                         bool discovery, const std::vector<int>& hints)
 {
     P::Snapshot snapshot;
     snapshot.chain = A::Network::DEVELOPMENT_ID;
+    snapshot.instance = instance;
+    snapshot.discovery = discovery;
+    snapshot.hints = hints;
     size_t total = 0;
     for (size_t i = 0; i < opened.history.size(); ++i) {
         snapshot.hashes.push_back(opened.history[i]->hash.GetHex());
@@ -353,9 +358,11 @@ struct VerifiedHeaders {
     bool better{false};
 };
 
-void CheckPeerIdentity(const UniValue& packet, const X::OpenedChainstate& opened)
+void CheckPeerIdentity(const UniValue& packet, const X::OpenedChainstate& opened,
+                       const std::string& instance)
 {
-    if (!packet.isObject() || !packet["protocol"].isNum() || packet["protocol"].get_int() != 3 ||
+    if (!packet.isObject() || !packet["protocol"].isNum() || packet["protocol"].get_int() != P::PROTOCOL ||
+        !packet["instance"].isStr() || packet["instance"].get_str() != instance ||
         !packet["chain"].isStr() || packet["chain"].get_str() != A::Network::DEVELOPMENT_ID ||
         !packet["genesis"].isStr() || packet["genesis"].get_str() != opened.history.front()->hash.GetHex() ||
         !packet["ancestor"].isStr() || !P::CanonicalHash(packet["ancestor"].get_str()) ||
@@ -372,6 +379,54 @@ UniValue ReadPeerPacket(const std::string& bytes)
     return reply["result"];
 }
 
+struct PeerHello {
+    std::string instance;
+    std::vector<std::string> capabilities;
+    std::vector<int> hints;
+};
+
+// This is compatibility negotiation, not cryptographic authentication.
+// Instance and challenge bind the exchange to one live server process.
+PeerHello NegotiatePeer(int port, const std::string& self, const X::OpenedChainstate& opened)
+{
+    const auto genesis = opened.history.front()->hash.GetHex();
+    const auto challenge = GetRandHash().GetHex();
+    const auto packet = ReadPeerPacket(P::Fetch(port, P::MakeHello(genesis, challenge),
+                                                P::MAX_HELLO_RESPONSE));
+    if (!packet["protocol"].isNum() || packet["protocol"].get_int() != P::PROTOCOL ||
+        !packet["chain"].isStr() || packet["chain"].get_str() != A::Network::DEVELOPMENT_ID ||
+        !packet["genesis"].isStr() || packet["genesis"].get_str() != genesis ||
+        !packet["challenge"].isStr() || packet["challenge"].get_str() != challenge ||
+        !packet["instance"].isStr() || !P::CanonicalHash(packet["instance"].get_str()) ||
+        packet["instance"].get_str() == self ||
+        !packet["listen_port"].isNum() || packet["listen_port"].get_int() != port)
+        throw std::runtime_error("Development handshake identity, version or challenge invalid");
+    PeerHello result;
+    result.instance = packet["instance"].get_str();
+    if (!packet["capabilities"].isArray() || packet["capabilities"].size() > 8 ||
+        !packet["peer_hints"].isArray() || packet["peer_hints"].size() > P::MAX_PEERS)
+        throw std::runtime_error("Development handshake capabilities or hints invalid");
+    std::set<std::string> caps;
+    for (const auto& item : packet["capabilities"].getValues()) {
+        if (!item.isStr() || item.get_str().empty() || item.get_str().size() > 32 ||
+            !caps.insert(item.get_str()).second)
+            throw std::runtime_error("Development handshake capability invalid");
+        result.capabilities.push_back(item.get_str());
+    }
+    if (!caps.count(P::HEADERS_CAP) || !caps.count(P::BLOCKS_CAP) ||
+        (!caps.count(P::HINTS_CAP) && packet["peer_hints"].size()))
+        throw std::runtime_error("Development handshake required capability missing");
+    std::set<int> unique;
+    for (const auto& item : packet["peer_hints"].getValues()) {
+        if (!item.isNum()) throw std::runtime_error("Development peer hint is not a port");
+        const int hint = item.get_int();
+        if (hint < 1024 || hint > 65535 || hint == port || !unique.insert(hint).second)
+            throw std::runtime_error("Development peer hint invalid");
+        result.hints.push_back(hint);
+    }
+    return result;
+}
+
 std::string HeaderHex(const CBlockHeader& header)
 {
     CDataStream stream(SER_NETWORK, PROTOCOL_VERSION);
@@ -381,9 +436,10 @@ std::string HeaderHex(const CBlockHeader& header)
 
 // Header-only validation. The temporary indexes use the exact development
 // difficulty/time/PoW checks; never publish them or trust remote work.
-VerifiedHeaders VerifyPeerHeaders(const UniValue& packet, const X::OpenedChainstate& opened)
+VerifiedHeaders VerifyPeerHeaders(const UniValue& packet, const X::OpenedChainstate& opened,
+                                  const std::string& instance)
 {
-    CheckPeerIdentity(packet, opened);
+    CheckPeerIdentity(packet, opened, instance);
     if (!packet["headers"].isArray() || packet.exists("blocks"))
         throw std::runtime_error("Development header response contains invalid payload");
     VerifiedHeaders result;
@@ -441,9 +497,9 @@ struct PeerDelta {
 // Bind each body to the exact header previously checked, with no change
 // to the local chain until full body validation and branch selection.
 PeerDelta DecodePeerBodies(const UniValue& packet, const X::OpenedChainstate& opened,
-                           const VerifiedHeaders& verified)
+                           const VerifiedHeaders& verified, const std::string& instance)
 {
-    CheckPeerIdentity(packet, opened);
+    CheckPeerIdentity(packet, opened, instance);
     if (!verified.better || packet["ancestor"].get_str() != verified.ancestor ||
         packet["tip"].get_str() != verified.tip || !packet["blocks"].isArray() ||
         packet.exists("headers") || packet["blocks"].size() != verified.headers.size())
@@ -483,6 +539,9 @@ struct PeerAttempt {
     uint64_t verifiedHeaders{0};
     uint64_t bodyRequests{0};
     uint64_t lastHeaders{0};
+    uint64_t handshakes{0};
+    std::string instance;
+    std::vector<std::string> capabilities;
     std::string ancestor;
     std::string lastError;
     bool lastSwitched{false};
@@ -501,6 +560,11 @@ struct PeerAttempt {
         result.push_back(Pair("verified_headers", verifiedHeaders));
         result.push_back(Pair("block_requests", bodyRequests));
         result.push_back(Pair("last_verified_headers", lastHeaders));
+        result.push_back(Pair("handshake_successes", handshakes));
+        result.push_back(Pair("peer_instance", instance.empty() ? NullUniValue : UniValue(instance)));
+        UniValue caps(UniValue::VARR);
+        for (const auto& cap : capabilities) caps.push_back(cap);
+        result.push_back(Pair("capabilities", caps));
         result.push_back(Pair("last_common_ancestor", ancestor.empty() ? NullUniValue : UniValue(ancestor)));
         result.push_back(Pair("last_error", lastError));
         result.push_back(Pair("last_switched", lastSwitched));
@@ -544,7 +608,34 @@ void SavePeers(CEvoDB& db, const std::vector<int>& ports, int listenPort)
 struct PeerStatus {
     int listenPort{-1};
     bool persistent{false};
+    bool discovery{false};
     std::vector<PeerAttempt> outbound;
+    // Hints are unverified and volatile, not automatically dialed or saved.
+    std::map<int, int> hints;
+
+    std::vector<int> Advertised() const
+    {
+        std::vector<int> ports;
+        if (discovery) {
+            for (const auto& peer : outbound)
+                if (peer.successes && peer.lastError.empty() && !peer.instance.empty())
+                    ports.push_back(peer.port);
+        }
+        return ports;
+    }
+
+    void Learn(const PeerHello& hello, int source)
+    {
+        if (!discovery) return;
+        for (const int port : hello.hints) {
+            if (port == listenPort || port == source ||
+                std::any_of(outbound.begin(), outbound.end(),
+                    [&](const PeerAttempt& p) { return p.port == port; }))
+                continue;
+            if (hints.size() < P::MAX_HINTS && !hints.count(port))
+                hints.emplace(port, source);
+        }
+    }
     std::string lastError;
     bool lastSwitched{false};
 
@@ -560,8 +651,18 @@ struct PeerStatus {
             details.push_back(peer.Info());
         }
         result.push_back(Pair("loopback_only", true));
-        result.push_back(Pair("protocol", 3));
+        result.push_back(Pair("protocol", P::PROTOCOL));
         result.push_back(Pair("persistent_peers", persistent));
+        result.push_back(Pair("discovery_enabled", discovery));
+        UniValue candidates(UniValue::VARR);
+        for (const auto& hint : hints) {
+            UniValue entry(UniValue::VOBJ);
+            entry.push_back(Pair("port", hint.first));
+            entry.push_back(Pair("learned_from_port", hint.second));
+            entry.push_back(Pair("verified", false));
+            candidates.push_back(entry);
+        }
+        result.push_back(Pair("discovered_peers", candidates));
         result.push_back(Pair("listen_port", listenPort < 0 ? NullUniValue : UniValue(listenPort)));
         // Retain the old single-peer field for existing local CLI callers.
         result.push_back(Pair("sync_port", outbound.size() == 1 ? UniValue(outbound[0].port) : NullUniValue));
@@ -577,12 +678,15 @@ struct PeerStatus {
 };
 
 void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
-           X::OpenedChainstate& opened, int listenPort, std::vector<int> syncPorts, bool persistent)
+           X::OpenedChainstate& opened, int listenPort, std::vector<int> syncPorts, bool persistent,
+           bool discovery)
 {
     std::signal(SIGINT, SignalStop);
     std::signal(SIGTERM, SignalStop);
     PeerStatus peers;
     peers.persistent = persistent;
+    peers.discovery = discovery;
+    const auto instance = GetRandHash().GetHex();
     // -persistpeers explicitly opts in. With no explicit peer ports it
     // reloads the saved list; ordinary startup never activates saved peers.
     const bool replaceSaved = persistent && !syncPorts.empty();
@@ -591,13 +695,14 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
     for (const int port : syncPorts) peers.outbound.emplace_back(port);
     std::unique_ptr<P::Server> server;
     if (listenPort >= 0) {
-        server = std::make_unique<P::Server>(listenPort, PeerSnapshot(opened));
+        server = std::make_unique<P::Server>(listenPort,
+            PeerSnapshot(opened, instance, discovery, peers.Advertised()));
         peers.listenPort = server->Port();
         if (std::find(syncPorts.begin(), syncPorts.end(), peers.listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
     }
     auto refreshSnapshot = [&]() {
-        if (server) server->Publish(PeerSnapshot(opened));
+        if (server) server->Publish(PeerSnapshot(opened, instance, discovery, peers.Advertised()));
     };
     Listener listener(root);
     if (replaceSaved) SavePeers(db, syncPorts, peers.listenPort);
@@ -615,17 +720,23 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 peer.lastDownloaded = 0;
                 peer.lastHeaders = 0;
                 peer.lastSwitched = false;
+                peer.instance.clear();
+                peer.capabilities.clear();
+                const auto hello = NegotiatePeer(peer.port, instance, opened);
+                ++peer.handshakes;
+                peer.instance = hello.instance;
+                peer.capabilities = hello.capabilities;
                 const auto packet = ReadPeerPacket(P::Fetch(peer.port,
-                    P::MakeRequest(PeerLocator(opened)), P::MAX_HEADER_RESPONSE));
-                const auto verified = VerifyPeerHeaders(packet, opened);
+                    P::MakeRequest(hello.instance, PeerLocator(opened)), P::MAX_HEADER_RESPONSE));
+                const auto verified = VerifyPeerHeaders(packet, opened, hello.instance);
                 peer.lastHeaders = verified.headers.size();
                 peer.verifiedHeaders += verified.headers.size();
                 peer.ancestor = verified.ancestor;
                 if (verified.better) {
                     ++peer.bodyRequests;
                     const auto bodies = ReadPeerPacket(P::Fetch(peer.port,
-                        P::MakeBlockRequest(verified.ancestor, verified.tip), L::MAX_RESPONSE));
-                    const auto delta = DecodePeerBodies(bodies, opened, verified);
+                        P::MakeBlockRequest(hello.instance, verified.ancestor, verified.tip), L::MAX_RESPONSE));
+                    const auto delta = DecodePeerBodies(bodies, opened, verified, hello.instance);
                     const auto result = ApplyChain(db, fund, opened, delta.candidate);
                     peer.lastSwitched = result["switched"].get_bool();
                     if (!peer.lastSwitched)
@@ -637,6 +748,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 }
                 ++peer.successes;
                 peer.lastError.clear();
+                peers.Learn(hello, peer.port);
             } catch (const std::exception& e) {
                 ++peer.failures;
                 peer.lastError = std::string(e.what()).substr(0, 512);
@@ -644,6 +756,7 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                 peer.lastDownloaded = 0;
                 peer.ancestor.clear();
             }
+            if (discovery && !stopping) refreshSnapshot();
             peers.lastError = peer.lastError;
             peers.lastSwitched = peer.lastSwitched;
             nextPull = P::Clock::now() + std::chrono::seconds(1);
@@ -693,6 +806,15 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
                     for (const auto& p : next) ports.push_back(p.port);
                     SavePeers(db, ports, peers.listenPort);
                     peers.outbound = std::move(next);
+                    peers.hints.erase(port);
+                    // Do not retain hints sourced from a removed peer.
+                    if (!add) {
+                        for (auto it = peers.hints.begin(); it != peers.hints.end();) {
+                            if (it->second == port) it = peers.hints.erase(it);
+                            else ++it;
+                        }
+                    }
+                    if (discovery) refreshSnapshot();
                     nextPeer = 0;
                     nextPull = P::Clock::now();
                     response.push_back(Pair("result", peers.Info()));
@@ -721,7 +843,8 @@ int main(int argc, char* argv[])
                   << "-check verifies/rebuilds chainstate and exits. Default: foreground local control.\n"
                   << "-peerlisten=PORT enables read-only TCP export on 127.0.0.1 (0 selects a port).\n"
                   << "-peerport=PORT automatically pulls verified missing blocks from a 127.0.0.1 peer (repeat up to 4).\n"
-                  << "-persistpeers opts in to saving/loading the peer list and local addpeer/removepeer commands.\n";
+                  << "-persistpeers opts in to saving/loading the peer list and local addpeer/removepeer commands.\n"
+                  << "-discoverpeers opts in to sharing checked local ports and listing unverified peer hints.\n";
         return 0;
     }
     try {
@@ -729,7 +852,7 @@ int main(int argc, char* argv[])
         std::string mode;
         int listenPort = -1;
         std::vector<int> syncPorts;
-        bool persistent = false;
+        bool persistent = false, discovery = false;
         for (int i = 1; i < argc; ++i) {
             const std::string arg(argv[i]);
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
@@ -740,6 +863,8 @@ int main(int argc, char* argv[])
                 listenPort = P::ParsePort(arg.substr(12), true);
             else if (arg == "-persistpeers" && !persistent)
                 persistent = true;
+            else if (arg == "-discoverpeers" && !discovery)
+                discovery = true;
             else if (arg.compare(0, 10, "-peerport=") == 0) {
                 const int port = P::ParsePort(arg.substr(10), false);
                 if (syncPorts.size() >= P::MAX_PEERS ||
@@ -748,7 +873,7 @@ int main(int argc, char* argv[])
                 syncPorts.push_back(port);
             } else throw std::runtime_error("Unsupported or duplicate development option: " + arg);
         }
-        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent))
+        if (!mode.empty() && (listenPort >= 0 || !syncPorts.empty() || persistent || discovery))
             throw std::runtime_error("Peer options require foreground development operation");
         if (std::find(syncPorts.begin(), syncPorts.end(), listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
@@ -793,7 +918,7 @@ int main(int argc, char* argv[])
         if (mode == "-init" || mode == "-check") {
             std::cout << Info(opened).write(2) << std::endl;
         } else {
-            Serve(root, db, fund, opened, listenPort, syncPorts, persistent);
+            Serve(root, db, fund, opened, listenPort, syncPorts, persistent, discovery);
         }
         return 0;
     } catch (const std::exception& e) {

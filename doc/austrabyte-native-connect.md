@@ -329,3 +329,35 @@ from its verified header, a tampered body with a valid header, genuine
 higher-work sync, saved peer add/remove/reload and opt-in isolation.
 The loopback-only restriction, bounded development chain, test fund,
 and all agreed monetary parameters remain unchanged.
+
+
+## Loopback protocol v4: compatibility handshake and controlled discovery
+
+Each outbound sync attempt first negotiates a hello with the exact pinned
+genesis, protocol 4, echoed random challenge, process instance ID, listening
+port, and required headers-v1 and blocks-v1 capabilities. Subsequent header
+and body requests include the negotiated instance ID, and responses must
+match it. If a peer restarts between exchanges, retry from a new hello.
+This is compatibility negotiation and process binding, not authenticated
+identity: another local process can claim these values.
+
+Use -discoverpeers to opt in to advertising configured local ports that
+have completed a successful handshake and sync check, and learning peer
+hints from compatible peers after successful sync. The optional
+peer-hints-v1 capability announces support. Hints are bounded to 16
+volatile candidates; they must be unique numeric ports and cannot be
+self or already configured. getpeerinfo reports their source and
+unverified status, plus per-peer negotiated capabilities and handshake
+counts. Discovery does not scan, automatically dial, or persist hints.
+Approve a candidate explicitly with addpeer PORT in -persistpeers mode
+(or an explicit -peerport at startup). Removing a configured source
+also removes hints attributed to it. No listener is enabled by
+-discoverpeers alone. Saved configured peers keep their existing opt-in
+behavior. Both TCP nodes must use v4.
+
+The build gate tests missing capabilities, challenge and genesis
+mismatch, instance mismatch, malformed hints, old-protocol rejection,
+and three real processes discovering and explicitly approving a peer.
+All previous header/body/reorganisation and persistence checks remain.
+No external addresses, public seed servers, real-value funds, public
+network activation or consensus changes are introduced.
