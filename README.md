@@ -16,6 +16,8 @@ The shared [coinbase output builder and validator](doc/austrabyte-coinbase.md) n
 
 The [Smartnode eligibility and branch-history module](doc/austrabyte-smartnodes.md) now implements collateral confirmation, grace-period, deterministic selection and branch-specific reward-start rules. Standalone tests pass; native adapters and full runtime integration remain unbuilt.
 
+The next development gate is the [headless native build and test workflow](doc/austrabyte-build.md). It requires actual native regression reports before runtime integration; existing Yerbas binaries remain unchanged and are not ready for AustraByte mining.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

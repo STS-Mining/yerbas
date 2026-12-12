@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Build and verify the development checkout. Never install or launch a daemon.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+cd "$root"
+if [[ $# -ne 0 ]]; then
+    echo 'Usage: BUILD_JOBS=2 bash ci/austrabyte-build.sh' >&2
+    exit 2
+fi
+jobs=${BUILD_JOBS:-2}
+if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+    echo 'BUILD_JOBS must be a positive integer' >&2
+    exit 2
+fi
+if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
+    echo 'This build gate currently supports native Linux x86_64 only' >&2
+    exit 2
+fi
+if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+    echo 'Use a dedicated clean checkout; tracked files have local changes' >&2
+    exit 2
+fi
+if [[ -n ${AUSTRA_BUILD_LOG_DIR:-} ]]; then
+    mkdir -p -- "$AUSTRA_BUILD_LOG_DIR"
+    logs=$(mktemp -d -- "${AUSTRA_BUILD_LOG_DIR%/}/run-XXXXXX")
+else
+    logs=$(mktemp -d -- "${TMPDIR:-/tmp}/austrabyte-build-XXXXXX")
+fi
+logs=$(cd -- "$logs" && pwd -P)
+printf 'Build logs: %s\n' "$logs"
+trap 'rc=$?; printf "Build gate exit=%s; logs: %s\n" "$rc" "$logs"' EXIT
+{
+    git rev-parse HEAD
+    uname -a
+    g++ --version
+    printf 'BUILD_JOBS=%s\n' "$jobs"
+} > "$logs/environment.txt"
+run() {
+    local stage=$1
+    shift
+    printf '\n=== %s ===\n' "$stage"
+    "$@" 2>&1 | tee "$logs/$stage.log"
+}
+export PYTHONDONTWRITEBYTECODE=1
+# The existing dependency build pins its library versions, including BDB.
+host=x86_64-pc-linux-gnu
+run depends make -C depends -j"$jobs" HOST="$host" NO_QT=1 NO_UPNP=1 NO_WALLET= USE_SYSTEM_QT=
+site="$root/depends/$host/share/config.site"
+test -f "$site"
+run autogen bash ./autogen.sh
+run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
+    --with-gui=no --without-miniupnpc --disable-bench --enable-wallet --enable-tests
+run build make -j"$jobs"
+for binary in src/yerbasd src/yerbas-cli src/test/test_yerbas; do
+    test -x "$binary"
+done
+# No test sees the user's existing wallets, configuration or data directory.
+# The upstream unit test binary creates test-specific state below HOME/TMPDIR.
+mkdir -p "$logs/test-home" "$logs/test-tmp" "$logs/test-config" "$logs/test-data" "$logs/test-cache"
+export HOME="$logs/test-home" TMPDIR="$logs/test-tmp" XDG_CONFIG_HOME="$logs/test-config" \
+    XDG_DATA_HOME="$logs/test-data" XDG_CACHE_HOME="$logs/test-cache" AUSTRABYTE_MINE_GENESIS=0
+run report-selftest python3 -m unittest discover -s ci/tests -p test_austrabyte_report.py -v
+run fund-python python3 -m unittest discover -s contrib/austrabyte -p test_development_fund.py -v
+run genesis-serialization python3 contrib/austrabyte/genesis_candidate.py
+# Explicitly execute each new suite first, then the full native unit suite.
+# A zero exit status alone is insufficient: require complete XML evidence.
+for suite in austrabyte_consensus_tests austrabyte_genesis_tests austrabyte_network_tests \
+    austrabyte_reward_transition_tests austrabyte_coinbase_tests austrabyte_native_coinbase_tests \
+    austrabyte_fund_tests austrabyte_smartnode_tests austrabyte_native_smartnode_tests; do
+    run "$suite" src/test/test_yerbas --run_test="$suite" --log_level=test_suite \
+        --report_format=XML --report_level=detailed --report_sink="$logs/$suite.xml"
+    run "$suite-verify" python3 ci/verify_austrabyte_report.py "$logs/$suite.xml" --suite "$suite"
+done
+run native-all src/test/test_yerbas --log_level=test_suite --report_format=XML \
+    --report_level=detailed --report_sink="$logs/native-all.xml"
+run native-all-verify python3 ci/verify_austrabyte_report.py "$logs/native-all.xml"
+printf 'PASS: headless build and required native unit tests; runtime activation remains disabled.\n' | tee "$logs/result.txt"
