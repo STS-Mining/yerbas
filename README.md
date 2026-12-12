@@ -26,6 +26,8 @@ The [native candidate Smartnode registration stage](doc/austrabyte-native-regist
 
 The [native candidate Smartnode management stage](doc/austrabyte-native-management.md) adds operator-authorized service changes/revocations, owner-authorized registrar updates, recovery and same-block conflict checks. It requires a new native build. The candidate list still is not connected to the live chain.
 
+The [persistent candidate state stage](doc/austrabyte-native-state.md) adds block-hash-keyed Smartnode snapshots and reward history, checked branch transitions and transactional storage. Its new native tests include disk reopen; full live blockchain integration remains disabled.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

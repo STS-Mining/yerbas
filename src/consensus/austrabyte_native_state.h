@@ -236,6 +236,25 @@ inline bool ReadState(CEvoDB& db, const CBlockIndex& index, StoredState& out)
     return true;
 }
 
+// Startup/reindex audit of the complete stored ancestor sequence. This
+// detects missing records and broken links, not maliciously rewritten
+// databases or an invalid chain. Full block replay remains authoritative.
+inline bool AuditAncestry(CEvoDB& db, const CBlockIndex& tip)
+{
+    const CBlockIndex* index = &tip;
+    StoredState current;
+    if (!ReadOne(db, *index, current)) return false;
+    while (index->nHeight > 0) {
+        const auto* prev = index->pprev;
+        StoredState parent;
+        if (!prev || !ReadOne(db, *prev, parent) || current.previousDigest != parent.digest ||
+            !Extends(parent.reward.record, current.reward.record)) return false;
+        current = std::move(parent);
+        index = prev;
+    }
+    return true;
+}
+
 // Verify actual UTXOs against every surviving registration, including banned
 // or expired entries. No fallback to an empty list on a missing record.
 inline bool CheckCoins(const CBlockIndex& index, const CDeterministicMNList& list,
@@ -249,7 +268,15 @@ inline bool CheckCoins(const CBlockIndex& index, const CDeterministicMNList& lis
         Coin coin;
         if (!node || !node->pdmnState || !coins.GetCoin(node->collateralOutpoint, coin) ||
             coin.IsSpent() || coin.out.nValue != node->pdmnState->nCollateralAmount ||
-            coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(node->pdmnState->nRegisteredHeight))
+            coin.nHeight == 0 || coin.nHeight > static_cast<uint32_t>(node->pdmnState->nRegisteredHeight) ||
+            coin.out.scriptPubKey.IsUnspendable() || coin.out.scriptPubKey.IsAssetScript()) {
+            valid = false;
+            return;
+        }
+        CTxDestination dest;
+        if (!ExtractDestination(coin.out.scriptPubKey, dest) ||
+            dest == CTxDestination(node->pdmnState->keyIDOwner) ||
+            dest == CTxDestination(node->pdmnState->keyIDVoting))
             valid = false;
     });
     return valid;

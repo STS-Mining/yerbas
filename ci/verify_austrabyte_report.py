@@ -52,6 +52,8 @@ REQUIRED = {
         "upgrade_with_old_collateral_spend_and_no_grace_reset",
         "service_update_authorization_and_ordinary_fees", "registrar_key_rotation_and_later_service_revival",
         "revocation_requires_operator_and_owner_recovery", "update_conflicts_and_expired_collateral",
+        "persistent_genesis_and_atomic_candidate_rollback", "persistent_disk_reopen_and_branch_switch",
+        "persistent_missing_corrupt_and_noncanonical_records",
     ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")

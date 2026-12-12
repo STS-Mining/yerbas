@@ -1,6 +1,8 @@
 // Distributed under the MIT software license, see COPYING.
 #include "chainparams_austrabyte.h"
 #include "consensus/austrabyte_native_registration.h"
+#include "consensus/austrabyte_native_state.h"
+#include "fs.h"
 #include "consensus/merkle.h"
 #include "consensus/tx_verify.h"
 #include "evo/specialtx.h"
@@ -14,6 +16,7 @@
 namespace A = AustrabyteConsensus;
 namespace S = AustrabyteConsensus::Smartnodes;
 namespace P = AustrabyteConsensus::Payments;
+namespace D = AustrabyteConsensus::Smartnodes::Persistence;
 
 namespace {
 CScript Payout(unsigned char byte)
@@ -268,6 +271,67 @@ bool UpdateValid(Fixture& f, const CMutableTransaction& tx, S::CandidateUpdate& 
     CValidationState state;
     return S::CheckCandidateUpdate(f.params, f.index, f.list, f.coins, listAuth,
                                    coinsAuth, CTransaction(tx), update, state);
+}
+
+struct StateTempDir {
+    const fs::path path{fs::temp_directory_path() / fs::unique_path("abyte-state-%%%%%%%%-%%%%%%%%")};
+    StateTempDir() { BOOST_REQUIRE(fs::create_directory(path)); }
+    ~StateTempDir() { boost::system::error_code ec; fs::remove_all(path, ec); }
+};
+
+void StateIndex(CBlockIndex& index, const uint256& hash, int height, CBlockIndex* prev)
+{
+    index.phashBlock = &hash;
+    index.nHeight = height;
+    index.pprev = prev;
+}
+
+CBlock StoredBlock(CEvoDB& db, const Consensus::Params& params, const CBlockIndex& parent,
+                   const CCoinsView& coins, const std::vector<CMutableTransaction>& txs,
+                   CAmount fees, uint32_t nonce)
+{
+    D::StoredState stored;
+    BOOST_REQUIRE(D::ReadTip(db, parent, coins, true, stored));
+    P::ParentContext context;
+    BOOST_REQUIRE(context.Load(db, parent, stored.list, coins, true, true));
+    CMutableTransaction cb;
+    CValidationState state;
+    BOOST_REQUIRE(P::BuildCandidateCoinbase(params, context, fees, 0, Payout(41), cb, state));
+    CBlock block;
+    block.nVersion = 4;
+    block.hashPrevBlock = parent.GetBlockHash();
+    block.nTime = A::DEVELOPMENT_GENESIS_TIME + (parent.nHeight + 1) * 120;
+    block.nBits = 0x20001fff;
+    block.nNonce = nonce;
+    block.vtx.push_back(MakeTransactionRef(cb));
+    for (const auto& tx : txs) block.vtx.push_back(MakeTransactionRef(tx));
+    block.hashMerkleRoot = BlockMerkleRoot(block);
+    return block;
+}
+
+// Synthetic before/after UTXO views: tests storage mechanics, not actual
+// chain acceptance. No fixture is mined or advertised as a valid live block.
+void FixtureApply(const CBlock& block, int height, CCoinsViewCache& view)
+{
+    for (size_t i = 0; i < block.vtx.size(); ++i) {
+        const auto& tx = *block.vtx[i];
+        if (i != 0) {
+            for (const auto& in : tx.vin) BOOST_REQUIRE(view.SpendCoin(in.prevout));
+        }
+        for (size_t n = 0; n < tx.vout.size(); ++n)
+            view.AddCoin(COutPoint(tx.GetHash(), n), Coin(tx.vout[n], height, i == 0), false);
+    }
+    view.SetBestBlock(block.GetHash());
+}
+
+bool StageState(CEvoDB& db, const Consensus::Params& params, const CBlockIndex& index,
+                const CBlock& block, const CCoinsView& before, const CCoinsView& after,
+                D::StoredState& out, CAmount fees = 0, bool valid = true,
+                bool justCheck = false, bool authenticated = true)
+{
+    CValidationState state;
+    return D::StageCandidate(db, params, index, block, before, after, authenticated,
+                            valid, justCheck, fees, 0, out, state);
 }
 
 } // namespace
@@ -787,6 +851,286 @@ BOOST_AUTO_TEST_CASE(update_conflicts_and_expired_collateral)
     BOOST_CHECK(!S::CollateralPayable(68801, st.nRegisteredHeight, st.nCollateralAmount));
     BOOST_CHECK(reward.paidNode == S::Hash{});
     BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 0);
+}
+
+BOOST_AUTO_TEST_CASE(persistent_genesis_and_atomic_candidate_rollback)
+{
+    CEvoDB db(1 << 20, true, true);
+    const auto params = FixtureParams();
+    const auto genesisHash = params.hashGenesisBlock;
+    CBlockIndex genesis;
+    StateIndex(genesis, genesisHash, 0, nullptr);
+    CCoinsView base;
+    CCoinsViewCache before(&base);
+    before.SetBestBlock(genesisHash);
+    D::StoredState stored;
+    BOOST_CHECK(!D::ReadTip(db, genesis, before, true, stored));
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_CHECK(!D::StageGenesis(db, params, genesis, before, false));
+        BOOST_REQUIRE(D::StageGenesis(db, params, genesis, before, true));
+        BOOST_CHECK(D::ReadTip(db, genesis, before, true, stored));
+        txn->Rollback();
+    }
+    BOOST_CHECK(!db.Exists(D::TipKey()));
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_REQUIRE(D::StageGenesis(db, params, genesis, before, true));
+        txn->Commit();
+    }
+    BOOST_REQUIRE(db.CommitRootTransaction());
+    BOOST_REQUIRE(D::ReadTip(db, genesis, before, true, stored));
+    BOOST_CHECK(stored.list.GetAllMNsCount() == 0);
+    const auto block = StoredBlock(db, params, genesis, before, {}, 0, 1);
+    const auto hash = block.GetHash();
+    CBlockIndex first;
+    StateIndex(first, hash, 1, &genesis);
+    CCoinsViewCache after(static_cast<CCoinsView*>(&before));
+    FixtureApply(block, 1, after);
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_CHECK(!StageState(db, params, first, block, before, after, stored, 0, false));
+        BOOST_CHECK(!StageState(db, params, first, block, before, after, stored, 0, true, false, false));
+        BOOST_CHECK(!StageState(db, params, first, block, before, before, stored));
+        BOOST_REQUIRE(StageState(db, params, first, block, before, after, stored, 0, true, true));
+        BOOST_CHECK(!db.Exists(D::StateKey(hash)));
+        BOOST_CHECK(!db.Exists(S::RewardRecordKey(hash)));
+        BOOST_CHECK(D::ReadTip(db, genesis, before, true, stored));
+        BOOST_REQUIRE(StageState(db, params, first, block, before, after, stored));
+        BOOST_CHECK(db.Exists(D::StateKey(hash)));
+        BOOST_CHECK(db.Exists(S::RewardRecordKey(hash)));
+        BOOST_CHECK(D::ReadTip(db, first, after, true, stored));
+        txn->Rollback();
+    }
+    BOOST_CHECK(!db.Exists(D::StateKey(hash)));
+    BOOST_CHECK(!db.Exists(S::RewardRecordKey(hash)));
+    BOOST_CHECK(!D::ReadState(db, first, stored));
+    BOOST_CHECK(D::ReadTip(db, genesis, before, true, stored));
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_REQUIRE(StageState(db, params, first, block, before, after, stored));
+        txn->Commit();
+    }
+    BOOST_REQUIRE(db.CommitRootTransaction());
+    BOOST_CHECK(D::AuditAncestry(db, first));
+    BOOST_CHECK(D::ReadTip(db, first, after, true, stored));
+    BOOST_CHECK(!D::ReadTip(db, genesis, before, true, stored));
+}
+
+BOOST_AUTO_TEST_CASE(persistent_disk_reopen_and_branch_switch)
+{
+    StateTempDir temp;
+    const auto path = temp.path / "evodb";
+    const auto params = FixtureParams();
+    const auto genesisHash = params.hashGenesisBlock;
+    CBlockIndex genesis, first, sibling, registered;
+    StateIndex(genesis, genesisHash, 0, nullptr);
+    CCoinsView base;
+    CCoinsViewCache genesisCoins(&base);
+    genesisCoins.SetBestBlock(genesisHash);
+    CCoinsViewCache firstCoins(static_cast<CCoinsView*>(&genesisCoins));
+    CCoinsViewCache siblingCoins(static_cast<CCoinsView*>(&genesisCoins));
+    CCoinsViewCache registeredCoins(static_cast<CCoinsView*>(&firstCoins));
+    CBlock firstBlock, siblingBlock, regBlock;
+    uint256 firstHash, siblingHash, regHash, savedDigest, nodeId;
+    COutPoint collateral;
+    D::StoredState stored;
+    {
+        CEvoDB db(path, 1 << 20, false, true);
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_REQUIRE(D::StageGenesis(db, params, genesis, genesisCoins, true));
+            txn->Commit();
+        }
+        firstBlock = StoredBlock(db, params, genesis, genesisCoins, {}, 0, 1);
+        siblingBlock = StoredBlock(db, params, genesis, genesisCoins, {}, 0, 2);
+        firstHash = firstBlock.GetHash();
+        siblingHash = siblingBlock.GetHash();
+        StateIndex(first, firstHash, 1, &genesis);
+        StateIndex(sibling, siblingHash, 1, &genesis);
+        FixtureApply(firstBlock, 1, firstCoins);
+        FixtureApply(siblingBlock, 1, siblingCoins);
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_REQUIRE(StageState(db, params, first, firstBlock, genesisCoins, firstCoins, stored));
+            txn->Commit();
+        }
+        // Test-only funding, deliberately not claiming a real mined supply.
+        const COutPoint funding(uint256S("e1"), 0);
+        const auto amount = A::RequiredCollateral(2);
+        firstCoins.AddCoin(funding, Coin(CTxOut(amount + 7, Payout(42)), 1, false), false);
+        CKey key;
+        key.MakeNewKey(true);
+        const auto reg = Registration(Payload(COutPoint(uint256(), 0)), funding, amount,
+            GetScriptForDestination(key.GetPubKey().GetID()), params);
+        CAmount fee = 0, special = 0;
+        CValidationState inputState;
+        BOOST_REQUIRE(Consensus::CheckTxInputs(CTransaction(reg), inputState, firstCoins,
+            2, fee, special, true, params));
+        BOOST_CHECK_EQUAL(fee, 7);
+        BOOST_CHECK_EQUAL(special, 0);
+        nodeId = reg.GetHash();
+        collateral = COutPoint(nodeId, 0);
+        regBlock = StoredBlock(db, params, first, firstCoins, {reg}, fee, 3);
+        regHash = regBlock.GetHash();
+        StateIndex(registered, regHash, 2, &first);
+        FixtureApply(regBlock, 2, registeredCoins);
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_REQUIRE(StageState(db, params, registered, regBlock, firstCoins, registeredCoins, stored, fee));
+            txn->Commit();
+        }
+        savedDigest = stored.digest;
+        BOOST_REQUIRE(db.CommitRootTransaction());
+    }
+    // Close and reopen a real LevelDB directory, not an in-memory DB.
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        BOOST_REQUIRE(D::ReadTip(db, registered, registeredCoins, true, stored));
+        BOOST_CHECK(stored.digest == savedDigest);
+        BOOST_CHECK(D::AuditAncestry(db, registered));
+        const auto node = stored.list.GetMN(nodeId);
+        BOOST_REQUIRE(node);
+        BOOST_CHECK(node->collateralOutpoint == collateral);
+        BOOST_CHECK_EQUAL(node->pdmnState->nCollateralAmount, 100000 * A::COIN);
+        BOOST_CHECK_EQUAL(node->pdmnState->nRegisteredHeight, 2);
+        BOOST_CHECK_EQUAL(stored.reward.record.firstPaidHeight, 0);
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_CHECK(!D::StageDisconnect(db, params, registered, genesisCoins, true));
+            BOOST_REQUIRE(D::StageDisconnect(db, params, registered, firstCoins, true));
+            BOOST_REQUIRE(D::StageDisconnect(db, params, first, genesisCoins, true));
+            BOOST_REQUIRE(StageState(db, params, sibling, siblingBlock, genesisCoins, siblingCoins, stored));
+            BOOST_CHECK(D::ReadTip(db, sibling, siblingCoins, true, stored));
+            BOOST_CHECK(D::ReadState(db, registered, stored));
+            BOOST_CHECK(stored.digest == savedDigest);
+            txn->Rollback();
+        }
+        BOOST_CHECK(D::ReadTip(db, registered, registeredCoins, true, stored));
+        BOOST_CHECK(!db.Exists(D::StateKey(siblingHash)));
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_REQUIRE(D::StageDisconnect(db, params, registered, firstCoins, true));
+            BOOST_REQUIRE(D::StageDisconnect(db, params, first, genesisCoins, true));
+            BOOST_REQUIRE(StageState(db, params, sibling, siblingBlock, genesisCoins, siblingCoins, stored));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        BOOST_REQUIRE(D::ReadTip(db, sibling, siblingCoins, true, stored));
+        BOOST_CHECK(!D::ReadTip(db, registered, registeredCoins, true, stored));
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_REQUIRE(D::StageDisconnect(db, params, sibling, genesisCoins, true));
+            BOOST_REQUIRE(StageState(db, params, first, firstBlock, genesisCoins, firstCoins, stored));
+            BOOST_REQUIRE(StageState(db, params, registered, regBlock, firstCoins, registeredCoins, stored, 7));
+            BOOST_CHECK(stored.digest == savedDigest);
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+    }
+    {
+        CEvoDB db(path, 1 << 20, false, false);
+        BOOST_CHECK(D::ReadTip(db, registered, registeredCoins, true, stored));
+        BOOST_CHECK(D::AuditAncestry(db, registered));
+        BOOST_CHECK(D::ReadState(db, sibling, stored));
+        BOOST_CHECK_EQUAL(stored.list.GetAllMNsCount(), 0U);
+        CCoinsViewCache wrong(static_cast<CCoinsView*>(&registeredCoins));
+        BOOST_REQUIRE(wrong.SpendCoin(collateral));
+        wrong.SetBestBlock(regHash);
+        BOOST_CHECK(!D::ReadTip(db, registered, wrong, true, stored));
+    }
+}
+
+BOOST_AUTO_TEST_CASE(persistent_missing_corrupt_and_noncanonical_records)
+{
+    CEvoDB db(1 << 20, true, true);
+    const auto params = FixtureParams();
+    const auto genesisHash = params.hashGenesisBlock;
+    CBlockIndex genesis, first, second, third;
+    StateIndex(genesis, genesisHash, 0, nullptr);
+    CCoinsView base;
+    CCoinsViewCache g(&base);
+    g.SetBestBlock(genesisHash);
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_REQUIRE(D::StageGenesis(db, params, genesis, g, true));
+        txn->Commit();
+    }
+    const auto b1 = StoredBlock(db, params, genesis, g, {}, 0, 1);
+    const auto h1 = b1.GetHash();
+    StateIndex(first, h1, 1, &genesis);
+    CCoinsViewCache c1(static_cast<CCoinsView*>(&g));
+    FixtureApply(b1, 1, c1);
+    D::StoredState stored;
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_REQUIRE(StageState(db, params, first, b1, g, c1, stored));
+        txn->Commit();
+    }
+    const auto b2 = StoredBlock(db, params, first, c1, {}, 0, 2);
+    const auto h2 = b2.GetHash();
+    StateIndex(second, h2, 2, &first);
+    CCoinsViewCache c2(static_cast<CCoinsView*>(&c1));
+    FixtureApply(b2, 2, c2);
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_REQUIRE(StageState(db, params, second, b2, c1, c2, stored));
+        txn->Commit();
+    }
+    const auto b3 = StoredBlock(db, params, second, c2, {}, 0, 3);
+    const auto h3 = b3.GetHash();
+    StateIndex(third, h3, 3, &second);
+    CCoinsViewCache c3(static_cast<CCoinsView*>(&c2));
+    FixtureApply(b3, 3, c3);
+    {
+        auto txn = db.BeginTransaction();
+        BOOST_REQUIRE(StageState(db, params, third, b3, c2, c3, stored));
+        txn->Commit();
+    }
+    BOOST_REQUIRE(db.CommitRootTransaction());
+    BOOST_REQUIRE(D::AuditAncestry(db, third));
+    D::DiskEnvelope original;
+    BOOST_REQUIRE(db.Read(D::StateKey(h3), original));
+    {
+        auto txn = db.BeginTransaction();
+        auto bad = original;
+        bad.payload.back() ^= 1;
+        db.Write(D::StateKey(h3), bad);
+        BOOST_CHECK(!D::ReadTip(db, third, c3, true, stored));
+        bad = original;
+        bad.payload.push_back(0);
+        bad.digest = ::Hash(bad.payload.begin(), bad.payload.end());
+        db.Write(D::StateKey(h3), bad);
+        BOOST_CHECK(!D::ReadState(db, third, stored));
+        bad = original;
+        bad.payload[0] = 99;
+        bad.digest = ::Hash(bad.payload.begin(), bad.payload.end());
+        db.Write(D::StateKey(h3), bad);
+        BOOST_CHECK(!D::ReadState(db, third, stored));
+        txn->Rollback();
+    }
+    {
+        auto txn = db.BeginTransaction();
+        db.Erase(S::RewardRecordKey(h3));
+        BOOST_CHECK(!D::ReadState(db, third, stored));
+        txn->Rollback();
+    }
+    {
+        auto txn = db.BeginTransaction();
+        db.Erase(D::StateKey(h1));
+        BOOST_CHECK(!D::AuditAncestry(db, third));
+        BOOST_CHECK(!D::ReadState(db, second, stored));
+        txn->Rollback();
+    }
+    {
+        auto txn = db.BeginTransaction();
+        db.Erase(D::StateKey(h2));
+        BOOST_CHECK(!D::ReadState(db, third, stored));
+        BOOST_CHECK(!D::StageDisconnect(db, params, third, c2, true));
+        txn->Rollback();
+    }
+    BOOST_CHECK(D::ReadTip(db, third, c3, true, stored));
+    BOOST_CHECK(D::AuditAncestry(db, third));
 }
 
 BOOST_AUTO_TEST_SUITE_END()
