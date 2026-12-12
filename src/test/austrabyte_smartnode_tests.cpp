@@ -132,8 +132,7 @@ BOOST_AUTO_TEST_CASE(competing_branches_and_invalid_coinbase) {
     // collateral spends. A single authenticated parent has only one snapshot.
     std::map<S::Hash, S::Record> records;
     records.emplace(common.block, common);
-    records.emplace(pa0.block, pa0);
-    records.emplace(pb0.block, pb0);
+    records.emplace(pa0.block, pa0); records.emplace(pb0.block, pb0);
     const auto a = Child(pa0, Snap(pa0, {Node(3, 99999, 99900)}), 10);
     const auto b = Child(pb0, Snap(pb0), 11);
     BOOST_CHECK_EQUAL(a.record.firstPaidHeight, 100000);
