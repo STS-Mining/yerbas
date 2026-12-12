@@ -46,6 +46,11 @@ REQUIRED = {
         "pinned_fund_and_genesis_parent", "real_transaction_fees_and_burn",
         "first_payment_and_branch_specific_outage", "malformed_native_candidate_payments",
     ),
+    "austrabyte_native_registration_tests": (
+        "current_tier_at_every_registration_boundary", "external_collateral_ownership_and_parent_binding",
+        "invalid_payload_destination_and_operator_split", "candidate_registration_and_actual_last_paid",
+        "upgrade_with_old_collateral_spend_and_no_grace_reset",
+    ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")
 

@@ -22,6 +22,8 @@ The [native monetary integration](doc/austrabyte-native-money.md) routes the inh
 
 The [native candidate payment bridge](doc/austrabyte-native-payments.md) constructs and checks actual native coinbases using a pinned canonical fund redeem script, validated parent history, and an authenticated parent-list/coin-view snapshot. The standalone mandatory-payment precheck passed. The new native cases still require CI verification; no live chain is enabled.
 
+The [native candidate Smartnode registration stage](doc/austrabyte-native-registration.md) adds candidate-parent collateral admission, ownership checks and a registration/spend-only list transition using exact validated payments. It remains offline, pending the new native build and full runtime integration.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).
