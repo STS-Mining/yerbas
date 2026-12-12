@@ -6,11 +6,12 @@ Implemented and tested the pure candidate-parent rules in [austrabyte_smartnodes
 
 ## Collateral and registration
 
-The user supplied six amounts (200,000; 350,000; 500,000; 800,000; 1,200,000; 1,800,000) and changed target spacing to 120 seconds. Align these with the six previously supplied deadline milestones (68,800; 86,800; 107,800; 134,800; 168,800; 209,800), retaining the previously confirmed starting collateral of 200,000. Thus height 68,800 is a no-change milestone for existing starting-tier nodes; there are five actual increases, with the permanent maximum of 1,800,000. The five actual deadlines are exclusive, and each new-registration tier starts 21,600 blocks before its deadline, preserving the previously approved 30 target days rather than preserving the old 43,200-block count. This mapping and grace interpretation are implementation decisions for review. Each registered tier retains its own deadline, even during an overlapping grace window; at 68,800 new registrations already require 350,000 while existing eligible 200,000 registrations can continue through 86,799. At 86,200 new registrations require 500,000, while both older tiers may still qualify until their own deadlines. Actual registration and migration enforcement remain outstanding. All height thresholds and target-time estimates are independent of actual wall-clock arrivals.
+The user confirmed launch collateral of 100,000 ABYTE, superseding the 200,000 starting tier, so all six previously supplied deadline milestones (68,800; 86,800; 107,800; 134,800; 168,800; 209,800) now correspond to actual increases to 200,000; 350,000; 500,000; 800,000; 1,200,000; and 1,800,000, respectively. Target spacing remains 120 seconds. Retain the established exclusive-deadline interpretation and 21,600-block grace window (30 target days). A higher registration tier starts 21,600 blocks before its associated deadline. Each existing registration retains its own tier's deadline, including during overlapping grace periods. At height 47,200 new registrations require 200,000; existing eligible 100,000 registrations may continue through height 68,799. At height 65,200 new registrations require 350,000, while the two older tiers may still qualify until their own deadlines. Height 68,800 expires the original 100,000 tier; eligible 200,000 registrations can continue through 86,799. The cap remains 1,800,000. Actual registration and migration enforcement remain outstanding; elapsed wall-clock time varies.
 
 | Collateral (ABYTE) | Required for new registrations from height | Deadline for outgoing collateral (exclusive) |
 | ---: | ---: | ---: |
-| 200,000 | 0 | N/A (68,800 is a no-change milestone) |
+| 100,000 | 0 | N/A |
+| 200,000 | 47,200 | 68,800 |
 | 350,000 | 65,200 | 86,800 |
 | 500,000 | 86,200 | 107,800 |
 | 800,000 | 113,200 | 134,800 |
@@ -35,11 +36,11 @@ The versioned EvoDB record is stored under a separate abyte_reward_v1 namespace,
 
 ## Executed tests
 
-Rebuilt and reran after the two-minute spacing and lower collateral change: GCC 14.2.0 / C++11, warnings as errors, UBSan with recovery disabled: **6/6 cases and 160/160 assertions passed**.
+Rebuilt and reran after changing launch collateral to 100,000 ABYTE: GCC 14.2.0 / C++11, warnings as errors, UBSan with recovery disabled: **6/6 cases and 180/180 assertions passed**.
 
 | Case | Assertions |
 | --- | ---: |
-| All collateral tiers and exact grace boundaries | 83 |
+| All collateral tiers and exact grace boundaries | 103 |
 | Activation and 50 confirmations | 10 |
 | Payee order and grace in selection | 12 |
 | Incomplete/inconsistent parent state | 15 |

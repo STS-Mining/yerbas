@@ -36,11 +36,11 @@ S::ValidatedReward Child(const S::Record& r, const S::Snapshot& snap, unsigned c
 
 BOOST_AUTO_TEST_SUITE(austrabyte_smartnode_tests)
 BOOST_AUTO_TEST_CASE(all_collateral_tiers_and_grace_boundaries) {
-    BOOST_CHECK(!S::RegistrationAmount(0, 200000 * A::COIN));
-    BOOST_CHECK(!S::CollateralPayable(1, 1, 200000 * A::COIN));
-    const int64_t deadlines[] = {86800, 107800, 134800, 168800, 209800};
-    const int64_t starts[] = {65200, 86200, 113200, 147200, 188200};
-    for (int year = 1; year <= 5; ++year) {
+    BOOST_CHECK(!S::RegistrationAmount(0, 100000 * A::COIN));
+    BOOST_CHECK(!S::CollateralPayable(1, 1, 100000 * A::COIN));
+    const int64_t deadlines[] = {68800, 86800, 107800, 134800, 168800, 209800};
+    const int64_t starts[] = {47200, 65200, 86200, 113200, 147200, 188200};
+    for (int year = 1; year <= 6; ++year) {
         const auto h = starts[year - 1];
         BOOST_CHECK_EQUAL(A::CollateralUpgradeStart(year - 1), h);
         BOOST_CHECK_EQUAL(A::COLLATERAL_UPGRADE_DEADLINES[year - 1], deadlines[year - 1]);
@@ -67,8 +67,14 @@ BOOST_AUTO_TEST_CASE(all_collateral_tiers_and_grace_boundaries) {
     BOOST_CHECK(S::CollateralPayable(h, h - 1, 1800000 * A::COIN));
     BOOST_CHECK(!S::CollateralPayable(h, 147200, 1200000 * A::COIN));
     BOOST_CHECK(S::CollateralPayable(std::numeric_limits<int64_t>::max(), h, 1800000 * A::COIN));
-    // The first milestone does not expire the starting tier. Overlapping
-    // grace windows expire independently; new registrations use the new tier.
+    // All six upgrades expire the outgoing tier at its own deadline.
+    // Overlapping grace windows expire independently.
+    BOOST_CHECK(S::RegistrationAmount(8800, 100000 * A::COIN));
+    BOOST_CHECK(!S::RegistrationAmount(8800, 200000 * A::COIN));
+    BOOST_CHECK(S::CollateralPayable(65200, 47199, 100000 * A::COIN));
+    BOOST_CHECK(S::CollateralPayable(65200, 65199, 200000 * A::COIN));
+    BOOST_CHECK(S::RegistrationAmount(65200, 350000 * A::COIN));
+    BOOST_CHECK(!S::CollateralPayable(68800, 47199, 100000 * A::COIN));
     BOOST_CHECK(S::CollateralPayable(68800, 65199, 200000 * A::COIN));
     BOOST_CHECK(!S::RegistrationAmount(68800, 200000 * A::COIN));
     BOOST_CHECK(S::RegistrationAmount(68800, 350000 * A::COIN));
@@ -113,13 +119,13 @@ BOOST_AUTO_TEST_CASE(payee_order_and_grace_in_selection) {
     b.revived = 8802;
     BOOST_REQUIRE(S::Select(parent, Snap(parent, {b, c, a}), s) == Error::Ok);
     BOOST_CHECK(s.id == c.id);
-    parent = Parent(65199, 8800);
+    parent = Parent(47199, 8800);
     BOOST_REQUIRE(S::Select(parent, Snap(parent, {a}), s) == Error::Ok);
     BOOST_CHECK(s.payee == Payee::Eligible);
-    parent = Parent(86799, 8800);
+    parent = Parent(68799, 8800);
     BOOST_REQUIRE(S::Select(parent, Snap(parent, {a}), s) == Error::Ok);
     BOOST_CHECK(s.payee == Payee::Absent);
-    auto upgraded = Node(6, 65200, 65200);
+    auto upgraded = Node(6, 47200, 47200);
     BOOST_REQUIRE(S::Select(parent, Snap(parent, {a, upgraded}), s) == Error::Ok);
     BOOST_CHECK(s.id == upgraded.id);
 }

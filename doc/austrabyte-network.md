@@ -68,7 +68,7 @@ The shared coinbase output builder and validator are now implemented and tested 
 
 ## Smartnode implementation progress
 
-The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 160 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
+The offline [Smartnode eligibility and reward-history module](austrabyte-smartnodes.md) has passed 6 standalone cases / 180 assertions. Native parent-view and EvoDB adapters are prepared but not compiled. The live chain remains disabled.
 
 ## Next implementation gate
 

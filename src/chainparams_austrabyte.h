@@ -88,7 +88,8 @@ public:
         // confirmations. The actual UTXO maturity check needs integration.
         consensus.nSmartnodeMinimumConfirmations = COLLATERAL_CONFIRMATIONS;
         consensus.nCollaterals = SmartnodeCollaterals(
-            {{65199, 200000 * COIN}, {86199, 350000 * COIN},
+            {{47199, 100000 * COIN}, {65199, 200000 * COIN},
+             {86199, 350000 * COIN},
              {113199, 500000 * COIN}, {147199, 800000 * COIN},
              {188199, 1200000 * COIN}, {INT_MAX, 1800000 * COIN}},
             {{SMARTNODE_START - 1, 0}, {INT_MAX, 30}});
