@@ -306,27 +306,19 @@ BOOST_AUTO_TEST_CASE(isolated_genesis_and_reject_unmined_candidate)
 
 BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
 {
-    const char* enabled = std::getenv("AUSTRABYTE_MINE_FIRST_BLOCK");
-    if (!enabled || std::string(enabled) != "1") {
-        BOOST_TEST_MESSAGE("One-off first block search skipped; use AUSTRABYTE_MINE_FIRST_BLOCK=1.");
-        return;
-    }
     GenesisFixture f;
     f.Initialize();
     auto block = f.FirstCandidate();
-    bool found = false;
-    uint256 proof;
-    // Bound the search; this is a reproducible offline fixture, not a daemon,
-    // public mining session, or new spendable network.
-    for (uint32_t nonce = 0; nonce < 32768; ++nonce) {
-        block.nNonce = nonce;
-        proof = block.ComputeHash();
-        if (CheckProofOfWork(proof, block.nBits, f.params)) {
-            found = true;
-            break;
-        }
-    }
-    BOOST_REQUIRE_MESSAGE(found, "No valid development block in bounded search; do not bypass proof of work");
+    // Recorded by the successful isolated build gate run 48927423916.
+    // Verify both hashes and the actual GhostRider proof on every test run.
+    // This is a disposable fixture, not public network genesis or funding.
+    block.nNonce = 1094;
+    const auto proof = block.ComputeHash();
+    BOOST_REQUIRE_EQUAL(block.GetHash().GetHex(),
+        "9c2fae4bbcf3ab7510d29213d10221f8fb8faefc9a6e9c51b5538035d68322b3");
+    BOOST_REQUIRE_EQUAL(proof.GetHex(),
+        "000d021f1d030f1141a4a687e9be2d651e3fbbf5ff54457f375c1f69354333fb");
+    BOOST_REQUIRE(CheckProofOfWork(proof, block.nBits, f.params));
     const auto hash = block.GetHash();
     CBlockIndex child;
     Index(child, block, hash, 1, &f.index);
@@ -373,5 +365,117 @@ BOOST_AUTO_TEST_CASE(first_real_ghostrider_block_smoke)
     std::cout << "AUSTRABYTE_FIRST_BLOCK_GHOSTRIDER=" << proof.GetHex() << std::endl;
     std::cout << "AUSTRABYTE_FIRST_BLOCK_HEX=" << HexStr(bytes.begin(), bytes.end()) << std::endl;
     std::cout << "AUSTRABYTE_FIRST_BLOCK_CONNECTED=1" << std::endl;
+
+    const COutPoint firstReward(block.vtx[0]->GetHash(), 0);
+    BOOST_REQUIRE(f.coins.HaveCoin(firstReward));
+    BOOST_CHECK_EQUAL(f.coins.AccessCoin(firstReward).nHeight, 1U);
+    BOOST_CHECK(f.coins.AccessCoin(firstReward).IsCoinBase());
+
+    // The actual connected block-one reward must not be spendable in block two.
+    // PrepareBody runs before header validation; this candidate need not be mined.
+    const auto immature = BodyCandidate(f.params, child,
+        {Spend(firstReward, 2699 * A::COIN)}, A::COIN);
+    const auto immatureHash = immature.GetHash();
+    CBlockIndex immatureIndex;
+    Index(immatureIndex, immature, immatureHash, 2, &child);
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        X::ConnectedCandidate rejected;
+        BOOST_CHECK(!X::Connect(f.db, f.fund, immature, immatureIndex, f.coins,
+            immature.GetBlockTime(), false, rejected, state));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), "bad-txns-premature-spend-of-coinbase");
+        BOOST_CHECK(!rejected.body.coins);
+        BOOST_CHECK(!f.db.Exists(D::StateKey(immatureHash)));
+        BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(immatureHash)));
+        txn->Rollback();
+    }
+    BOOST_REQUIRE(D::ReadTip(f.db, child, f.coins, true, stored));
+    BOOST_CHECK(f.coins.HaveCoin(firstReward));
+
+    // The ordinary regression suite is deterministic and fast. Only the
+    // explicitly enabled offline smoke run searches for a second block.
+    const char* enabled = std::getenv("AUSTRABYTE_MINE_FIRST_BLOCK");
+    if (!enabled || std::string(enabled) != "1") return;
+
+    auto second = BodyCandidate(f.params, child, {}, 0);
+    second.nBits = GetNextWorkRequired(&child, &second, f.params);
+    bool found = false;
+    uint256 secondProof;
+    for (uint32_t nonce = 0; nonce < 8192; ++nonce) {
+        second.nNonce = nonce;
+        secondProof = second.ComputeHash();
+        if (CheckProofOfWork(secondProof, second.nBits, f.params)) {
+            found = true;
+            break;
+        }
+    }
+    BOOST_REQUIRE_MESSAGE(found, "No second development block in bounded search; do not bypass proof of work");
+    const auto secondHash = second.GetHash();
+    CBlockIndex secondIndex;
+    Index(secondIndex, second, secondHash, 2, &child);
+    const COutPoint secondReward(second.vtx[0]->GetHash(), 0);
+    BOOST_CHECK(firstReward != secondReward);
+
+    // Stage a valid child, roll back without flushing the UTXO overlay,
+    // then prove both the active marker and the spendable-output view are unchanged.
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        X::ConnectedCandidate staged;
+        BOOST_REQUIRE(X::Connect(f.db, f.fund, second, secondIndex, f.coins,
+            second.GetBlockTime(), false, staged, state));
+        BOOST_REQUIRE(staged.body.coins);
+        BOOST_CHECK(staged.body.coins->HaveCoin(secondReward));
+        BOOST_CHECK(f.db.Exists(D::StateKey(secondHash)));
+        BOOST_CHECK(!f.coins.HaveCoin(secondReward));
+        txn->Rollback();
+    }
+    BOOST_CHECK(!f.db.Exists(D::StateKey(secondHash)));
+    BOOST_CHECK(!f.db.Exists(A::Smartnodes::RewardRecordKey(secondHash)));
+    BOOST_REQUIRE(D::ReadTip(f.db, child, f.coins, true, stored));
+    const auto firstDigest = stored.digest;
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        X::ConnectedCandidate connected;
+        BOOST_REQUIRE(X::Connect(f.db, f.fund, second, secondIndex, f.coins,
+            second.GetBlockTime(), false, connected, state));
+        BOOST_REQUIRE(connected.body.coins);
+        BOOST_CHECK_EQUAL(connected.body.fees, 0);
+        BOOST_CHECK(connected.body.coins->HaveCoin(firstReward));
+        BOOST_CHECK(connected.body.coins->HaveCoin(secondReward));
+        BOOST_CHECK(connected.body.coins->GetBestBlock() == secondHash);
+        BOOST_CHECK(!connected.body.coins->HaveCoin(COutPoint(second.vtx[0]->GetHash(), 1)));
+        BOOST_CHECK(connected.body.coins->HaveCoin(COutPoint(second.vtx[0]->GetHash(), 2)));
+        BOOST_REQUIRE(connected.body.coins->Flush());
+        txn->Commit();
+    }
+    BOOST_REQUIRE(f.db.CommitRootTransaction());
+    BOOST_REQUIRE(D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+    BOOST_REQUIRE(D::AuditAncestry(f.db, secondIndex));
+    BOOST_CHECK(stored.previousDigest == firstDigest);
+    BOOST_CHECK_EQUAL(stored.reward.record.height, 2);
+    BOOST_CHECK_EQUAL(stored.reward.record.firstPaidHeight, 0);
+    BOOST_CHECK_EQUAL(stored.list.GetAllMNsCount(), 0U);
+    BOOST_REQUIRE(f.coins.HaveCoin(secondReward));
+    BOOST_CHECK_EQUAL(f.coins.AccessCoin(secondReward).nHeight, 2U);
+    BOOST_CHECK(f.coins.AccessCoin(secondReward).IsCoinBase());
+    {
+        auto txn = f.db.BeginTransaction();
+        CValidationState state;
+        X::ConnectedCandidate duplicate;
+        BOOST_CHECK(!X::Connect(f.db, f.fund, second, secondIndex, f.coins,
+            second.GetBlockTime(), false, duplicate, state));
+        BOOST_CHECK(!duplicate.body.coins);
+        txn->Rollback();
+    }
+    BOOST_REQUIRE(D::ReadTip(f.db, secondIndex, f.coins, true, stored));
+    BOOST_CHECK(f.coins.HaveCoin(firstReward));
+    BOOST_CHECK(f.coins.HaveCoin(secondReward));
+    std::cout << "AUSTRABYTE_SECOND_BLOCK_NONCE=" << second.nNonce << std::endl;
+    std::cout << "AUSTRABYTE_SECOND_BLOCK_HASH=" << secondHash.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_SECOND_BLOCK_GHOSTRIDER=" << secondProof.GetHex() << std::endl;
+    std::cout << "AUSTRABYTE_SECOND_BLOCK_CONNECTED=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()
