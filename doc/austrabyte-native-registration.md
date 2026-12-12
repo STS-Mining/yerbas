@@ -35,3 +35,7 @@ The grace interval is 21,600 blocks (30 target days at 120 seconds). Every new r
 5. Upgrade from the 100,000 tier, old registration's grace expiry without reset, coexistence and spending of the old collateral with the new 200,000 registration.
 
 These tests use isolated synthetic ancestry, disposable keys and an in-memory database. The caller must establish complete authenticated parent state and full funding-transaction/script/fee validity; matching hashes and heights alone are insufficient. The candidate transition is not a full connected block. Provider updates/revocations, operator reward split support, confirmed-hash/quorum logic, strict list reconstruction, atomic EvoDB list/history writes and real connect/disconnect/reindex/restart testing remain unfinished. Do not enable the daemon profile or use these tests as live network launch authorization.
+
+## Subsequent management stage
+
+The registration revision passed its native gate (run 48924550670; 50 required cases, 10,303 assertions). The later [candidate management stage](austrabyte-native-management.md) implements service/registrar/revocation updates and their fee accounting. The earlier scope/remaining-work notes describe stage 3, not the later implementation. Live activation remains disabled.

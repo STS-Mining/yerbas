@@ -24,6 +24,8 @@ The [native candidate payment bridge](doc/austrabyte-native-payments.md) constru
 
 The [native candidate Smartnode registration stage](doc/austrabyte-native-registration.md) adds candidate-parent collateral admission, ownership checks and a registration/spend-only list transition using exact validated payments. It remains offline, pending the new native build and full runtime integration.
 
+The [native candidate Smartnode management stage](doc/austrabyte-native-management.md) adds operator-authorized service changes/revocations, owner-authorized registrar updates, recovery and same-block conflict checks. It requires a new native build. The candidate list still is not connected to the live chain.
+
 ## Source baseline
 
 - Upstream project: [The-Yerbas-Endeavor/yerbas](https://github.com/The-Yerbas-Endeavor/yerbas).

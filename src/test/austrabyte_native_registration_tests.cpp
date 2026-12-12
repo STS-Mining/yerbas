@@ -40,8 +40,8 @@ Consensus::Params FixtureParams()
 struct Fixture {
     Consensus::Params params{FixtureParams()};
     CEvoDB db{1 << 20, true, true};
-    const uint256 priorHash{uint256S("a1")};
-    const uint256 parentHash{uint256S("a2")};
+    uint256 priorHash{uint256S("a1")};
+    uint256 parentHash{uint256S("a2")};
     CBlockIndex prior, index;
     CCoinsView base;
     CCoinsViewCache coins{&base};
@@ -65,12 +65,14 @@ struct Fixture {
         txn->Commit();
         BOOST_REQUIRE(db.CommitRootTransaction());
     }
-    COutPoint AddOldNode(const CKey& collateralKey)
+    COutPoint AddOldNode(const CKey& collateralKey, CKey* ownerRet = nullptr,
+                         CBLSSecretKey* operatorRet = nullptr, int registeredHeight = -1,
+                         bool second = false)
     {
-        const COutPoint out(uint256S("b1"), 0);
+        const COutPoint out(uint256S(second ? "b3" : "b1"), 0);
         auto node = std::make_shared<CDeterministicMN>();
-        node->proTxHash = uint256S("b2");
-        node->internalId = 0;
+        node->proTxHash = uint256S(second ? "b4" : "b2");
+        node->internalId = list.GetTotalRegisteredCount();
         node->collateralOutpoint = out;
         node->nOperatorReward = 0;
         auto st = std::make_shared<CDeterministicMNState>();
@@ -81,17 +83,60 @@ struct Fixture {
         st->keyIDOwner = owner.GetPubKey().GetID();
         st->keyIDVoting = st->keyIDOwner;
         st->pubKeyOperator.Set(op.GetPublicKey());
-        st->addr = LookupNumeric("192.0.2.10", 17420);
-        st->scriptPayout = Payout(20);
-        st->nRegisteredHeight = index.nHeight - 49;
+        st->addr = LookupNumeric(second ? "192.0.2.12" : "192.0.2.10", 17420);
+        st->scriptPayout = Payout(second ? 24 : 20);
+        st->nRegisteredHeight = registeredHeight == -1 ? index.nHeight - 49 : registeredHeight;
+        if (ownerRet) *ownerRet = owner;
+        if (operatorRet) *operatorRet = op;
         st->nCollateralAmount = A::RequiredCollateral(st->nRegisteredHeight);
         node->pdmnState = st;
         list.AddMN(node);
-        list.SetTotalRegisteredCount(1);
+        list.SetTotalRegisteredCount(list.GetTotalRegisteredCount() + 1);
         coins.AddCoin(out, Coin(CTxOut(st->nCollateralAmount,
             GetScriptForDestination(collateralKey.GetPubKey().GetID())),
             st->nRegisteredHeight, false), false);
         return out;
+    }
+    // Advance only this synthetic fixture, not the real chain. The native
+    // candidate transition and reward record are checked before staging.
+    // Funding input scripts, PoW and full block validity are outside this test.
+    void Advance(const CBlock& block, const CDeterministicMNList& next,
+                 const S::ValidatedReward& reward)
+    {
+        const uint256 hash = block.GetHash();
+        CBlockIndex child;
+        child.phashBlock = &hash;
+        child.nHeight = index.nHeight + 1;
+        child.pprev = &index;
+        BOOST_REQUIRE(next.GetBlockHash() == hash && next.GetHeight() == child.nHeight);
+        {
+            auto txn = db.BeginTransaction();
+            BOOST_REQUIRE(S::StageRewardRecord(db, child, reward));
+            txn->Commit();
+        }
+        BOOST_REQUIRE(db.CommitRootTransaction());
+        for (size_t i = 0; i < block.vtx.size(); ++i) {
+            const auto& tx = *block.vtx[i];
+            if (i != 0) {
+                for (const auto& in : tx.vin)
+                    BOOST_REQUIRE(coins.SpendCoin(in.prevout));
+            }
+            for (size_t n = 0; n < tx.vout.size(); ++n)
+                coins.AddCoin(COutPoint(tx.GetHash(), n),
+                    Coin(tx.vout[n], child.nHeight, i == 0), false);
+        }
+        priorHash = parentHash;
+        prior.nHeight = index.nHeight;
+        parentHash = hash;
+        index.nHeight = child.nHeight;
+        list = next;
+        coins.SetBestBlock(hash);
+    }
+    COutPoint Fund(const char* id)
+    {
+        const COutPoint input(uint256S(id), 0);
+        coins.AddCoin(input, Coin(CTxOut(10, Payout(25)), index.nHeight, false), false);
+        return input;
     }
     CAmount Fee(const CMutableTransaction& tx)
     {
@@ -177,6 +222,54 @@ CMutableTransaction Spend(const COutPoint& input, CAmount amount)
     tx.vout.emplace_back(amount, Payout(23));
     return tx;
 }
+CMutableTransaction UpdateTx(int type, const COutPoint& input)
+{
+    CMutableTransaction tx;
+    tx.nVersion = 3;
+    tx.nType = type;
+    tx.vin.emplace_back(input);
+    tx.vout.emplace_back(3, Payout(26));
+    return tx;
+}
+
+CMutableTransaction ServiceUpdate(const Consensus::Params& params, CProUpServTx ptx,
+                                  const COutPoint& input, const CBLSSecretKey& signer)
+{
+    auto tx = UpdateTx(TRANSACTION_PROVIDER_UPDATE_SERVICE, input);
+    ptx.inputsHash = CalcTxInputsHash(tx);
+    ptx.sig = signer.Sign(S::UpdateSigningHash(params, ptx));
+    SetTxPayload(tx, ptx);
+    return tx;
+}
+
+CMutableTransaction RegistrarUpdate(const Consensus::Params& params, CProUpRegTx ptx,
+                                    const COutPoint& input, const CKey& signer)
+{
+    auto tx = UpdateTx(TRANSACTION_PROVIDER_UPDATE_REGISTRAR, input);
+    ptx.inputsHash = CalcTxInputsHash(tx);
+    BOOST_REQUIRE(CHashSigner::SignHash(S::UpdateSigningHash(params, ptx), signer, ptx.vchSig));
+    SetTxPayload(tx, ptx);
+    return tx;
+}
+
+CMutableTransaction RevokeUpdate(const Consensus::Params& params, CProUpRevTx ptx,
+                                 const COutPoint& input, const CBLSSecretKey& signer)
+{
+    auto tx = UpdateTx(TRANSACTION_PROVIDER_UPDATE_REVOKE, input);
+    ptx.inputsHash = CalcTxInputsHash(tx);
+    ptx.sig = signer.Sign(S::UpdateSigningHash(params, ptx));
+    SetTxPayload(tx, ptx);
+    return tx;
+}
+
+bool UpdateValid(Fixture& f, const CMutableTransaction& tx, S::CandidateUpdate& update,
+                 bool listAuth = true, bool coinsAuth = true)
+{
+    CValidationState state;
+    return S::CheckCandidateUpdate(f.params, f.index, f.list, f.coins, listAuth,
+                                   coinsAuth, CTransaction(tx), update, state);
+}
+
 } // namespace
 
 BOOST_FIXTURE_TEST_SUITE(austrabyte_native_registration_tests, BasicTestingSetup)
@@ -413,6 +506,287 @@ BOOST_AUTO_TEST_CASE(upgrade_with_old_collateral_spend_and_no_grace_reset)
     // child registration is carried forward, with fresh payment age.
     BOOST_CHECK(reward.paidNode == S::HashBytes(uint256S("b2")));
     BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 47200);
+}
+
+BOOST_AUTO_TEST_CASE(service_update_authorization_and_ordinary_fees)
+{
+    Fixture f(8799);
+    f.SeedHistory();
+    CKey collateral;
+    collateral.MakeNewKey(true);
+    CBLSSecretKey op, wrongOp;
+    wrongOp.MakeNewKey();
+    f.AddOldNode(collateral, nullptr, &op);
+    const auto id = uint256S("b2");
+    const auto input = f.Fund("d1");
+    CProUpServTx service;
+    service.proTxHash = id;
+    service.addr = LookupNumeric("192.0.2.11", 17420);
+    const auto tx = ServiceUpdate(f.params, service, input, op);
+    S::CandidateUpdate update;
+    BOOST_REQUIRE(UpdateValid(f, tx, update));
+    BOOST_REQUIRE(update.updated);
+    BOOST_CHECK(update.node == id);
+    BOOST_CHECK(update.updated->addr == service.addr);
+    BOOST_CHECK_EQUAL(update.updated->nRegisteredHeight, 8750);
+    BOOST_CHECK_EQUAL(f.Fee(tx), 7);
+    BOOST_CHECK(!UpdateValid(f, tx, update, false, true));
+    BOOST_CHECK(!update.updated);
+    BOOST_CHECK(!UpdateValid(f, tx, update, true, false));
+    f.coins.SetBestBlock(uint256S("ee"));
+    BOOST_CHECK(!UpdateValid(f, tx, update));
+    f.coins.SetBestBlock(f.parentHash);
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(f.params, service, input, wrongOp), update));
+    auto other = f.params;
+    other.hashGenesisBlock = uint256S("ee");
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(other, service, input, op), update));
+    CProUpServTx altered;
+    BOOST_REQUIRE(GetTxPayload(tx, altered));
+    altered.addr = LookupNumeric("192.0.2.15", 17420);
+    auto bad = tx;
+    SetTxPayload(bad, altered);
+    BOOST_CHECK(!UpdateValid(f, bad, update));
+    BOOST_REQUIRE(GetTxPayload(tx, altered));
+    altered.sig = op.Sign(::SerializeHash(altered));
+    SetTxPayload(bad, altered);
+    BOOST_CHECK(!UpdateValid(f, bad, update));
+    bad = tx;
+    bad.vin[0].prevout = COutPoint(uint256S("d2"), 0);
+    BOOST_CHECK(!UpdateValid(f, bad, update));
+    altered = service;
+    altered.scriptOperatorPayout = Payout(77);
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(f.params, altered, input, op), update));
+    altered = service;
+    altered.addr = CService();
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(f.params, altered, input, op), update));
+
+    CDeterministicMNList next;
+    S::ValidatedReward reward{};
+    CValidationState state;
+    const auto block = f.Block({tx}, f.Fee(tx));
+    BOOST_REQUIRE(f.Transition(block, 7, next, reward, state));
+    BOOST_CHECK(next.GetMN(id)->pdmnState->addr == service.addr);
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nLastPaidHeight, 8800);
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nPoSeRevivedHeight, -1);
+    BOOST_CHECK(f.list.GetMN(id)->pdmnState->addr != service.addr);
+    BOOST_CHECK(reward.paidNode == S::HashBytes(id));
+    BOOST_CHECK(!f.db.Exists(S::RewardRecordKey(block.GetHash())));
+}
+
+BOOST_AUTO_TEST_CASE(registrar_key_rotation_and_later_service_revival)
+{
+    Fixture f(8799);
+    f.SeedHistory();
+    CKey collateral, owner, wrongOwner, voting;
+    collateral.MakeNewKey(true);
+    wrongOwner.MakeNewKey(true);
+    voting.MakeNewKey(true);
+    CBLSSecretKey oldOp, newOp;
+    newOp.MakeNewKey();
+    const auto out = f.AddOldNode(collateral, &owner, &oldOp);
+    const auto id = uint256S("b2");
+    const auto input = f.Fund("d3");
+    CProUpRegTx registrar;
+    registrar.proTxHash = id;
+    registrar.pubKeyOperator = newOp.GetPublicKey();
+    registrar.keyIDVoting = voting.GetPubKey().GetID();
+    registrar.scriptPayout = Payout(30);
+    S::CandidateUpdate update;
+    BOOST_CHECK(!UpdateValid(f, RegistrarUpdate(f.params, registrar, input, wrongOwner), update));
+    auto invalid = registrar;
+    invalid.scriptPayout = GetScriptForDestination(owner.GetPubKey().GetID());
+    BOOST_CHECK(!UpdateValid(f, RegistrarUpdate(f.params, invalid, input, owner), update));
+    invalid = registrar;
+    invalid.keyIDVoting = collateral.GetPubKey().GetID();
+    BOOST_CHECK(!UpdateValid(f, RegistrarUpdate(f.params, invalid, input, owner), update));
+    invalid = registrar;
+    invalid.pubKeyOperator = CBLSPublicKey();
+    BOOST_CHECK(!UpdateValid(f, RegistrarUpdate(f.params, invalid, input, owner), update));
+    const auto tx = RegistrarUpdate(f.params, registrar, input, owner);
+    BOOST_REQUIRE(UpdateValid(f, tx, update));
+    const auto block = f.Block({tx}, f.Fee(tx));
+    BOOST_REQUIRE_EQUAL(block.vtx[0]->vout.size(), 4U);
+    BOOST_CHECK(block.vtx[0]->vout.back().scriptPubKey == Payout(20));
+    CDeterministicMNList next;
+    S::ValidatedReward reward{};
+    CValidationState state;
+    BOOST_REQUIRE(f.Transition(block, 7, next, reward, state));
+    const auto rotated = next.GetMN(id);
+    BOOST_REQUIRE(rotated);
+    BOOST_CHECK(rotated->pdmnState->pubKeyOperator.Get() == newOp.GetPublicKey());
+    BOOST_CHECK(rotated->pdmnState->keyIDVoting == registrar.keyIDVoting);
+    BOOST_CHECK(rotated->pdmnState->scriptPayout == registrar.scriptPayout);
+    BOOST_CHECK(rotated->pdmnState->addr == CService());
+    BOOST_CHECK_EQUAL(rotated->pdmnState->nPoSeBanHeight, 8800);
+    BOOST_CHECK_EQUAL(rotated->pdmnState->nRegisteredHeight, 8750);
+    BOOST_CHECK(rotated->collateralOutpoint == out);
+    BOOST_CHECK_EQUAL(rotated->pdmnState->nLastPaidHeight, 8800);
+    f.Advance(block, next, reward);
+
+    CProUpServTx service;
+    service.proTxHash = id;
+    service.addr = LookupNumeric("192.0.2.11", 17420);
+    const auto second = f.Fund("d4");
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(f.params, service, second, oldOp), update));
+    const auto revive = ServiceUpdate(f.params, service, second, newOp);
+    BOOST_REQUIRE(UpdateValid(f, revive, update));
+    const auto outage = f.Block({revive}, f.Fee(revive));
+    BOOST_REQUIRE_EQUAL(outage.vtx[0]->vout.size(), 3U);
+    BOOST_CHECK_EQUAL(outage.vtx[0]->vout[0].nValue, 1800 * A::COIN + 7);
+    CValidationState revived;
+    BOOST_REQUIRE(f.Transition(outage, 7, next, reward, revived));
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nPoSeBanHeight, -1);
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nPoSeRevivedHeight, 8801);
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nLastPaidHeight, 8800);
+    BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 8800);
+    BOOST_CHECK(reward.paidNode == S::Hash{});
+    f.Advance(outage, next, reward);
+    const auto restored = f.Block({}, 0);
+    BOOST_REQUIRE_EQUAL(restored.vtx[0]->vout.size(), 4U);
+    BOOST_CHECK(restored.vtx[0]->vout.back().scriptPubKey == registrar.scriptPayout);
+    BOOST_CHECK_EQUAL(restored.vtx[0]->vout.back().nValue, 900 * A::COIN);
+    CValidationState paid;
+    BOOST_REQUIRE(f.Transition(restored, 0, next, reward, paid));
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nLastPaidHeight, 8802);
+}
+
+BOOST_AUTO_TEST_CASE(revocation_requires_operator_and_owner_recovery)
+{
+    Fixture f(47199);
+    f.SeedHistory();
+    CKey collateral, owner;
+    collateral.MakeNewKey(true);
+    CBLSSecretKey op, newOp;
+    newOp.MakeNewKey();
+    const auto out = f.AddOldNode(collateral, &owner, &op);
+    const auto id = uint256S("b2");
+    CProUpRevTx revoke;
+    revoke.proTxHash = id;
+    revoke.nReason = CProUpRevTx::REASON_COMPROMISED_KEYS;
+    const auto input = f.Fund("d5");
+    S::CandidateUpdate update;
+    BOOST_CHECK(!UpdateValid(f, RevokeUpdate(f.params, revoke, input, newOp), update));
+    auto bad = revoke;
+    bad.nReason = CProUpRevTx::REASON_LAST + 1;
+    BOOST_CHECK(!UpdateValid(f, RevokeUpdate(f.params, bad, input, op), update));
+    const auto tx = RevokeUpdate(f.params, revoke, input, op);
+    BOOST_REQUIRE(UpdateValid(f, tx, update));
+    BOOST_REQUIRE(update.updated);
+    const auto block = f.Block({tx}, f.Fee(tx));
+    CDeterministicMNList next;
+    S::ValidatedReward reward{};
+    CValidationState state;
+    BOOST_REQUIRE(f.Transition(block, 7, next, reward, state));
+    const auto revoked = next.GetMN(id);
+    BOOST_REQUIRE(revoked);
+    BOOST_CHECK(!revoked->pdmnState->pubKeyOperator.Get().IsValid());
+    BOOST_CHECK(revoked->pdmnState->addr == CService());
+    BOOST_CHECK_EQUAL(revoked->pdmnState->nPoSeBanHeight, 47200);
+    BOOST_CHECK_EQUAL(revoked->pdmnState->nRevocationReason, revoke.nReason);
+    BOOST_CHECK(revoked->collateralOutpoint == out);
+    BOOST_CHECK(f.coins.HaveCoin(out));
+    f.Advance(block, next, reward);
+
+    CProUpServTx service;
+    service.proTxHash = id;
+    service.addr = LookupNumeric("192.0.2.11", 17420);
+    const auto input2 = f.Fund("d6");
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(f.params, service, input2, op), update));
+    BOOST_CHECK(!UpdateValid(f, RevokeUpdate(f.params, revoke, input2, op), update));
+    CProUpRegTx recovery;
+    recovery.proTxHash = id;
+    recovery.pubKeyOperator = newOp.GetPublicKey();
+    recovery.keyIDVoting = owner.GetPubKey().GetID();
+    recovery.scriptPayout = Payout(31);
+    const auto recover = RegistrarUpdate(f.params, recovery, input2, owner);
+    const auto recoveryBlock = f.Block({recover}, f.Fee(recover));
+    CValidationState recovered;
+    BOOST_REQUIRE(f.Transition(recoveryBlock, 7, next, reward, recovered));
+    BOOST_CHECK_EQUAL(next.GetMN(id)->pdmnState->nPoSeBanHeight, 47200);
+    f.Advance(recoveryBlock, next, reward);
+    const auto input3 = f.Fund("d7");
+    const auto revive = ServiceUpdate(f.params, service, input3, newOp);
+    const auto reviveBlock = f.Block({revive}, f.Fee(revive));
+    CValidationState revived;
+    BOOST_REQUIRE(f.Transition(reviveBlock, 7, next, reward, revived));
+    const auto& st = *next.GetMN(id)->pdmnState;
+    BOOST_CHECK_EQUAL(st.nPoSeBanHeight, -1);
+    BOOST_CHECK_EQUAL(st.nPoSeRevivedHeight, 47202);
+    BOOST_CHECK_EQUAL(st.nRegisteredHeight, 47150);
+    BOOST_CHECK_EQUAL(st.nCollateralAmount, 100000 * A::COIN);
+    BOOST_CHECK(S::CollateralPayable(68799, st.nRegisteredHeight, st.nCollateralAmount));
+    BOOST_CHECK(!S::CollateralPayable(68800, st.nRegisteredHeight, st.nCollateralAmount));
+}
+
+BOOST_AUTO_TEST_CASE(update_conflicts_and_expired_collateral)
+{
+    Fixture f(8799);
+    f.SeedHistory();
+    CKey collateral, owner, collateral2;
+    collateral.MakeNewKey(true);
+    collateral2.MakeNewKey(true);
+    CBLSSecretKey op, op2;
+    const auto out = f.AddOldNode(collateral, &owner, &op);
+    f.AddOldNode(collateral2, nullptr, &op2, -1, true);
+    const auto id = uint256S("b2");
+    const auto input = f.Fund("d8"), input2 = f.Fund("d9");
+    CProUpServTx service;
+    service.proTxHash = id;
+    service.addr = LookupNumeric("192.0.2.12", 17420);
+    S::CandidateUpdate update;
+    BOOST_CHECK(!UpdateValid(f, ServiceUpdate(f.params, service, input, op), update));
+    CProUpRegTx registrar;
+    registrar.proTxHash = id;
+    registrar.pubKeyOperator = op2.GetPublicKey();
+    registrar.keyIDVoting = owner.GetPubKey().GetID();
+    registrar.scriptPayout = Payout(32);
+    BOOST_CHECK(!UpdateValid(f, RegistrarUpdate(f.params, registrar, input, owner), update));
+    service.addr = LookupNumeric("192.0.2.11", 17420);
+    const auto tx = ServiceUpdate(f.params, service, input, op);
+    auto service2 = service;
+    service2.proTxHash = uint256S("b4");
+    const auto tx2 = ServiceUpdate(f.params, service2, input2, op2);
+    CDeterministicMNList next;
+    S::ValidatedReward reward{};
+    const auto reject = [&](const std::vector<CMutableTransaction>& txs, CAmount fees, const std::string& reason) {
+        CValidationState state;
+        BOOST_CHECK(!f.Transition(f.Block(txs, fees), fees, next, reward, state));
+        BOOST_CHECK_EQUAL(state.GetRejectReason(), reason);
+        BOOST_CHECK_EQUAL(next.GetHeight(), -1);
+        BOOST_CHECK(reward.record.block == S::Hash{});
+    };
+    reject({tx, tx2}, 14, "bad-abyte-update-duplicate-service");
+    const auto again = ServiceUpdate(f.params, service, input2, op);
+    reject({tx, again}, 14, "bad-abyte-update-conflict");
+    const auto spend = Spend(out, 100000 * A::COIN - 1);
+    reject({tx, spend}, 8, "bad-abyte-update-conflict");
+    const auto replacement = Registration(Payload(out), input2, 3, Payout(26), f.params, &collateral);
+    reject({tx, replacement}, 14, "bad-abyte-collateral-conflict");
+    reject({replacement, tx}, 14, "bad-abyte-update-conflict");
+    BOOST_CHECK_EQUAL(f.list.GetAllMNsCount(), 2U);
+
+    // An expired tier may be administratively updated or revoked, but
+    // neither a service change nor a key change can reset its expiry.
+    Fixture expired(68799);
+    expired.SeedHistory();
+    CBLSSecretKey expiredOp;
+    expired.AddOldNode(collateral, nullptr, &expiredOp, 47150);
+    const auto old = expired.list.GetMN(id);
+    auto banned = std::make_shared<CDeterministicMNState>(*old->pdmnState);
+    banned->nPoSeBanHeight = 68000;
+    expired.list.UpdateMN(id, banned);
+    const auto revive = ServiceUpdate(expired.params, service, expired.Fund("da"), expiredOp);
+    const auto block = expired.Block({revive}, expired.Fee(revive));
+    BOOST_REQUIRE_EQUAL(block.vtx[0]->vout.size(), 3U);
+    CValidationState state;
+    BOOST_REQUIRE(expired.Transition(block, 7, next, reward, state));
+    const auto& st = *next.GetMN(id)->pdmnState;
+    BOOST_CHECK_EQUAL(st.nPoSeBanHeight, -1);
+    BOOST_CHECK_EQUAL(st.nPoSeRevivedHeight, 68800);
+    BOOST_CHECK_EQUAL(st.nRegisteredHeight, 47150);
+    BOOST_CHECK(!S::CollateralPayable(68801, st.nRegisteredHeight, st.nCollateralAmount));
+    BOOST_CHECK(reward.paidNode == S::Hash{});
+    BOOST_CHECK_EQUAL(reward.record.firstPaidHeight, 0);
 }
 
 BOOST_AUTO_TEST_SUITE_END()

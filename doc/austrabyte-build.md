@@ -31,7 +31,7 @@ cd ~/crypto/austrabyte-dev
 BUILD_JOBS=2 bash ci/austrabyte-build.sh
 ```
 
-The script builds the pinned headless dependencies (wallet enabled, no Qt or UPnP), runs autogen/configure/make, checks the three expected native executables, tests the public-key fund tool and genesis serializer, runs thirteen named AustraByte native suites individually, and runs the entire native unit-test executable. The report verifier requires each of 50 mandatory named AustraByte test cases to have passed with actual assertions, including both fixed genesis cases; the optional expensive genesis nonce search is disabled. The full report must also contain passing inherited monetary, PoW, multisig, deterministic-node, miner and wallet suites. XML reports guard against silent early exits, missing suites or skipped required cases. The check is not a substitute for real consensus integration. Build logs are stored in the newly created directory printed at startup, with a separate temporary HOME and data/config/cache directories for tests. AUSTRA_BUILD_LOG_DIR can select the log parent; BUILD_JOBS defaults to 2. Do not run the built daemon.
+The script builds the pinned headless dependencies (wallet enabled, no Qt or UPnP), runs autogen/configure/make, checks the three expected native executables, tests the public-key fund tool and genesis serializer, runs thirteen named AustraByte native suites individually, and runs the entire native unit-test executable. The report verifier requires each of 54 mandatory named AustraByte test cases to have passed with actual assertions, including both fixed genesis cases; the optional expensive genesis nonce search is disabled. The full report must also contain passing inherited monetary, PoW, multisig, deterministic-node, miner and wallet suites. XML reports guard against silent early exits, missing suites or skipped required cases. The check is not a substitute for real consensus integration. Build logs are stored in the newly created directory printed at startup, with a separate temporary HOME and data/config/cache directories for tests. AUSTRA_BUILD_LOG_DIR can select the log parent; BUILD_JOBS defaults to 2. Do not run the built daemon.
 
 ## Executed local checks
 
@@ -54,3 +54,7 @@ The baseline build and native-test gate passed at commit 1595f18edc8faea5c26cf37
 ## Candidate registration gate
 
 The cold-cache baseline ([run 48921103467](https://github.com/STS-Mining/yerbas/actions/runs/48921103467), revision 0a5b6f01c79004212017d5c9a15c183f7604bde7) passed 45 required native cases and 9,739 assertions, and saved both caches. The [candidate registration stage](austrabyte-native-registration.md) adds five required native cases. It requires its own successful build. No live profile is enabled.
+
+## Candidate Smartnode management gate
+
+The warm-cache [run 48924550670](https://github.com/STS-Mining/yerbas/actions/runs/48924550670) at f575ced590194951e2921370370ed91ee28010f0 passed all 50 required native cases, 10,303 assertions and the full 377-case native invocation. Both caches restored; the workflow took 4m27s versus 26m19s for the cold-cache baseline, with 449/454 cacheable compiler calls hitting (98.9%). The [management stage](austrabyte-native-management.md) adds four mandatory cases to the existing native registration suite. The earlier result does not establish that the changed revision passes.
