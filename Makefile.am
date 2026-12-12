@@ -218,7 +218,10 @@ dist_noinst_SCRIPTS = autogen.sh
 
 EXTRA_DIST = $(DIST_SHARE) test/functional/test_runner.py test/functional $(DIST_CONTRIB) $(DIST_DOCS) $(WINDOWS_PACKAGING) $(OSX_PACKAGING) $(BIN_CHECKS)
 EXTRA_DIST += README.md README.yerbas.md
-EXTRA_DIST += ci/package_austrabyte_development.py ci/verify_private_austrabyte_identity.py
+EXTRA_DIST += ci/package_austrabyte_development.py ci/verify_private_austrabyte_identity.py \
+  ci/verify_austrabyte_source_build.py ci/verify_austrabyte_report.py \
+  ci/verify_austrabyte_optional.py ci/test_austrabyte_local_runtime.py \
+  doc/screenshots/austrabyte-private-wallet.png
 
 EXTRA_DIST += \
     test/util/bitcoin-util-test.py \

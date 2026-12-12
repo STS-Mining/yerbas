@@ -53,3 +53,18 @@ upstream translations/artwork and immutable fixtures are deliberately not
 silently renamed or described as AustraByte runtime functionality. A passing
 private-product check is not a claim that the whole inherited tree has no
 old strings or that a public release is ready.
+
+## Independent source-archive rebuild
+
+The next final verification gate extracts the actual source distribution into
+an unrelated temporary directory without Git metadata, runs its distributed
+configure script, and builds every target again. It reuses only the already
+verified pinned dependency prefix and compiler cache; no original object,
+archive or executable is copied into the source tree. Both headless and Qt
+profiles retain wallet, benchmark and test support.
+
+The rebuilt native executable must pass the full report gate. The distributed
+private runtime regression then exercises the newly rebuilt node and CLI.
+The Qt profile also reruns all eight suites from the extracted sources and
+checks their reports. Logs and XML are retained; temporary builds are removed.
+A successful layout/hash inspection alone does not establish this rebuild.

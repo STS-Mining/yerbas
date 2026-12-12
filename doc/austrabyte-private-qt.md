@@ -86,3 +86,15 @@ This read-only private frontend does not add online signing, payments,
 mining controls, asset operations, smartnode management or public activation.
 Its actual compiled behavior and source archive require verification for
 each changed revision; earlier results do not establish that it passes.
+
+## Reviewed visual checkpoint
+
+[Build #54](https://github.com/STS-Mining/yerbas/actions/runs/48992382651),
+commit `f3dd1efd2e4e058d115ad3a85a7eb202de1f2162`, passed all eight Qt
+suites / 46 cases and the native/private runtime gates. The renderer loads
+real fonts and requires letter/digit glyph support. The downloaded screenshot
+was visually reviewed for legible text, exact eight-decimal ABYTE values,
+original artwork and preserved attribution. It contains a disposable empty
+development wallet, not user funds or credentials.
+
+![Private read-only wallet rendered by build 54](screenshots/austrabyte-private-wallet.png)

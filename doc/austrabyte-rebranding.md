@@ -301,3 +301,29 @@ check with six exact reviewed attribution/provenance/opcode exceptions,
 while retaining the separate full-branch inventory and inherited ABI and
 compatibility identities. See [development package scope](austrabyte-development-package.md).
 These new checks and the font correction require their own successful build.
+
+## Verified private Linux package and visual checkpoint
+
+[Build #54](https://github.com/STS-Mining/yerbas/actions/runs/48992382651),
+commit `f3dd1efd2e4e058d115ad3a85a7eb202de1f2162`, passed both jobs:
+404 executed native cases, 77 mandatory cases / 13,864 assertions, every
+private runtime gate, all eight Qt suites / 46 cases, linked GUI isolation,
+source archives, canonical private branding (37 files / six exact reviewed
+exceptions), and actual relocated Linux packages (15 headless / 17 Qt files).
+Qt compiler hits were 634/636 (99.69%); headless hits were 478/479 (99.79%).
+Downloaded Qt/native reports passed the report gates, and the corrected
+screenshot was visually reviewed: real readable glyphs, original icon,
+exact ABYTE amounts and attribution are present.
+
+The final source-package gate now extracts the actual archive into a fresh
+non-Git directory, configures/builds every target with the verified pinned
+dependency prefix, and reruns native, private-runtime and optional Qt checks.
+The distributed test/verifier scripts are included explicitly. No compiled
+checkout objects or binaries are copied. Tests get a new disposable HOME,
+TMPDIR and XDG directories. This new gate needs its own successful build;
+archive content inspection alone does not prove a source rebuild.
+
+No consensus-source, pinned chain-parameter or root COPYING change occurred
+between the starting build #48 and the verified #54 checkpoint. The main
+branch is unchanged. Windows/macOS private backend ports and packaging are
+not implied by the Linux result; inherited release tools retain their identity.

@@ -38,7 +38,9 @@ DIST_FILES = (
     "doc/austrabyte-private-qt.md",
     "src/leveldb/LICENSE", "src/crypto/ctaes/COPYING", "src/secp256k1/COPYING",
     "ci/package_austrabyte_development.py", "ci/verify_private_austrabyte_identity.py",
-    "doc/austrabyte-development-package.md",
+    "doc/austrabyte-development-package.md", "doc/screenshots/austrabyte-private-wallet.png",
+    "ci/verify_austrabyte_source_build.py",
+    "ci/verify_austrabyte_report.py", "ci/verify_austrabyte_optional.py", "ci/test_austrabyte_local_runtime.py",
 )
 
 

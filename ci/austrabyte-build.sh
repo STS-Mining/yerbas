@@ -292,4 +292,8 @@ run development-package python3 ci/package_austrabyte_development.py \
     --revision "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" \
     --output "$logs" "${package_qt[@]}"
 grep -Fq 'AUSTRABYTE_PRIVATE_PACKAGE=1' "$logs/development-package.log"
+run source-rebuild python3 ci/verify_austrabyte_source_build.py \
+    --archive "${archives[0]}" --logs "$logs" --site "$site" \
+    --prefix "$root/depends/$host" --jobs "$jobs" "${package_qt[@]}"
+grep -Fq 'AUSTRABYTE_SOURCE_REBUILD=1' "$logs/source-rebuild.log"
 printf 'PASS: native build (%s), required tests, private runtime and selected optional checks; public runtime activation remains disabled.\n' "$qt_mode" | tee "$logs/result.txt"
