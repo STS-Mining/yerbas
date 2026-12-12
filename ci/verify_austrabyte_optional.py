@@ -28,7 +28,7 @@ DIST_FILES = (
     "src/austrabyte_local_control.h", "src/austrabyte_loopback_peer.h", "src/austrabyte_wallet_file.h",
     "src/chainparams_austrabyte.h", "src/test/test_austrabyte.cpp", "src/test/test_austrabyte.h",
     "src/test/test_austrabyte_main.cpp", "src/test/test_austrabyte_fuzzy.cpp",
-    "src/bench/bench_austrabyte.cpp", "doc/austrabyte-rebranding.md",
+    "src/bench/bench_austrabyte.cpp", "src/bench/data/block813851.raw", "doc/austrabyte-rebranding.md",
     "src/qt/yerbas.qrc", "src/qt/yerbas_locale.qrc", "share/setup.nsi.in",
     "src/univalue/COPYING", "src/univalue/gen/gen.cpp", "src/univalue/lib/univalue_escapes.h",
     "src/Makefile.austrabyteqt.include", "src/qt/austrabyte.cpp", "src/qt/austrabytelocalclient.cpp",

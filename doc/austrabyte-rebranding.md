@@ -327,3 +327,14 @@ No consensus-source, pinned chain-parameter or root COPYING change occurred
 between the starting build #48 and the verified #54 checkpoint. The main
 branch is unchanged. Windows/macOS private backend ports and packaging are
 not implied by the Linux result; inherited release tools retain their identity.
+
+## Source-rebuild fixture correction
+
+Build #55 passed the checkout native/runtime/Qt, source-layout, branding and
+relocated-package checks, then both independent archive rebuilds failed:
+`bench/data/block813851.raw` was absent, so Make could not regenerate
+`bench/data/block813851.raw.h`. Add the unchanged tracked raw fixture to
+unconditional source distribution data and to the byte-for-byte archive
+manifest. Keep benchmark compilation and the independent rebuild required.
+The generated header is not committed or substituted for its source. A fresh
+successful build is required; #55 is an overall failed run.

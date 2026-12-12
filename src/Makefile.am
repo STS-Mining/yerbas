@@ -786,6 +786,8 @@ IMMER_DIST = immer
 EXTRA_DIST = $(CTAES_DIST)
 EXTRA_DIST += $(IMMER_DIST)
 EXTRA_DIST += leveldb/LICENSE
+# The generated benchmark header must be rebuilt from its immutable raw fixture.
+EXTRA_DIST += bench/data/block813851.raw
 
 
 # Generated configuration header and Autoheader template.
