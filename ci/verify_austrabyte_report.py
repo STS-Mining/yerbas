@@ -64,7 +64,7 @@ REQUIRED = {
         "persistent_undo_restart_branch_switch", "persistent_block_history_reconstruction",
         "committed_replay_recovers_coin_database", "startup_selects_verified_coin_generation",
         "development_mempool_admission_and_revalidation", "development_mempool_relay_import",
-        "development_mempool_disk_restore",
+        "development_mempool_disk_restore", "development_wallet_authenticated_keystore",
     ),
 }
 INHERITED = ("amount_tests", "pow_tests", "multisig_tests", "evo_dip3_activation_tests", "miner_tests", "wallet_tests")

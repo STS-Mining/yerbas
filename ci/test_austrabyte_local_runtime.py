@@ -19,9 +19,9 @@ CLI = ROOT / "src" / "austrabyte-cli"
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
 
 
-def call(binary, *args, ok=True):
+def call(binary, *args, ok=True, input_text=None):
     result = subprocess.run([str(binary), *map(str, args)], capture_output=True,
-                            text=True, timeout=30, check=False)
+                            input=input_text, text=True, timeout=30, check=False)
     if (result.returncode == 0) != ok:
         raise AssertionError(f"{binary.name} {args}: {result.returncode}\n"
                              f"{result.stdout}\n{result.stderr}")
@@ -112,6 +112,7 @@ def main():
     discovery_test()
     mempool_test()
     transaction_relay_test()
+    wallet_test()
 
 
 # Exact pinned first block from successful native GhostRider tests.
@@ -889,6 +890,116 @@ def transaction_relay_test():
         checked = json.loads(call(DAEMON, a, "-check").stdout)
         assert checked["bestblockhash"] == FIRST_ID and not checked["recovered"]
     print("AUSTRABYTE_LOOPBACK_TRANSACTION_RELAY=1")
+
+
+def wallet_test():
+    # Public disposable test passphrase only; never include it in argv.
+    password = "disposable development test passphrase\n"
+    wrong = "different disposable test passphrase\n"
+    alphabet = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+    def address_check(address):
+        value = 0
+        for char in address:
+            value = value * 58 + alphabet.index(char)
+        raw = value.to_bytes((value.bit_length() + 7) // 8, "big")
+        assert len(raw) == 25 and raw[0] == 23
+        assert raw[-4:] == hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4]
+
+    with tempfile.TemporaryDirectory(prefix="abyte-wallet-", dir="/tmp") as name:
+        root = pathlib.Path(name).resolve()
+        node = root / "node"
+        fresh = root / "fresh"
+        backups = root / "backups"
+        for directory in (node, fresh, backups):
+            directory.mkdir(mode=0o700)
+        arg = "-datadir=" + str(node)
+        restore_arg = "-datadir=" + str(fresh)
+        primary = node / "abyte-wallet-v1.dat"
+        backup = backups / "encrypted.dat"
+
+        def command(option, secret=password, ok=True, target=arg):
+            response = call(DAEMON, target, option, ok=ok, input_text=secret)
+            assert password.strip() not in response.stdout + response.stderr
+            return json.loads(response.stdout) if ok else response
+
+        command("-walletcreate", password * 2, ok=False)
+        call(DAEMON, arg, "-init")
+        call(DAEMON, restore_arg, "-init")
+        command("-walletcreate", "short\nshort\n", ok=False)
+        command("-walletcreate", password + wrong, ok=False)
+        assert not primary.exists()
+        created = command("-walletcreate", password * 2)
+        assert created["operation"] == "created"
+        assert created["development_only"] and created["encrypted"]
+        assert created["cipher"] == "AES-256-GCM" and created["kdf_rounds"] == 600000
+        assert not created["spending_enabled"] and created["key_count"] == 1
+        first = created["latest_address"]
+        address_check(first)
+        assert primary.stat().st_mode & 0o777 == 0o600
+        old = primary.read_bytes()
+        assert old.startswith(b"ABYTEDEVWALLET1")
+        command("-walletcreate", password * 2, ok=False)
+        command("-walletnewaddress", wrong, ok=False)
+        assert primary.read_bytes() == old
+        assert command("-walletinfo")["addresses"] == [first]
+        added = command("-walletnewaddress")
+        second = added["latest_address"]
+        address_check(second)
+        assert first != second and added["addresses"] == [first, second]
+        current = primary.read_bytes()
+        assert current != old
+        assert command("-walletinfo")["addresses"] == [first, second]
+
+        # Primary and backup are encrypted identically; backup cannot
+        # overwrite an existing file, even on a repeated request.
+        assert command(f"-walletbackup={backup}")["operation"] == "backup_created"
+        assert backup.read_bytes() == current
+        assert backup.stat().st_mode & 0o777 == 0o600
+        command(f"-walletbackup={backup}", ok=False)
+        assert backup.read_bytes() == current
+        verified = command(f"-walletverifybackup={backup}")
+        assert verified["operation"] == "backup_verified"
+        assert verified["addresses"] == [first, second]
+        command(f"-walletverifybackup={backup}", wrong, ok=False)
+        tampered = backups / "tampered.dat"
+        damaged = bytearray(current)
+        damaged[-1] ^= 1
+        tampered.write_bytes(damaged)
+        tampered.chmod(0o600)
+        command(f"-walletverifybackup={tampered}", ok=False)
+        command(f"-walletrestore={tampered}", ok=False, target=restore_arg)
+        assert not (fresh / primary.name).exists()
+        linked = backups / "linked.dat"
+        linked.symlink_to(backup)
+        command(f"-walletverifybackup={linked}", ok=False)
+        command(f"-walletbackup={linked}", ok=False)
+        backup.chmod(0o644)
+        command(f"-walletverifybackup={backup}", ok=False)
+        backup.chmod(0o600)
+        command(f"-walletrestore={backup}", ok=False)
+        restored = command(f"-walletrestore={backup}", target=restore_arg)
+        assert restored["operation"] == "restored"
+        assert restored["addresses"] == [first, second]
+        assert (fresh / primary.name).read_bytes() == current
+        assert command("-walletinfo", target=restore_arg)["addresses"] == [first, second]
+        assert primary.read_bytes() == current
+        # Older backups are snapshots, not rolling key backups.
+        third = command("-walletnewaddress")["latest_address"]
+        address_check(third)
+        assert third not in (first, second)
+        assert command(f"-walletverifybackup={backup}")["addresses"] == [first, second]
+        with running_node(arg):
+            command("-walletinfo", ok=False)
+            call(CLI, arg, "getwalletinfo", ok=False)
+            call(CLI, arg, "getnewaddress", ok=False)
+            call(CLI, arg, "sendtoaddress", ok=False)
+        assert command("-walletinfo")["addresses"] == [first, second, third]
+        assert json.loads(call(DAEMON, arg, "-check").stdout)["bestblockhash"] == GENESIS
+        assert not (node / "wallet.dat").exists()
+        assert not list(node.glob(".abyte-wallet-*"))
+        assert not list(backups.glob(".abyte-wallet-*"))
+    print("AUSTRABYTE_OFFLINE_ENCRYPTED_WALLET=1")
 
 
 if __name__ == "__main__":

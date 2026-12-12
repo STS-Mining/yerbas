@@ -2,6 +2,7 @@
 #include "consensus/austrabyte_native_connect.h"
 #include "consensus/austrabyte_native_startup.h"
 #include "consensus/austrabyte_native_mempool.h"
+#include "wallet/austrabyte_development_wallet.h"
 #include "key.h"
 #include "test/test_yerbas.h"
 #include "utilstrencodings.h"
@@ -2886,5 +2887,56 @@ BOOST_AUTO_TEST_CASE(development_mempool_disk_restore)
         BOOST_CHECK(shorter.coins.HaveCoin(original));
     }
     std::cout << "AUSTRABYTE_MEMPOOL_DISK_RESTORE=1" << std::endl;
+}
+BOOST_AUTO_TEST_CASE(development_wallet_authenticated_keystore)
+{
+    namespace W = AustrabyteConsensus::DevelopmentWallet;
+    // Public test-only passphrase and randomly generated disposable keys.
+    const SecureString password("disposable development wallet test");
+    const SecureString wrong("incorrect development passphrase");
+    W::Keys keys;
+    W::AddKey(keys);
+    W::AddKey(keys);
+    const auto addresses = W::Addresses(keys);
+    BOOST_REQUIRE_EQUAL(addresses.size(), 2U);
+    BOOST_CHECK_NE(addresses[0], addresses[1]);
+    for (const auto& address : addresses) {
+        BOOST_CHECK(W::IsAddress(address));
+        BOOST_CHECK(!W::IsAddress(" " + address));
+        auto damaged = address;
+        damaged.back() = damaged.back() == '1' ? '2' : '1';
+        BOOST_CHECK(!W::IsAddress(damaged));
+    }
+    const auto pub = keys[0].GetPubKey();
+    const auto id = pub.GetID();
+    W::Bytes other{static_cast<unsigned char>(A::Network::PUBKEY_PREFIX + 1)};
+    other.insert(other.end(), id.begin(), id.end());
+    BOOST_CHECK(!W::IsAddress(EncodeBase58Check(other)));
+    const auto first = W::Encrypt(keys, password);
+    const auto second = W::Encrypt(keys, password);
+    BOOST_CHECK(first != second);
+    BOOST_CHECK(first.size() <= W::MAX_RECORD_SIZE);
+    BOOST_CHECK(std::search(first.begin(), first.end(), keys[0].begin(), keys[0].end()) == first.end());
+    const auto restored = W::Decrypt(first, password);
+    BOOST_CHECK(W::Addresses(restored) == addresses);
+    BOOST_CHECK(restored[0] == keys[0]);
+    BOOST_CHECK(restored[1] == keys[1]);
+    BOOST_CHECK_THROW(W::Decrypt(first, wrong), std::exception);
+    for (const size_t offset : {size_t(0), size_t(sizeof(W::MAGIC) - 1),
+        W::HEADER_SIZE - 1, W::HEADER_SIZE, first.size() - 1}) {
+        auto damaged = first;
+        damaged[offset] ^= 1;
+        BOOST_CHECK_THROW(W::Decrypt(damaged, password), std::exception);
+    }
+    auto extra = first;
+    extra.push_back(0);
+    BOOST_CHECK_THROW(W::Decrypt(extra, password), std::exception);
+    BOOST_CHECK_THROW(W::Encrypt(keys, SecureString("short")), std::exception);
+    W::Keys duplicate{keys[0], keys[0]};
+    BOOST_CHECK_THROW(W::Encrypt(duplicate, password), std::exception);
+    BOOST_CHECK_THROW(W::Encrypt({}, password), std::exception);
+    W::Keys capped(W::MAX_KEYS, keys[0]);
+    BOOST_CHECK_THROW(W::AddKey(capped), std::exception);
+    std::cout << "AUSTRABYTE_DEVELOPMENT_WALLET_CRYPTO=1" << std::endl;
 }
 BOOST_AUTO_TEST_SUITE_END()

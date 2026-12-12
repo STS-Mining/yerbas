@@ -1,11 +1,12 @@
 // Distributed under the MIT software license, see COPYING.
 // Independent, private, development-only process. Never starts Yerbas
-// AppInit, HTTP RPC, public peer networking, wallets or the public chain.
+// AppInit, HTTP RPC, public peer networking, inherited wallets or the public chain.
 #if defined(HAVE_CONFIG_H)
 #include "config/yerbas-config.h"
 #endif
 #include "austrabyte_local_control.h"
 #include "austrabyte_loopback_peer.h"
+#include "austrabyte_wallet_file.h"
 #include "consensus/austrabyte_native_startup.h"
 #include "consensus/austrabyte_native_mempool.h"
 #include "crypto/sha256.h"
@@ -1019,12 +1020,16 @@ int main(int argc, char* argv[])
                   << "-persistpeers opts in to saving/loading the peer list and local addpeer/removepeer commands.\n"
                   << "-discoverpeers opts in to sharing checked local ports and listing unverified peer hints.\n"
                   << "-relaytx opts in to bounded same-tip transaction pulls and read-only pending export.\n"
-                  << "-nopersistmempool ignores the saved pending pool for this run, without modifying it.\n";
+                  << "-nopersistmempool ignores the saved pending pool for this run, without modifying it.\n"
+                  << "Offline development wallet modes (stop the node first; passphrase via stdin):\n"
+                  << "  -walletcreate, -walletnewaddress, -walletinfo\n"
+                  << "  -walletbackup=/absolute/private/path, -walletverifybackup=/absolute/private/path\n"
+                  << "  -walletrestore=/absolute/private/path (new wallet only)\n";
         return 0;
     }
     try {
         std::string directory;
-        std::string mode;
+        std::string mode, backupName;
         int listenPort = -1;
         std::vector<int> syncPorts;
         bool persistent = false, discovery = false, relay = false, persistMempool = true;
@@ -1032,8 +1037,17 @@ int main(int argc, char* argv[])
             const std::string arg(argv[i]);
             if (arg.compare(0, 9, "-datadir=") == 0 && directory.empty() && arg.size() > 9)
                 directory = arg.substr(9);
-            else if ((arg == "-init" || arg == "-check") && mode.empty())
+            else if ((arg == "-init" || arg == "-check" || arg == "-walletcreate" ||
+                      arg == "-walletnewaddress" || arg == "-walletinfo") && mode.empty())
                 mode = arg;
+            else if (mode.empty() && (arg.compare(0, 14, "-walletbackup=") == 0 ||
+                     arg.compare(0, 20, "-walletverifybackup=") == 0 ||
+                     arg.compare(0, 15, "-walletrestore=") == 0)) {
+                const auto split = arg.find('=');
+                mode = arg.substr(0, split);
+                backupName = arg.substr(split + 1);
+                if (backupName.empty()) throw std::runtime_error("Missing wallet backup path");
+            }
             else if (arg.compare(0, 12, "-peerlisten=") == 0 && listenPort < 0)
                 listenPort = P::ParsePort(arg.substr(12), true);
             else if (arg == "-persistpeers" && !persistent)
@@ -1077,6 +1091,12 @@ int main(int argc, char* argv[])
         RandomInit();
         CryptoContext crypto;
         ECCVerifyHandle verify;
+        // Offline wallet operations use the verified identity and lock,
+        // but do not open or modify either chainstate database.
+        if (mode.compare(0, 7, "-wallet") == 0) {
+            std::cout << AustrabyteWalletFile::Run(root, mode, backupName).write(2) << std::endl;
+            return 0;
+        }
         if (!BLSInit()) throw std::runtime_error("BLS initialisation failed");
         gArgs.ForceSetArg("-datadir", root.string());
         SelectParams(CBaseChainParams::REGTEST);

@@ -482,3 +482,63 @@ stale-tip normalization and abrupt termination followed by recovery.
 A populated daemon pool surviving restart still requires a longer
 verified development chain fixture. Wallet, mining and public networking
 remain disabled; consensus parameters are unchanged.
+
+
+## Offline encrypted development wallet foundation
+
+The independent Linux binary supports offline wallet operations only
+when the node is stopped. They require a previously initialized private
+AustraByte development datadir and hold its exclusive root lock. They do
+not open the chainstate databases, invoke inherited wallet initialization,
+or expose key operations through TCP or the local control socket.
+
+```sh
+src/austrabyted -datadir=/tmp/abyte-node-a -walletcreate
+src/austrabyted -datadir=/tmp/abyte-node-a -walletnewaddress
+src/austrabyted -datadir=/tmp/abyte-node-a -walletinfo
+mkdir -m 700 /tmp/abyte-wallet-backups
+src/austrabyted -datadir=/tmp/abyte-node-a -walletbackup=/tmp/abyte-wallet-backups/first.dat
+src/austrabyted -datadir=/tmp/abyte-node-a -walletverifybackup=/tmp/abyte-wallet-backups/first.dat
+# Restore into a separately initialized development directory with no wallet:
+src/austrabyted -datadir=/tmp/abyte-node-b -walletrestore=/tmp/abyte-wallet-backups/first.dat
+```
+
+Each command reads a passphrase from stdin, with terminal echo disabled
+for interactive input. Creation requires confirmation. Use a strong,
+unique passphrase (12-1024 bytes); never pass it as a command-line
+argument or put it in shell history. Forgotten passphrases cannot be
+recovered by these commands. Public addresses use the explicit
+development P2PKH prefix 23, not global legacy Params(). New compressed
+secp256k1 keys use the inherited strong OS/PRNG entropy path. Private
+keys are encrypted at rest, never printed or exported as plaintext.
+
+The separate abyte-wallet-v1.dat record binds the version and pinned
+development genesis as authenticated metadata. It uses PBKDF2-HMAC-SHA256
+with 600,000 iterations, random 32-byte salt and AES-256-GCM with a fresh
+12-byte nonce and 16-byte authentication tag, via OpenSSL EVP.
+Plaintext key material uses secure allocator containers. The process
+disables core dumps/ordinary ptrace access during wallet operations.
+This does not protect against a compromised OS, privileged processes,
+or all forms of memory leakage. The format is a new development format,
+not compatible with Yerbas wallet.dat, BIP39 or HD seed wallets.
+
+Writes use mode-0600 temporary files, fsync, atomic rename, and directory
+fsync. New wallet/backup publication requires Linux renameat2 support
+and refuses overwrite; private backup directories are mode 0700.
+Backups are encrypted snapshots verified by authenticating the record
+and deriving the contained addresses. Restore refuses existing wallet
+paths. This is a non-HD, independently generated key store limited to
+64 keys; MAKE A NEW BACKUP AFTER EACH NEW ADDRESS. Prefer a separate
+protected storage device to a backup beside the original. Actual
+device-level power-loss durability and a production security audit are
+not yet established.
+
+Native tests cover address identity, randomized authenticated encryption,
+key round-trip, wrong passwords, tampered records and key limits. The
+process gate covers creation, new addresses, repeat unlock, backup
+verification and restore, unsafe files, no-overwrite behavior, refusal
+while the node runs, and preservation of the separate chainstate.
+The daemon still reports online wallet_enabled=false. Balance tracking,
+coin selection, transaction signing, HD/seed recovery, passphrase
+rotation, online wallet RPC, graphical wallets, and public activation
+remain outstanding. All agreed consensus settings are unchanged.

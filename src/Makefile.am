@@ -165,6 +165,7 @@ BITCOIN_CORE_H = \
   consensus/austrabyte_native_state.h \
   consensus/austrabyte_native_connect.h \
   consensus/austrabyte_native_mempool.h \
+  wallet/austrabyte_development_wallet.h \
   consensus/austrabyte_native_startup.h \
   consensus/austrabyte_genesis.h \
   consensus/austrabyte_network.h \
@@ -709,7 +710,7 @@ yerbas_cli_LDADD += $(BACKTRACE_LIB) $(BOOST_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(
 
 # Private Linux development binaries; never installed with legacy binaries.
 if TARGET_LINUX
-austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h austrabyte_loopback_peer.h
+austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h austrabyte_loopback_peer.h austrabyte_wallet_file.h
 austrabyted_CPPFLAGS = $(yerbasd_CPPFLAGS)
 austrabyted_CXXFLAGS = $(yerbasd_CXXFLAGS)
 austrabyted_LDFLAGS = $(yerbasd_LDFLAGS)
