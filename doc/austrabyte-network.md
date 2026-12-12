@@ -30,12 +30,12 @@ The chosen magic, P2SH/WIF/extended key prefixes, development coin type, retarge
 
 - Eight decimal places; 0.01 ABYTE per kB minimum relay policy (not a mandatory consensus fee).
 - Ordinary transaction fees go entirely to miners, separate from the subsidy split.
-- No eligible smartnode after height 100,000: leave its 30% unissued. The eligible and absent subsidy calculations share the existing deterministic schedule; no fee or extra issuance is added.
+- Smartnode payouts cannot start before height 100,000. If no eligible node has ever qualified for a payout on the candidate chain, miners continue receiving 90%, even beyond that height. At the first eligible payout, the split becomes 60/30/5/5. If no eligible node remains after rewards have started, leave the 30% share unissued (retained post-start policy, subject to review). Eligibility and prior reward-start state must be derived from candidate ancestry. An unresolved state fails closed.
 - 43,200-block collateral upgrade grace period. Actual registration, previous-tier qualification, cutoff, reorg and migration rules need design and enforcement.
 - Dedicated multisig development fund; signers, threshold, scripts and key custody still need to be established.
 - No governance superblock issuance. Asset creation remains deferred until validated. ChainLocks and InstantSend remain disabled in this fixture until adequate quorums and integration.
 
-At block 100,000 with no eligible node, the miner receives 1,800, 150 are burned, 150 are allocated to the fund, and 900 remain unissued. The total scheduled gross coinbase issuance in that case is 2,100 ABYTE, excluding ordinary fees. This policy has no effect on the gross supply ceiling.
+At block 100,000, if no eligible payee has appeared yet, the miner receives 2,700, 150 are burned and 150 are allocated to the fund. After the first eligible payout, if none qualifies on a later block, the miner receives 1,800, 150 are burned, 150 go to development and 900 remain unissued at the initial subsidy. Ordinary fees go to miners separately. The scheduled gross supply ceiling is unchanged.
 
 ## Testing
 
@@ -50,6 +50,17 @@ src/test/test_yerbas --run_test=austrabyte_consensus_tests
 ```
 
 The entire node remains unbuilt here. The offline fixture must never be passed to production validation, peer startup or wallet initialization before integration. Legacy collateral methods, founder rules, subsidy, maximum-money checks, assets and quorum logic remain unchanged in the active Yerbas chain.
+
+### Reward-start clarification tests
+
+Executed the updated standalone reward-transition suite with C++11, warnings as errors and UBSan: **4/4 cases, 2,531/2,531 assertions passed**. Checks cover extended launch rewards, first eligible payout, later absence, invalid/unknown reward states and conservation through every subsidy era. The earlier ten-height absent-payee test predates this correction. Reproduce with:
+
+```bash
+g++ -std=c++11 -Wall -Wextra -Werror -pedantic -O0 -g0 -fsanitize=undefined -fno-sanitize-recover=all -DAUSTRABYTE_STANDALONE_TEST -Isrc src/test/austrabyte_reward_transition_tests.cpp -o /tmp/austrabyte-reward-transition-tests
+/tmp/austrabyte-reward-transition-tests --report_level=detailed
+```
+
+The native suite is registered but the full node has not been built. Real candidate-chain eligibility and activation history, reorgs, and actual coinbase validation remain outstanding.
 
 ## Next implementation gate
 

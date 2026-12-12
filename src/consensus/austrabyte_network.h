@@ -34,14 +34,46 @@ constexpr unsigned char EXT_PUBLIC_PREFIX[] = {0x04, 0xab, 0x79, 0x20};
 constexpr unsigned char EXT_SECRET_PREFIX[] = {0x04, 0xab, 0x75, 0xe6};
 constexpr bool RUNTIME_ENABLED = false;
 
-// After activation, the absent smartnode share is never minted. Ordinary
-// fees are separate from these subsidy amounts. Eligibility must come from
-// authenticated candidate-chain state, not a miner's assertion.
-inline SubsidyAllocation PayableAllocation(int64_t height, bool eligibleSmartnode)
+// Eligibility and reward-start history must be derived from the candidate
+// chain's ancestry. Never infer either from peer connectivity or local flags.
+enum class SmartnodeRewardState {
+    Unresolved,
+    BeforeActivation,
+    WaitingForFirstEligible,
+    Eligible,
+    StartedWithoutEligible
+};
+
+// Height 100,000 is the earliest possible smartnode payout, not an automatic
+// end to launch rewards. Once rewards have actually started on this chain,
+// subsequent missing payees leave the smartnode share unissued.
+// Ordinary fees are separate; an unknown/inconsistent state fails closed.
+inline bool PayableAllocation(int64_t height, SmartnodeRewardState state,
+                              SubsidyAllocation& allocation)
 {
-    auto allocation = ScheduledAllocation(height);
-    if (!eligibleSmartnode) allocation.smartnode = 0;
-    return allocation;
+    allocation = {0, 0, 0, 0};
+    if (height < 0) return false;
+    if (height < SMARTNODE_START) {
+        if (state != SmartnodeRewardState::BeforeActivation) return false;
+        allocation = ScheduledAllocation(height);
+        return true;
+    }
+    switch (state) {
+    case SmartnodeRewardState::WaitingForFirstEligible:
+        allocation = ScheduledAllocation(height);
+        allocation.miner += allocation.smartnode;
+        allocation.smartnode = 0;
+        return true;
+    case SmartnodeRewardState::Eligible:
+        allocation = ScheduledAllocation(height);
+        return true;
+    case SmartnodeRewardState::StartedWithoutEligible:
+        allocation = ScheduledAllocation(height);
+        allocation.smartnode = 0;
+        return true;
+    default:
+        return false;
+    }
 }
 } // namespace Network
 } // namespace AustrabyteConsensus

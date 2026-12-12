@@ -14,7 +14,7 @@ namespace N = AustrabyteConsensus::Network;
 
 BOOST_FIXTURE_TEST_SUITE(austrabyte_network_tests, BasicTestingSetup)
 
-BOOST_AUTO_TEST_CASE(approved_defaults_and_absent_payee)
+BOOST_AUTO_TEST_CASE(approved_defaults_and_reward_transition)
 {
     BOOST_CHECK_EQUAL(std::string(N::TICKER), "ABYTE");
     BOOST_CHECK_EQUAL(N::P2P_PORT, 17420);
@@ -25,25 +25,20 @@ BOOST_AUTO_TEST_CASE(approved_defaults_and_absent_payee)
     BOOST_CHECK(N::MINERS_RECEIVE_ALL_ORDINARY_FEES);
     BOOST_CHECK(N::DEVELOPMENT_FUND_REQUIRES_MULTISIG);
     BOOST_CHECK(!N::GOVERNANCE_SUBSIDY_ENABLED);
-    for (int h : {0, 1, 99999, 100000, 100001, 525600, 555554, 555555, 63888824, 63888825}) {
-        auto scheduled = A::ScheduledAllocation(h);
-        auto eligible = N::PayableAllocation(h, true);
-        auto absent = N::PayableAllocation(h, false);
-        BOOST_CHECK_EQUAL(eligible.miner, scheduled.miner);
-        BOOST_CHECK_EQUAL(eligible.smartnode, scheduled.smartnode);
-        BOOST_CHECK_EQUAL(eligible.burn, scheduled.burn);
-        BOOST_CHECK_EQUAL(eligible.development, scheduled.development);
-        BOOST_CHECK_EQUAL(absent.miner, eligible.miner);
-        BOOST_CHECK_EQUAL(absent.smartnode, 0);
-        BOOST_CHECK_EQUAL(absent.burn, eligible.burn);
-        BOOST_CHECK_EQUAL(absent.development, eligible.development);
-        BOOST_CHECK_EQUAL(absent.miner + absent.burn + absent.development,
-                          A::SubsidyAtHeight(h) - eligible.smartnode);
-    }
-    const auto absent = N::PayableAllocation(100000, false);
-    BOOST_CHECK_EQUAL(absent.miner, 1800 * A::COIN);
-    BOOST_CHECK_EQUAL(absent.burn, 150 * A::COIN);
-    BOOST_CHECK_EQUAL(absent.development, 150 * A::COIN);
+    A::SubsidyAllocation out{};
+    using State = N::SmartnodeRewardState;
+    BOOST_REQUIRE(N::PayableAllocation(99999, State::BeforeActivation, out));
+    BOOST_CHECK_EQUAL(out.miner, 2700 * A::COIN);
+    BOOST_REQUIRE(N::PayableAllocation(100000, State::WaitingForFirstEligible, out));
+    BOOST_CHECK_EQUAL(out.miner, 2700 * A::COIN);
+    BOOST_CHECK_EQUAL(out.smartnode, 0);
+    BOOST_REQUIRE(N::PayableAllocation(100000, State::Eligible, out));
+    BOOST_CHECK_EQUAL(out.miner, 1800 * A::COIN);
+    BOOST_CHECK_EQUAL(out.smartnode, 900 * A::COIN);
+    BOOST_REQUIRE(N::PayableAllocation(100001, State::StartedWithoutEligible, out));
+    BOOST_CHECK_EQUAL(out.miner, 1800 * A::COIN);
+    BOOST_CHECK_EQUAL(out.smartnode, 0);
+    BOOST_CHECK(!N::PayableAllocation(100000, State::Unresolved, out));
 }
 
 BOOST_AUTO_TEST_CASE(offline_profile_and_no_inherited_authority)
