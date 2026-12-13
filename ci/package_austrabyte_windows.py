@@ -60,11 +60,18 @@ def verify_zip(path, expected, destination):
 
 def relocated(directory):
     bindir = directory / "bin"
-    env = dict(os.environ)
+    # Windows Python canonicalizes environment keys to uppercase. Keep a
+    # consistent spelling in the copied mapping used by child processes.
+    env = {name.upper(): value for name, value in os.environ.items()}
     for name in ("QT_PLUGIN_PATH", "QT_QPA_PLATFORM_PLUGIN_PATH", "QT_QPA_FONTDIR",
                  "QML2_IMPORT_PATH", "QML_IMPORT_PATH", "LD_LIBRARY_PATH"):
         env.pop(name, None)
-    system = pathlib.Path(env["SystemRoot"])
+    system_root = env.get("SYSTEMROOT")
+    if not system_root:
+        raise RuntimeError("Windows SYSTEMROOT missing from the native environment")
+    system = pathlib.Path(system_root)
+    if not system.is_absolute() or not (system / "System32").is_dir():
+        raise RuntimeError("Invalid Windows system directory for relocation test")
     env["PATH"] = os.pathsep.join((str(system / "System32"), str(system)))
     env["QT_QPA_PLATFORM"] = "windows"
     for name in PROGRAMS:
@@ -183,6 +190,7 @@ def main():
         archive(binary, files)
         destination = pathlib.Path(temp) / "extracted"
         verify_zip(binary, files, destination)
+        print("AUSTRABYTE_WINDOWS_ZIP_CONTENTS=1", flush=True)
         relocated(destination)
         print("AUSTRABYTE_WINDOWS_EXTRACTED_PACKAGE=1", flush=True)
         notices = {"COPYING": (ROOT / "COPYING").read_bytes(),
