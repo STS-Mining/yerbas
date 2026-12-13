@@ -38,12 +38,80 @@ marker() {
         failures=$((failures + 1))
     fi
 }
+# Native Qt pkg-config may return DOS paths with a drive-letter colon;
+# Autoconf AC_PATH_PROGS interprets that colon as a PATH separator.
+# Discover package-owned Qt executables and pass shell-compatible absolute
+# paths to configure instead of relying on a generic PATH search.
+qt_tool() {
+    local tool=$1 package=$2 inventory candidate
+    local -a exact=() aliases=() candidates=()
+    inventory=$(pacman -Qlq "$package") || return 1
+    while IFS= read -r candidate; do
+        [[ "$candidate" == "$MINGW_PREFIX/"* && -f "$candidate" && -x "$candidate" ]] || continue
+        case "${candidate##*/}" in
+            "$tool.exe") exact+=("$candidate") ;;
+            "$tool-qt6.exe"|"$tool"6.exe) aliases+=("$candidate") ;;
+        esac
+    done <<< "$inventory"
+    if (( ${#exact[@]} > 0 )); then
+        candidates=("${exact[@]}")
+    else
+        candidates=("${aliases[@]}")
+    fi
+    if (( ${#candidates[@]} != 1 )); then
+        printf 'Expected one native Qt %s executable in %s; found %s\n' \
+            "$tool" "$package" "${#candidates[@]}" >&2
+        printf '%s\n' "${candidates[@]}" >&2
+        return 1
+    fi
+    printf '%s\n' "${candidates[0]}"
+}
+configure_qt_tools() {
+    local base=mingw-w64-ucrt-x86_64-qt6-base
+    local linguist=mingw-w64-ucrt-x86_64-qt6-tools
+    local qt_version path version
+    qt_version=$(pkg-config --modversion Qt6Core) || return 1
+    [[ "$qt_version" =~ ^6\.[0-9]+\.[0-9]+$ ]] || {
+        printf 'Unexpected Qt6Core version: %s\n' "$qt_version" >&2
+        return 1
+    }
+    MOC=$(qt_tool moc "$base") || return 1
+    UIC=$(qt_tool uic "$base") || return 1
+    RCC=$(qt_tool rcc "$base") || return 1
+    LRELEASE=$(qt_tool lrelease "$linguist") || return 1
+    LUPDATE=$(qt_tool lupdate "$linguist") || return 1
+    export MOC UIC RCC LRELEASE LUPDATE
+    for path in "$MOC" "$UIC" "$RCC" "$LRELEASE" "$LUPDATE"; do
+        version=$("$path" -version 2>&1) || {
+            printf 'Qt tool failed to start: %s\n%s\n' "$path" "$version" >&2
+            return 1
+        }
+        version=$(printf '%s' "$version" | tr -d '\r') || return 1
+        printf 'Native Qt tool: %s -> %s\n' "$path" "$version"
+        case "$version" in
+            *" $qt_version"|*" $qt_version "*) ;;
+            *)
+                printf 'Qt tool version differs from Qt6Core %s: %s\n' "$qt_version" "$path" >&2
+                return 1
+                ;;
+        esac
+    done
+    echo AUSTRABYTE_WINDOWS_QT_TOOLS=1
+}
 configure_build() {
     test -f "$prefix/share/config.site"
     export CONFIG_SITE="$prefix/share/config.site"
     export CXXFLAGS="-O2 -g0"
+    # Do not pipe this function through run()/tee: its exports must remain
+    # in the configure_build shell for configure and generated Makefiles.
+    configure_qt_tools > "$logs/qt-tools.log" 2>&1 || {
+        cat "$logs/qt-tools.log"
+        return 1
+    }
+    cat "$logs/qt-tools.log"
     run configure bash ./configure --build="$host" --host="$host" \
         --prefix="$prefix" --with-gui=qt6 --with-qtdbus=no --with-qrencode \
+        --with-qt-libexecdir="$(dirname "$MOC")" --with-qt-bindir="$(dirname "$LRELEASE")" \
         --without-miniupnpc --enable-wallet --enable-tests --enable-bench --enable-ccache
     run ccache-zero ccache --zero-stats
     trap 'ccache --show-stats 2>&1 | tee "$logs/ccache-stats.log" || true' EXIT

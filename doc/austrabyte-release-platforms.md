@@ -389,3 +389,26 @@ bytes, and print each checked archive or specific failure. A new
 native run must establish that partial caching succeeds. Build #83
 did not save a partial dependency cache. All non-Windows runners
 remain paused. No full application or release validation is claimed.
+
+### Combined Windows build #84 — native Qt executable discovery
+
+Build #84 (49087600446) passed the standalone native Windows fixtures
+with 100% MSVC cache hits, confirmed pinned static GMP and absence of
+RELIC GMP DLL imports, and successfully built all ten native dependency
+packages. The complete dependency cache was saved. Autoconf then found
+all six required dynamic Qt modules at the required version, but
+failed at "checking for moc ... no" / "MOC not found". No actual
+application compilation was reached; a MinGW object-cache upload had
+no files because the configure step stopped before compilation.
+
+For the next native candidate, discover the required Qt executable
+paths from the installed UCRT64 Qt base/tools package inventories.
+Verify their versions against Qt6Core, export the actual executable
+paths (MOC, UIC, RCC, LRELEASE and LUPDATE) in the parent configure
+shell, and set the explicit Qt libexec/bin search directories using
+MSYS-compatible paths. Print the discovered versions and paths before
+configure. The same helper applies to the source-archive rebuild.
+The dependency recipes, dependency cache identity, toolchain selection,
+existing native tests, full Windows build/package gates and disabled
+non-Windows runners remain unchanged. The next build must verify
+discovery, application compilation and runtime behavior.
