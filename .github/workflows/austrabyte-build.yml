@@ -244,7 +244,6 @@ jobs:
     permissions:
       contents: read
     env:
-      SCCACHE_DIR: ${{ runner.temp }}/austrabyte-windows-sccache
       SCCACHE_CACHE_SIZE: '1G'
       # Hash preprocessed inputs; do not reuse unchecked header inputs.
       SCCACHE_DIRECT: 'false'
@@ -309,6 +308,7 @@ jobs:
           Write-Host $identity
           "scope=$scope" >> $env:GITHUB_OUTPUT
           "AUSTRABYTE_CL=$compiler" >> $env:GITHUB_ENV
+          "SCCACHE_DIR=$(Join-Path $env:RUNNER_TEMP 'austrabyte-windows-sccache')" >> $env:GITHUB_ENV
       - name: Install checksum-pinned sccache for native Windows MSVC
         shell: pwsh
         run: |
@@ -334,7 +334,7 @@ jobs:
         id: windows-compiler-cache
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ env.SCCACHE_DIR }}
+          path: ${{ runner.temp }}/austrabyte-windows-sccache
           key: austrabyte-sccache-windows-${{ steps.windows-cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             austrabyte-sccache-windows-${{ steps.windows-cache-scope.outputs.scope }}-
@@ -387,7 +387,7 @@ jobs:
       - name: Save native Windows compiler cache after passing tests
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
         with:
-          path: ${{ env.SCCACHE_DIR }}
+          path: ${{ runner.temp }}/austrabyte-windows-sccache
           key: ${{ steps.windows-compiler-cache.outputs.cache-primary-key }}
 
   macos-private-backend:
