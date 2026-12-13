@@ -118,3 +118,35 @@ job must actually pass before recording even the transport as verified.
 API references: Microsoft Win32 Named Pipe Security and Access Rights,
 CreateNamedPipeW, GetSecurityInfo, ImpersonateNamedPipeClient,
 OpenThreadToken and RevertToSelf documentation.
+
+## Windows isolated file publication gate
+
+Build #75 verified native Windows x64 named-pipe tests and the pinned
+sccache wrapper: one cold compile, one repeat cache hit, and a successful
+cache upload. The other platform jobs remain paused until the complete
+Windows package is verified; the full macOS backend is deferred separately.
+
+The next Windows conformance test creates disposable records on local NTFS.
+It sets an explicit owner-only, protected DACL at creation, validates the
+handle's owner, ACL, inheritance flags, file type and link count, rejects
+alternate streams and reparse points, and creates temporary files using
+CREATE_NEW with no sharing. The file handle is flushed and renamed with
+SetFileInformationByHandle(FileRenameInfo), ReplaceIfExists=false.
+Existing records and link destinations must remain untouched. Failed
+publications are discarded by handle, and the native test also rejects
+a deliberately broad DACL. The test requires actual symlink and hard-link
+fixtures, not skipped assertions. Both Windows tests are compiled with
+sccache and linked and executed on every run.
+
+This is a standalone file primitive gate, not integrated wallet support.
+The checked directory must be held by a non-delete-sharing handle. Full
+production directory ancestry and lock validation, authenticated atomic
+replacement, directory-entry durability/crash recovery, passphrase and
+process protection, separate-account denial tests and actual backend
+integration remain required. FlushFileBuffers before rename does not
+prove that directory metadata is durable after power loss. No wallet
+secrets are used or cached in these tests.
+
+API references: Microsoft Win32 FILE_RENAME_INFO, SetFileInformationByHandle,
+CreateFileW, GetSecurityInfo, GetFileInformationByHandle and
+FlushFileBuffers documentation.

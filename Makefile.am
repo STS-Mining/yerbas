@@ -217,7 +217,7 @@ endif
 dist_noinst_SCRIPTS = autogen.sh
 
 EXTRA_DIST = $(DIST_SHARE) test/functional/test_runner.py test/functional $(DIST_CONTRIB) $(DIST_DOCS) $(WINDOWS_PACKAGING) $(OSX_PACKAGING) $(BIN_CHECKS)
-EXTRA_DIST += README.md README.yerbas.md ci/test_austrabyte_posix.cpp ci/test_austrabyte_private_file.cpp ci/test_austrabyte_windows.cpp
+EXTRA_DIST += README.md README.yerbas.md ci/test_austrabyte_posix.cpp ci/test_austrabyte_private_file.cpp ci/test_austrabyte_windows.cpp ci/test_austrabyte_windows_private_file.cpp
 EXTRA_DIST += doc/austrabyte-release-targets.json ci/tests/test_austrabyte_source_build.py ci/austrabyte-macos-build.sh
 EXTRA_DIST += ci/package_austrabyte_development.py ci/verify_private_austrabyte_identity.py \
   ci/verify_austrabyte_source_build.py ci/verify_austrabyte_report.py \
