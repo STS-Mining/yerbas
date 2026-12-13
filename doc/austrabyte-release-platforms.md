@@ -1,0 +1,43 @@
+# Approved release-platform scope
+
+Steve requested the complete original release asset set on 13 December 2026.
+The exact target filenames are recorded in `austrabyte-release-targets.json`.
+The inherited workflow confirms that its x86 labels represent x86-64.
+
+| System | Architecture | Binary archive |
+| --- | --- | --- |
+| Debian 13 | x86-64 | tar.gz |
+| macOS 15 | Intel x86-64 | tar.gz |
+| Ubuntu 22.04 | ARM64 and x86-64 | one tar.gz per architecture |
+| Ubuntu 24.04 | ARM64 and x86-64 | one tar.gz per architecture |
+| Ubuntu 26.04 | x86-64 | tar.gz |
+| Windows | x86-64 | zip |
+
+Also require the build-notices ZIP, build-provenance JSON, SHA256SUMS and
+both GitHub source archives. This is a target contract, not a claim that
+these private-backend packages already exist or pass. Existing inherited
+packages are not renamed to satisfy the list.
+
+Each target must build the actual private daemon, CLI and Qt frontend,
+execute the native, private-runtime and Qt requirements on a matching OS
+and architecture, and test the extracted package on that platform.
+Windows cross-compilation alone is insufficient: execute its tests on Windows.
+Retain licensing notices, version/revision identity, hashes and provenance.
+
+Build/test artifacts stay private-development scoped. Public release
+publication and public network activation remain separate approval gates.
+Keep main unchanged and perform the repository rename last.
+
+Implementation order: introduce and test the POSIX transport adapter on
+Linux and macOS; port the remaining macOS wallet/file operations; implement
+Windows owner-authenticated IPC, secure file publication and passphrase
+handling; extend native Linux/ARM64 build coverage; integrate and verify
+all eight complete GUI packages and release metadata. Preserve every
+existing test requirement and approved consensus parameter throughout.
+
+The first adapter commit preserves Linux socket/accept flags and peer UID
+checks. Darwin uses kernel getpeereid and SO_NOSIGPIPE; the standalone
+transport test exercises real local IPC on both systems. This does not yet
+make the complete backend portable: wallet/file protection remains Linux-only.
+
+API references: Apple OSS Libc gen/FreeBSD/getpeereid.3 and XNU bsd/sys/socket.h.

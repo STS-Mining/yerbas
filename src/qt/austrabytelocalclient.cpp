@@ -40,10 +40,7 @@ AustraByteLocalClient::AustraByteLocalClient(const QString& path, QObject* paren
     connect(&deadline, &QTimer::timeout, this, [this] { fail(tr("Private node response timed out")); });
     connect(&socket, &QLocalSocket::connected, this, [this] {
         if (!active) return;
-        ucred peer{};
-        socklen_t length = sizeof(peer);
-        if (::getsockopt(static_cast<int>(socket.socketDescriptor()), SOL_SOCKET, SO_PEERCRED,
-                &peer, &length) != 0 || length != sizeof(peer) || peer.uid != ::geteuid()) {
+        if (!AustrabytePosix::OwningPeer(static_cast<int>(socket.socketDescriptor()))) {
             fail(tr("Private node is not owned by this user"));
             return;
         }

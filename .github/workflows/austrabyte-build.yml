@@ -198,3 +198,25 @@ jobs:
             ci-qt-evidence/run-*/result.txt
           if-no-files-found: warn
           retention-days: 14
+
+  posix-transport:
+    if: github.ref == 'refs/heads/new-coin'
+    name: Private POSIX transport (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Test actual owner-authenticated local transport
+        shell: bash
+        run: |
+          set -euo pipefail
+          c++ -std=c++11 -Wall -Wextra -Werror -I src ci/test_austrabyte_posix.cpp -o "$RUNNER_TEMP/austrabyte-posix-test"
+          "$RUNNER_TEMP/austrabyte-posix-test"

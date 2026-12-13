@@ -25,6 +25,7 @@ QT_CASES = {
 DIST_FILES = (
     "README.md", "README.yerbas.md", "COPYING", "configure.ac",
     "src/config/austrabyte-config.h.in", "src/austrabyted.cpp", "src/austrabyte-cli.cpp",
+    "src/austrabyte_posix.h", "ci/test_austrabyte_posix.cpp",
     "src/austrabyte_local_control.h", "src/austrabyte_loopback_peer.h", "src/austrabyte_wallet_file.h",
     "src/chainparams_austrabyte.h", "src/test/test_austrabyte.cpp", "src/test/test_austrabyte.h",
     "src/test/test_austrabyte_main.cpp", "src/test/test_austrabyte_fuzzy.cpp",
@@ -39,6 +40,7 @@ DIST_FILES = (
     "src/leveldb/LICENSE", "src/crypto/ctaes/COPYING", "src/secp256k1/COPYING",
     "src/crypto/md_helper.c",
     "ci/package_austrabyte_development.py", "ci/verify_private_austrabyte_identity.py",
+    "doc/austrabyte-release-platforms.md", "doc/austrabyte-release-targets.json",
     "doc/austrabyte-development-package.md", "doc/screenshots/austrabyte-private-wallet.png",
     "ci/verify_austrabyte_source_build.py",
     "ci/verify_austrabyte_report.py", "ci/verify_austrabyte_optional.py", "ci/test_austrabyte_local_runtime.py",

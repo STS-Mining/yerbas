@@ -5,6 +5,7 @@
 // Linux-only private development control channel. No TCP listener,
 // inherited configuration, wallet, network-selection or mining interface.
 #include "fs.h"
+#include "austrabyte_posix.h"
 
 #include <cerrno>
 #include <cstring>
@@ -175,16 +176,13 @@ inline void ConnectControl(const fs::path& root, FD& fd, int timeout = 3)
 {
     if (!HasIdentity(root)) throw std::runtime_error("Not an AustraByte development datadir");
     CheckSocketPath(root, false);
-    fd.Reset(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+    fd.Reset(AustrabytePosix::Socket(AF_UNIX));
     if (fd.Get() < 0) throw SystemError("create development control client");
     SetSocketTimeouts(fd.Get(), timeout);
     const auto address = SocketAddress(root);
     if (::connect(fd.Get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
         throw SystemError("connect to development node");
-    ucred peer{};
-    socklen_t length = sizeof(peer);
-    if (::getsockopt(fd.Get(), SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
-        length != sizeof(peer) || peer.uid != ::geteuid())
+    if (!AustrabytePosix::OwningPeer(fd.Get()))
         throw std::runtime_error("Development control server is not the owning user");
 }
 
@@ -192,7 +190,7 @@ inline void SendAll(int fd, const std::string& message)
 {
     size_t sent = 0;
     while (sent < message.size()) {
-        const auto n = ::send(fd, message.data() + sent, message.size() - sent, MSG_NOSIGNAL);
+        const auto n = AustrabytePosix::Send(fd, message.data() + sent, message.size() - sent);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) throw SystemError("send development control message");
         sent += static_cast<size_t>(n);

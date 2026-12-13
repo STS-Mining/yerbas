@@ -280,7 +280,7 @@ inline void Send(int fd, const std::string& message, Clock::time_point deadline)
     size_t offset = 0;
     while (offset < message.size()) {
         Wait(fd, POLLOUT, deadline);
-        const auto count = ::send(fd, message.data() + offset, message.size() - offset, MSG_NOSIGNAL);
+        const auto count = AustrabytePosix::Send(fd, message.data() + offset, message.size() - offset);
         if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
         if (count <= 0) throw L::SystemError("send development peer message");
         offset += static_cast<size_t>(count);
@@ -314,7 +314,7 @@ inline std::string Receive(int fd, size_t maximum, Clock::time_point deadline)
 inline std::string Fetch(int port, const std::string& request, size_t maxResponse)
 {
     if (port < 1024 || port > 65535) throw std::runtime_error("Invalid development peer port");
-    L::FD fd(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+    L::FD fd(AustrabytePosix::Socket(AF_INET, true));
     if (fd.Get() < 0) throw L::SystemError("create development peer socket");
     const auto deadline = Clock::now() + std::chrono::seconds(IO_SECONDS);
     const auto address = Address(port);
@@ -358,8 +358,7 @@ class Server {
             if (!count) continue;
             sockaddr_in peer{};
             socklen_t size = sizeof(peer);
-            L::FD client(::accept4(fd.Get(), reinterpret_cast<sockaddr*>(&peer),
-                                   &size, SOCK_NONBLOCK | SOCK_CLOEXEC));
+            L::FD client(AustrabytePosix::Accept(fd.Get(), reinterpret_cast<sockaddr*>(&peer), &size, true));
             if (client.Get() < 0) {
                 if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
                 healthy.store(false);
@@ -394,7 +393,7 @@ class Server {
 public:
     Server(int listenPort, Snapshot initial)
     {
-        fd.Reset(::socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0));
+        fd.Reset(AustrabytePosix::Socket(AF_INET, true));
         if (fd.Get() < 0) throw L::SystemError("create development peer listener");
         int reuse = 1;
         if (::setsockopt(fd.Get(), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0)

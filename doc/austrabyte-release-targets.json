@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "application": "AustraByte",
+  "publication": "approval_required",
+  "network": "private_development_only",
+  "platforms": [
+    {
+      "id": "debian13",
+      "os": "Debian 13",
+      "architecture": "x86_64",
+      "asset": "austrabyte-debian-13-x86-release-{version}.tar.gz"
+    },
+    {
+      "id": "macos15-intel",
+      "os": "macOS 15",
+      "architecture": "x86_64",
+      "asset": "austrabyte-macOS15-x86-release-{version}.tar.gz"
+    },
+    {
+      "id": "ubuntu22-arm64",
+      "os": "Ubuntu 22.04",
+      "architecture": "aarch64",
+      "asset": "austrabyte-ubuntu-22.04-arm64-release-{version}.tar.gz"
+    },
+    {
+      "id": "ubuntu22",
+      "os": "Ubuntu 22.04",
+      "architecture": "x86_64",
+      "asset": "austrabyte-ubuntu-22.04-x86-release-{version}.tar.gz"
+    },
+    {
+      "id": "ubuntu24-arm64",
+      "os": "Ubuntu 24.04",
+      "architecture": "aarch64",
+      "asset": "austrabyte-ubuntu-24.04-arm64-release-{version}.tar.gz"
+    },
+    {
+      "id": "ubuntu24",
+      "os": "Ubuntu 24.04",
+      "architecture": "x86_64",
+      "asset": "austrabyte-ubuntu-24.04-x86-release-{version}.tar.gz"
+    },
+    {
+      "id": "ubuntu26",
+      "os": "Ubuntu 26.04",
+      "architecture": "x86_64",
+      "asset": "austrabyte-ubuntu-26.04-x86-release-{version}.tar.gz"
+    },
+    {
+      "id": "win64",
+      "os": "Windows 64-bit",
+      "architecture": "x86_64",
+      "asset": "austrabyte-win64-x86-release-{version}.zip"
+    }
+  ],
+  "supporting_assets": [
+    "BUILD-NOTICES-{version}.zip",
+    "BUILD-PROVENANCE.json",
+    "SHA256SUMS"
+  ],
+  "github_source_archives": [
+    "zip",
+    "tar.gz"
+  ]
+}

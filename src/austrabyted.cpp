@@ -312,7 +312,7 @@ class Listener {
 public:
     explicit Listener(const fs::path& root) {
         L::CheckSocketPath(root, true);
-        fd.Reset(::socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0));
+        fd.Reset(AustrabytePosix::Socket(AF_UNIX));
         if (fd.Get() < 0) throw L::SystemError("create development control socket");
         const auto address = L::SocketAddress(root);
         if (::bind(fd.Get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
@@ -1205,16 +1205,13 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
         if (!count) continue;
         if (!(ready.revents & POLLIN))
             throw std::runtime_error("Development control listener unavailable");
-        L::FD client(::accept4(listener.Get(), nullptr, nullptr, SOCK_CLOEXEC));
+        L::FD client(AustrabytePosix::Accept(listener.Get()));
         if (client.Get() < 0 && errno == EINTR) continue;
         if (client.Get() < 0) throw L::SystemError("accept development control request");
         try {
             L::SetSocketTimeouts(client.Get());
-            // The root is mode 0700. Also verify the Linux peer credentials.
-            ucred peer{};
-            socklen_t length = sizeof(peer);
-            if (::getsockopt(client.Get(), SOL_SOCKET, SO_PEERCRED, &peer, &length) != 0 ||
-                length != sizeof(peer) || peer.uid != ::geteuid())
+            // Also authenticate the owner using the platform kernel credentials.
+            if (!AustrabytePosix::OwningPeer(client.Get()))
                 throw std::runtime_error("Development control peer is not the owning user");
             UniValue response(UniValue::VOBJ);
             try {
