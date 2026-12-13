@@ -23,7 +23,9 @@
 #include <csignal>
 #include <iostream>
 #include <map>
+#if !defined(_WIN32)
 #include <poll.h>
+#endif
 
 namespace A = AustrabyteConsensus;
 namespace X = AustrabyteConsensus::Development;
@@ -306,6 +308,9 @@ UniValue Dispatch(const std::string& command, const fs::path& root,
 
 // Hold the root lock throughout the lifetime of the listener and stores.
 // Only unlink a stale socket owned by this user, under that lock.
+#if defined(_WIN32)
+using Listener = L::Listener;
+#else
 class Listener {
     L::FD fd;
     fs::path path;
@@ -327,6 +332,7 @@ public:
     ~Listener() { if (!path.empty()) ::unlink(path.c_str()); }
     int Get() const { return fd.Get(); }
 };
+#endif
 
 std::set<uint256> ConfirmedTransactions(const X::StoredHistory& history)
 {
@@ -528,7 +534,11 @@ UniValue LiveWalletBalance(const ReadOnlyWallet& wallet, CEvoDB& db,
     result.push_back(Pair("ticker", A::Network::TICKER));
     result.push_back(Pair("watch_only", true));
     result.push_back(Pair("private_keys_loaded", false));
+#if defined(_WIN32)
+    result.push_back(Pair("wallet_rpc_transport", "same_user_named_pipe"));
+#else
     result.push_back(Pair("wallet_rpc_transport", "same_user_unix_socket"));
+#endif
     result.push_back(Pair("bestblockhash", hash.GetHex()));
     result.push_back(Pair("blocks", tip.nHeight));
     result.push_back(Pair("coinbase_maturity", GetCoinbaseMaturity(params)));
@@ -1198,6 +1208,10 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
             nextPull = P::Clock::now() + std::chrono::seconds(1);
         }
         if (stopping) break;
+        #if defined(_WIN32)
+        auto client = listener.Accept(200);
+        if (!client) continue;
+        #else
         pollfd ready{listener.Get(), POLLIN, 0};
         const int count = ::poll(&ready, 1, 200);
         if (count < 0 && errno == EINTR) continue;
@@ -1208,11 +1222,14 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
         L::FD client(AustrabytePosix::Accept(listener.Get()));
         if (client.Get() < 0 && errno == EINTR) continue;
         if (client.Get() < 0) throw L::SystemError("accept development control request");
+        #endif
         try {
+            #if !defined(_WIN32)
             L::SetSocketTimeouts(client.Get());
             // Also authenticate the owner using the platform kernel credentials.
             if (!AustrabytePosix::OwningPeer(client.Get()))
                 throw std::runtime_error("Development control peer is not the owning user");
+            #endif
             UniValue response(UniValue::VOBJ);
             try {
                 const auto command = L::ReadLine(client.Get(), L::MAX_REQUEST);
@@ -1308,11 +1325,11 @@ void Serve(const fs::path& root, CEvoDB& db, const A::Coinbase::Script& fund,
 int main(int argc, char* argv[])
 {
     if (argc == 2 && (std::string(argv[1]) == "-help" || std::string(argv[1]) == "--help")) {
-        std::cout << "AustraByte isolated Linux development node (no real funds or public network)\n"
+        std::cout << "AustraByte isolated development node (no real funds or public network)\n"
                   << "Usage: austrabyted -datadir=/absolute/private/path [-init|-check]\n"
                   << "Suggested directory: $HOME/.austrabyte-development (explicit canonical path required).\n"
                   << "No default directory or configuration file is loaded; -conf is unsupported.\n"
-                  << "-init creates genesis in a new empty mode-0700 directory and exits.\n"
+                  << "-init creates genesis in a new empty owner-only directory and exits.\n"
                   << "-check verifies/rebuilds chainstate and exits. Default: foreground local control.\n"
                   << "-peerlisten=PORT enables read-only TCP export on 127.0.0.1 (0 selects a port).\n"
                   << "-peerport=PORT automatically pulls verified missing blocks from a 127.0.0.1 peer (repeat up to 4).\n"
@@ -1381,7 +1398,9 @@ int main(int argc, char* argv[])
             throw std::runtime_error("Peer options require foreground development operation");
         if (std::find(syncPorts.begin(), syncPorts.end(), listenPort) != syncPorts.end())
             throw std::runtime_error("Cannot synchronise from this node's own peer port");
+#if !defined(_WIN32)
         ::umask(0077);
+#endif
         const auto root = L::CheckRoot(directory);
         if (mode == "-init") L::RequireEmptyForInit(root);
         else if (!L::HasIdentity(root))
@@ -1395,6 +1414,11 @@ int main(int argc, char* argv[])
         // connector. Legacy regtest params satisfy inherited helpers;
         // the actual genesis/consensus always come from X::Parameters.
         // Never read Yerbas configuration or use a default data directory.
+        #if defined(_WIN32)
+        if ((walletReadOnly || mode.compare(0, 7, "-wallet") == 0) &&
+            AustrabytePrivateFile::DisableDumps() != 0)
+            throw std::runtime_error("Unable to establish private wallet memory protection");
+        #endif
         fPrintToDebugLog = false;
         fPrintToConsole = false;
         SetupEnvironment();

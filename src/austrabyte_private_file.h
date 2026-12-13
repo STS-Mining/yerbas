@@ -1,6 +1,13 @@
 // Distributed under the MIT software license, see COPYING.
 #ifndef AUSTRABYTE_PRIVATE_FILE_H
 #define AUSTRABYTE_PRIVATE_FILE_H
+#if defined(_WIN32)
+#include "support/lockedpool.h"
+namespace AustrabytePrivateFile {
+// This is a WER/locked-memory policy, not a guarantee against arbitrary dumps.
+inline int DisableDumps() { return LockedPoolManager::RequirePrivateWindowsMemory() ? 0 : -1; }
+}
+#else
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
@@ -56,4 +63,5 @@ inline int PublishNew(const char* temporary, const char* destination)
 #endif
 }
 }
+#endif // platform
 #endif

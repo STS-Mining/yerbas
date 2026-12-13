@@ -34,6 +34,7 @@ void require(bool valid, const char* message)
 AustraByteLocalClient::AustraByteLocalClient(const QString& path, QObject* parent)
     : QObject(parent), directory(path)
 {
+#if !defined(_WIN32)
     deadline.setSingleShot(true);
     deadline.setInterval(3000); // Absolute budget, including trickled replies.
     socket.setReadBufferSize(static_cast<qint64>(L::MAX_RESPONSE) + 1);
@@ -55,12 +56,16 @@ AustraByteLocalClient::AustraByteLocalClient(const QString& path, QObject* paren
         if (active && socket.bytesAvailable()) readReply();
         if (active) fail(tr("Private node closed an incomplete response"));
     });
+#endif
 }
 
 AustraByteLocalClient::~AustraByteLocalClient()
 {
     active = false;
     deadline.stop();
+#if defined(_WIN32)
+    if (worker.joinable()) worker.join();
+#endif
     QObject::disconnect(&socket, nullptr, this, nullptr);
     socket.abort();
 }
@@ -71,13 +76,38 @@ bool AustraByteLocalClient::refresh()
     try {
         const auto root = L::CheckRoot(directory.toStdString());
         require(L::HasIdentity(root), "Select an initialized AustraByte development directory");
+#if defined(_WIN32)
+        if (worker.joinable()) worker.join();
+        active = true;
+        buffer.clear();
+        // Do not bypass the kernel owner/token check with QLocalSocket.
+        // The same bounded native control adapter used by the CLI runs
+        // off the UI thread. No overlapping request or external program.
+        worker = std::thread([this, root] {
+            QByteArray reply;
+            QString error;
+            try {
+                L::FD connection;
+                L::ConnectControl(root, connection, 3);
+                L::SendAll(connection.Get(), "getdashboardinfo\n");
+                const auto response = L::ReadLine(connection.Get(), L::MAX_RESPONSE);
+                reply = QByteArray(response.data(), static_cast<qsizetype>(response.size())) + '\n';
+            } catch (const std::exception& failure) {
+                error = QString::fromUtf8(failure.what()).left(256);
+            }
+            QMetaObject::invokeMethod(this, [this, reply, error] { receiveWindowsReply(reply, error); },
+                Qt::QueuedConnection);
+        });
+#else
         L::CheckSocketPath(root, false);
         buffer.clear();
         active = true;
         deadline.start();
         socket.connectToServer(QString::fromStdString((root / L::SOCKET_FILE).string()), QIODevice::ReadWrite);
+#endif
         return true;
     } catch (const std::exception& error) {
+        active = false;
         Q_EMIT unavailable(QString::fromUtf8(error.what()).left(256));
         return false;
     }
@@ -97,6 +127,24 @@ void AustraByteLocalClient::readReply()
 {
     if (!active) return;
     buffer += socket.readAll();
+    parseReply();
+}
+
+#if defined(_WIN32)
+void AustraByteLocalClient::receiveWindowsReply(const QByteArray& reply, const QString& error)
+{
+    if (worker.joinable()) worker.join();
+    if (!active) return;
+    if (!error.isEmpty()) { fail(error); return; }
+    buffer = reply;
+    parseReply();
+    if (active) fail(tr("Private node closed an incomplete response"));
+}
+#endif
+
+void AustraByteLocalClient::parseReply()
+{
+    if (!active) return;
     if (buffer.size() > static_cast<qint64>(L::MAX_RESPONSE)) {
         fail(tr("Private node response exceeds the development limit"));
         return;

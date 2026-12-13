@@ -13,7 +13,7 @@
 #ifdef _WIN32_WINNT
 #undef _WIN32_WINNT
 #endif
-#define _WIN32_WINNT 0x0501
+#define _WIN32_WINNT 0x0A00
 #define WIN32_LEAN_AND_MEAN 1
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -28,9 +28,52 @@
 
 #include <algorithm>
 #include <stdexcept>
+#include <cstring>
+#include <atomic>
+#if defined(WIN32)
+#include <werapi.h>
+#endif
 
 LockedPoolManager* LockedPoolManager::_instance = nullptr;
 std::once_flag LockedPoolManager::init_flag;
+#ifdef WIN32
+namespace {
+std::atomic<bool> privateWindowsMemory{false};
+using WerRegister = HRESULT (WINAPI*)(const void*, DWORD);
+using WerUnregister = HRESULT (WINAPI*)(const void*);
+using WerSet = HRESULT (WINAPI*)(DWORD);
+using WerGet = HRESULT (WINAPI*)(HANDLE, PDWORD);
+template<typename T> T ResolveWer(const char* name)
+{
+    const FARPROC proc = GetProcAddress(GetModuleHandleW(L"kernel32.dll"), name);
+    T result = nullptr;
+    static_assert(sizeof(result) == sizeof(proc), "Windows function pointer size");
+    std::memcpy(&result, &proc, sizeof(result));
+    return result;
+}
+}
+bool LockedPoolManager::RequirePrivateWindowsMemory()
+{
+    if (privateWindowsMemory.load()) return true;
+    if (Instance().stats().total != 0) return false;
+    const auto set = ResolveWer<WerSet>("WerSetFlags");
+    const auto get = ResolveWer<WerGet>("WerGetFlags");
+    DWORD flags = 0;
+    if (!set || !get || !ResolveWer<WerRegister>("WerRegisterExcludedMemoryBlock") ||
+        !ResolveWer<WerUnregister>("WerUnregisterExcludedMemoryBlock") ||
+        get(GetCurrentProcess(), &flags) != S_OK ||
+        set(flags | WER_FAULT_REPORTING_FLAG_NOHEAP) != S_OK ||
+        get(GetCurrentProcess(), &flags) != S_OK ||
+        !(flags & WER_FAULT_REPORTING_FLAG_NOHEAP)) return false;
+    SIZE_T minimum = 0, maximum = 0;
+    if (!GetProcessWorkingSetSize(GetCurrentProcess(), &minimum, &maximum)) return false;
+    const SIZE_T required = 2 * 1024 * 1024;
+    if (minimum < required && !SetProcessWorkingSetSize(GetCurrentProcess(),
+            required, (std::max)(maximum, required * 2))) return false;
+    privateWindowsMemory.store(true);
+    return true;
+}
+#endif
 
 /*******************************************************************************/
 // Utilities
@@ -173,6 +216,17 @@ void *Win32LockedPageAllocator::AllocateLocked(size_t len, bool *lockingSuccess)
         // that has been VirtualLock'd almost never gets written to the pagefile
         // except in rare circumstances where memory is extremely low.
         *lockingSuccess = VirtualLock(const_cast<void*>(addr), len) != 0;
+        if (privateWindowsMemory.load()) {
+            const auto reg = ResolveWer<WerRegister>("WerRegisterExcludedMemoryBlock");
+            if (!*lockingSuccess || !reg || len > MAXDWORD ||
+                reg(addr, static_cast<DWORD>(len)) != S_OK) {
+                memory_cleanse(addr, len);
+                if (*lockingSuccess) VirtualUnlock(addr, len);
+                VirtualFree(addr, 0, MEM_RELEASE);
+                *lockingSuccess = false;
+                return nullptr;
+            }
+        }
     }
     return addr;
 }
@@ -180,7 +234,12 @@ void Win32LockedPageAllocator::FreeLocked(void* addr, size_t len)
 {
     len = align_up(len, page_size);
     memory_cleanse(addr, len);
+    if (privateWindowsMemory.load()) {
+        const auto unregisterBlock = ResolveWer<WerUnregister>("WerUnregisterExcludedMemoryBlock");
+        if (!unregisterBlock || unregisterBlock(addr) != S_OK) return;
+    }
     VirtualUnlock(const_cast<void*>(addr), len);
+    VirtualFree(addr, 0, MEM_RELEASE);
 }
 
 size_t Win32LockedPageAllocator::GetLimit()
@@ -365,6 +424,9 @@ LockedPoolManager::LockedPoolManager(std::unique_ptr<LockedPageAllocator> alloca
 
 bool LockedPoolManager::LockingFailed()
 {
+#ifdef WIN32
+    if (privateWindowsMemory.load()) return false;
+#endif
     // TODO: log something but how? without including util.h
     return true;
 }

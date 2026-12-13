@@ -11,6 +11,7 @@
 
 #include <string>
 #include <vector>
+#include <new>
 
 //
 // Allocator that locks its contents from being paged
@@ -41,7 +42,9 @@ struct secure_allocator : public std::allocator<T> {
 
     T* allocate(std::size_t n, const void* hint = 0)
     {
-        return static_cast<T*>(LockedPoolManager::Instance().alloc(sizeof(T) * n));
+        auto* result = static_cast<T*>(LockedPoolManager::Instance().alloc(sizeof(T) * n));
+        if (!result && n) throw std::bad_alloc();
+        return result;
     }
 
     void deallocate(T* p, std::size_t n)

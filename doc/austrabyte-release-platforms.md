@@ -274,3 +274,50 @@ replacement, directory-entry crash recovery, process/console lifecycle
 protection, bounded IPC, separate-account tests and actual daemon, CLI
 and Qt integration still require verification. The other platform
 runners remain paused until the full Windows package is verified.
+
+## Combined native Windows development build
+
+Build #80 passed the standalone MSVC transport, checked-root/identity,
+file, console and locked-memory gates (three cache hits and one miss).
+At Steve's request, the remaining Windows stages are now one combined
+candidate build, not a separate push for each isolated feature.
+
+The existing MSVC gates remain mandatory. On that same Windows 2022 x64
+worker, a separate native MSYS2 UCRT64 MinGW toolchain builds the actual
+private daemon, CLI, Qt, benchmark and test executables. It uses the
+existing pinned non-Qt dependency recipes, native MSYS2 Qt 6.8+ and
+CMake, records exact toolchain package versions, and caches dependency
+archives and compiler objects separately from MSVC. No other OS runner
+is enabled. The complete native suite, all fourteen required suites,
+private runtime markers, wallet and Qt tests, actual first-block smoke,
+branding and source-archive gates remain required. The tests use Windows
+ACL and authenticated named-pipe fixtures instead of POSIX-only
+permissions/socket assumptions.
+
+The candidate backend uses checked private NTFS roots and root locks,
+authenticated bounded named-pipe control, native loopback Winsock, the
+existing encrypted wallet format and signing/consensus code, and a
+worker-thread Qt adapter using the same private control protocol.
+Private wallet memory requires VirtualLock and WER exclusions and the
+process requests WER no-heap reporting; protection failure fails closed.
+An explicitly inherited stdin pipe supports supervised synthetic tests
+and automation. Windows primary replacement revalidates authenticated
+ciphertext under the root lock, flushes the new record, performs a
+same-volume rename and verifies the resulting bytes.
+
+The candidate ZIP uses the approved Windows asset name and contains the
+three private programs and resolved native DLLs/plugins. Extract it and
+exercise a disposable encrypted wallet, local daemon, CLI dashboard and
+GUI launch with build-toolchain PATH removed. Generate notices, provenance
+and SHA256SUMS after extraction succeeds, and independently rebuild and
+retest the actual source archive. Upload diagnostics, not release
+binaries, wallet state or cache contents.
+
+This is an unverified integration candidate until native Windows gates
+actually pass. WER settings do not prevent every full process dump or
+privileged inspection. Same-account hostile ancestor mutation, arbitrary
+process/console termination, separate-account denial and power-loss
+directory-entry recovery need further security validation. Native MSYS2
+package versions are recorded but not yet frozen as a release toolchain
+lockfile. Neither public network activation nor public releases are
+authorized. Keep all other runners paused pending full Windows validation.

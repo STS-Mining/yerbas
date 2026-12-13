@@ -5,11 +5,12 @@
 #include <QObject>
 #include <QProcess>
 #include <QTemporaryDir>
+#include <QDir>
 
 class AustraByteLocalClientTests : public QObject
 {
     Q_OBJECT
-    QTemporaryDir directory{QStringLiteral("/tmp/abyte-qt-XXXXXX")};
+    QTemporaryDir directory{QDir::tempPath() + QStringLiteral("/abyte-qt-XXXXXX")};
     QProcess node;
     QJsonObject sample;
     QString binary(const QString& name) const;

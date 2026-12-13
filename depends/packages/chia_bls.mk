@@ -5,6 +5,13 @@ $(package)_download_path=https://github.com/The-Yerbas-Endeavor/bls-signatures/r
 $(package)_file_name=$($(package)_version).tar.gz
 $(package)_sha256_hash=b3776ec5e32c26397480b43fb0d35e153976118e116ec79056d09c11d61ebb39
 $(package)_dependencies=gmp native_cmake
+$(package)_cmake=$(build_prefix)/bin/cmake
+$(package)_generator=
+ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
+$(package)_dependencies=gmp
+$(package)_cmake=cmake
+$(package)_generator=-G "MSYS Makefiles"
+endif
 $(package)_patches=relic-symbol-namespace.patch
 
 define $(package)_preprocess_cmds
@@ -40,7 +47,7 @@ define $(package)_config_cmds
   export CXXFLAGS="$($(package)_cxxflags) $($(package)_cppflags)" && \
   export LDFLAGS="$($(package)_ldflags)" && \
   mkdir -p build && cd build && \
-  $(build_prefix)/bin/cmake ../ $($(package)_config_opts)
+  $($(package)_cmake) $($(package)_generator) ../ $($(package)_config_opts)
 endef
 
 define $(package)_build_cmds

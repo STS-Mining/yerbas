@@ -62,8 +62,17 @@ if test "x@use_system_qt@" = x1; then
   if test -n "$QT_NATIVE_PREFIX"; then
     export PKG_CONFIG_LIBDIR="$QT_NATIVE_PREFIX/lib/pkgconfig:$PKG_CONFIG_LIBDIR"
   fi
-  system_qt_pc_path=`pkg-config --variable=pc_path pkg-config`
-  export PKG_CONFIG_LIBDIR="$PKG_CONFIG_LIBDIR:$system_qt_pc_path"
+  if test "x@host_os@" = xmingw32 && test "x@build_os@" = xmingw32; then
+    # Native MSYS2 pkgconf uses Windows paths and semicolon separators.
+    test -n "$MINGW_PREFIX" || exit 1
+    PKG_CONFIG="pkg-config"
+    export PKG_CONFIG_LIBDIR="$(cygpath -m "$depends_prefix/lib/pkgconfig");$(cygpath -m "$MINGW_PREFIX/lib/pkgconfig");$(cygpath -m "$MINGW_PREFIX/share/pkgconfig")"
+    export PKG_CONFIG_PATH="$(cygpath -m "$depends_prefix/share/pkgconfig")"
+    export MSYS2_ENV_CONV_EXCL="PKG_CONFIG_LIBDIR;PKG_CONFIG_PATH"
+  else
+    system_qt_pc_path=$(pkg-config --variable=pc_path pkg-config)
+    export PKG_CONFIG_LIBDIR="$PKG_CONFIG_LIBDIR:$system_qt_pc_path"
+  fi
   if ! pkg-config --atleast-version=6.8 Qt6Core; then
     echo "USE_SYSTEM_QT requires Qt 6.8 or newer Qt 6 development packages" >&2
     exit 1

@@ -1,7 +1,7 @@
 # Distributed under the MIT software license, see COPYING.
-# Included only for private POSIX Qt builds. No inherited Qt archive or AppInit.
+# Private desktop Qt builds. No inherited Qt archive or AppInit.
 if ENABLE_QT
-if BUILD_AUSTRABYTE_POSIX
+if BUILD_AUSTRABYTE_PRIVATE
 noinst_PROGRAMS += qt/austrabyte-qt
 if ENABLE_QT_TESTS
 noinst_PROGRAMS += qt/test/test_austrabyte-local-qt
@@ -16,7 +16,7 @@ qt_austrabyte_qt_SOURCES = qt/austrabyte.cpp qt/austrabytelocalclient.cpp qt/aus
 nodist_qt_austrabyte_qt_SOURCES = qt/moc_austrabytelocalclient.cpp qt/qrc_austrabyte_development.cpp
 qt_austrabyte_qt_CPPFLAGS = $(austrabyte_cli_CPPFLAGS) $(QT_INCLUDES) -I$(srcdir)/qt -DQT_NO_KEYWORDS
 qt_austrabyte_qt_CXXFLAGS = $(AM_CXXFLAGS) $(QT_PIE_FLAGS)
-qt_austrabyte_qt_LDFLAGS = $(LDFLAGS_WRAP_EXCEPTIONS) $(RELDFLAGS) $(AM_LDFLAGS) $(QT_LDFLAGS) $(filter-out -all-static,$(LIBTOOL_APP_LDFLAGS)) $(PTHREAD_FLAGS)
+qt_austrabyte_qt_LDFLAGS = $(LDFLAGS_WRAP_EXCEPTIONS) $(RELDFLAGS) $(AM_LDFLAGS) $(filter-out -mwindows,$(QT_LDFLAGS)) $(filter-out -all-static,$(LIBTOOL_APP_LDFLAGS)) $(PTHREAD_FLAGS)
 qt_austrabyte_qt_LDADD = $(austrabyte_cli_LDADD) $(QT_LIBS)
 CLEANFILES += qt/moc_austrabytelocalclient.cpp qt/qrc_austrabyte_development.cpp
 

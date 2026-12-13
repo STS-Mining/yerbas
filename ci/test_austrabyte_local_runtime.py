@@ -14,8 +14,45 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DAEMON = ROOT / "src" / "austrabyted"
-CLI = ROOT / "src" / "austrabyte-cli"
+WINDOWS = os.name == "nt"
+EXE = ".exe" if WINDOWS else ""
+DAEMON = ROOT / "src" / ("austrabyted" + EXE)
+CLI = ROOT / "src" / ("austrabyte-cli" + EXE)
+if WINDOWS:
+    import austrabyte_windows_fixtures as windows
+
+
+def private_directory(path):
+    if WINDOWS:
+        windows.make_directory(path)
+    else:
+        path.mkdir(mode=0o700)
+
+
+def private_permissions(path, broad=False):
+    if WINDOWS:
+        windows.private_acl(path, broad=broad)
+    else:
+        path.chmod(0o644 if broad else 0o600)
+
+
+def assert_private_file(path):
+    if WINDOWS:
+        windows.assert_private(path)
+    else:
+        assert path.stat().st_mode & 0o777 == 0o600
+
+
+def control_present(path):
+    if WINDOWS:
+        return windows.control_present(path)
+    return (path / "abyte-control.sock").is_socket()
+
+
+def control_absent(path):
+    if WINDOWS:
+        return not windows.control_present(path)
+    return not (path / "abyte-control.sock").exists()
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
 
 
@@ -58,10 +95,10 @@ def verify_info(info):
 def main():
     # A short absolute path is required by Linux sockaddr_un. Never use
     # the inherited home/data directory, even for negative tests.
-    with tempfile.TemporaryDirectory(prefix="abyte-runtime-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-runtime-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         node = root / "node"
-        node.mkdir(mode=0o700)
+        private_directory(node)
         arg = "-datadir=" + str(node)
         call(DAEMON, ok=False)
         call(DAEMON, arg, "-check", ok=False)
@@ -69,7 +106,7 @@ def main():
         call(DAEMON, arg, "-init", "-listen=1", ok=False)
         assert not list(node.iterdir())
         foreign = root / "foreign"
-        foreign.mkdir(mode=0o700)
+        private_directory(foreign)
         sentinel = foreign / "wallet.dat"
         sentinel.write_bytes(b"foreign-data")
         call(DAEMON, "-datadir=" + str(foreign), "-init", ok=False)
@@ -112,7 +149,7 @@ def main():
                 call(CLI, arg, "stop")
                 stdout, stderr = proc.communicate(timeout=10)
                 assert proc.returncode == 0, (stdout, stderr)
-                assert not (node / "abyte-control.sock").exists()
+                assert control_absent(node)
             finally:
                 if proc.poll() is None:
                     proc.terminate()
@@ -216,10 +253,10 @@ def running_node(arg, *options, input_text=None, env=None):
 def directory_identity_test():
     # Test only in a disposable simulated home. The name is a convention,
     # not a default-path resolver or an automatic migration of existing data.
-    with tempfile.TemporaryDirectory(prefix="abyte-path-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-path-", dir=None if WINDOWS else "/tmp") as name:
         home = pathlib.Path(name).resolve()
         legacy = home / ".yerbascore"
-        legacy.mkdir(mode=0o700)
+        private_directory(legacy)
         foreign_config = legacy / "yerbas.conf"
         foreign_wallet = legacy / "wallet.dat"
         foreign_config.write_bytes(b"unrecognized-foreign-option=1\n")
@@ -249,7 +286,7 @@ def directory_identity_test():
         assert not node.exists()
         check_foreign()
 
-        node.mkdir(mode=0o700)
+        private_directory(node)
         verify_info(json.loads(call(DAEMON, arg, "-init", env=env).stdout))
         assert (node / "abyte-development.identity").is_file()
         assert (node / "abyte-development.lock").is_file()
@@ -277,11 +314,11 @@ def directory_identity_test():
         call(CLI, "getblockcount", ok=False, env=env)
         verify_info(json.loads(call(DAEMON, arg, "-check", env=env).stdout))
         with running_node(arg, env=env):
-            assert (node / "abyte-control.sock").is_socket()
+            assert control_present(node)
             verify_info(json.loads(call(CLI, arg, "getblockchaininfo", env=env).stdout))
             call(CLI, "getblockcount", ok=False, env=env)
             call(CLI, foreign_arg, "getblockcount", ok=False, env=env)
-        assert not (node / "abyte-control.sock").exists()
+        assert control_absent(node)
         for config, content in config_files.items():
             assert config.read_bytes() == content
         check_foreign()
@@ -291,13 +328,15 @@ def directory_identity_test():
 def rpc_identity_test():
     # Inspect the actual same-user socket envelope as well as CLI output.
     # Display names must never replace the pinned chain/protocol identities.
-    with tempfile.TemporaryDirectory(prefix="abyte-rpc-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-rpc-", dir=None if WINDOWS else "/tmp") as name:
         node = pathlib.Path(name).resolve() / "node"
-        node.mkdir(mode=0o700)
+        private_directory(node)
         arg = "-datadir=" + str(node)
         verify_info(json.loads(call(DAEMON, arg, "-init").stdout))
 
         def request(command):
+            if WINDOWS:
+                return strict_json(windows.pipe_request(node, command))
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(5)
                 sock.connect(str(node / "abyte-control.sock"))
@@ -335,11 +374,11 @@ def peer_sync_test():
     third = child(sibling, b"\x53\x00", 1265)
     assert [block_id(b) for b in (FIRST, second, sibling, third)] == [
         FIRST_ID, SECOND_ID, SIBLING_ID, THIRD_ID]
-    with tempfile.TemporaryDirectory(prefix="abyte-peers-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-peers-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         a, b = root / "a", root / "b"
         for node in (a, b):
-            node.mkdir(mode=0o700)
+            private_directory(node)
             verify_info(json.loads(call(DAEMON, "-datadir=" + str(node), "-init").stdout))
         arg_a, arg_b = "-datadir=" + str(a), "-datadir=" + str(b)
 
@@ -421,11 +460,11 @@ def loopback_sync_test():
             self.request.sendall(json.dumps(reply).encode() + b"\n")
             self.request.shutdown(socket.SHUT_WR)
 
-    with tempfile.TemporaryDirectory(prefix="abyte-tcp-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-tcp-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         a, b = root / "a", root / "b"
         for node in (a, b):
-            node.mkdir(mode=0o700)
+            private_directory(node)
             call(DAEMON, "-datadir=" + str(node), "-init")
         arg_a, arg_b = "-datadir=" + str(a), "-datadir=" + str(b)
         call(DAEMON, arg_a, "-peerlisten=0.0.0.0", ok=False)
@@ -536,7 +575,7 @@ def loopback_sync_test():
         # A third independent process can catch up while one configured
         # peer persistently returns incompatible chain identity.
         c = root / "c"
-        c.mkdir(mode=0o700)
+        private_directory(c)
         arg_c = "-datadir=" + str(c)
         call(DAEMON, arg_c, "-init")
         with running_node(arg_c):
@@ -689,9 +728,9 @@ def header_rejection_test():
             self.request.sendall(json.dumps({"result": result}).encode() + b"\n")
             self.request.shutdown(socket.SHUT_WR)
 
-    with tempfile.TemporaryDirectory(prefix="abyte-headers-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-headers-", dir=None if WINDOWS else "/tmp") as name:
         node = pathlib.Path(name).resolve() / "node"
-        node.mkdir(mode=0o700)
+        private_directory(node)
         arg = "-datadir=" + str(node)
         call(DAEMON, arg, "-init")
         with running_node(arg):
@@ -744,12 +783,12 @@ def header_rejection_test():
 
 
 def discovery_test():
-    with tempfile.TemporaryDirectory(prefix="abyte-discovery-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-discovery-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         args = []
         for label in ("a", "b", "c"):
             node = root / label
-            node.mkdir(mode=0o700)
+            private_directory(node)
             arg = "-datadir=" + str(node)
             call(DAEMON, arg, "-init")
             args.append(arg)
@@ -803,9 +842,9 @@ def mempool_test():
     # At height one no spendable mature reward exists. Verify real daemon
     # admission refuses invalid, missing-input and immature transactions.
     # Positive signed/dependent admission is covered by the native suite.
-    with tempfile.TemporaryDirectory(prefix="abyte-mempool-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-mempool-", dir=None if WINDOWS else "/tmp") as name:
         node = pathlib.Path(name).resolve() / "node"
-        node.mkdir(mode=0o700)
+        private_directory(node)
         arg = "-datadir=" + str(node)
         call(DAEMON, arg, "-init")
 
@@ -947,12 +986,12 @@ def transaction_relay_test():
             self.request.sendall(json.dumps({"result": result}).encode() + b"\n")
             self.request.shutdown(socket.SHUT_WR)
 
-    with tempfile.TemporaryDirectory(prefix="abyte-relay-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-relay-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         args = []
         for label in ("a", "b"):
             node = root / label
-            node.mkdir(mode=0o700)
+            private_directory(node)
             arg = "-datadir=" + str(node)
             call(DAEMON, arg, "-init")
             with running_node(arg):
@@ -1055,13 +1094,13 @@ def wallet_test():
         assert len(raw) == 25 and raw[0] == 23
         assert raw[-4:] == hashlib.sha256(hashlib.sha256(raw[:21]).digest()).digest()[:4]
 
-    with tempfile.TemporaryDirectory(prefix="abyte-wallet-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-wallet-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         node = root / "node"
         fresh = root / "fresh"
         backups = root / "backups"
         for directory in (node, fresh, backups):
-            directory.mkdir(mode=0o700)
+            private_directory(directory)
         arg = "-datadir=" + str(node)
         restore_arg = "-datadir=" + str(fresh)
         primary = node / "abyte-wallet-v1.dat"
@@ -1085,7 +1124,7 @@ def wallet_test():
         assert not created["spending_enabled"] and created["key_count"] == 1
         first = created["latest_address"]
         address_check(first)
-        assert primary.stat().st_mode & 0o777 == 0o600
+        assert_private_file(primary)
         old = primary.read_bytes()
         assert old.startswith(b"ABYTEDEVWALLET1")
         command("-walletcreate", password * 2, ok=False)
@@ -1104,7 +1143,7 @@ def wallet_test():
         # overwrite an existing file, even on a repeated request.
         assert command(f"-walletbackup={backup}")["operation"] == "backup_created"
         assert backup.read_bytes() == current
-        assert backup.stat().st_mode & 0o777 == 0o600
+        assert_private_file(backup)
         command(f"-walletbackup={backup}", ok=False)
         assert backup.read_bytes() == current
         verified = command(f"-walletverifybackup={backup}")
@@ -1115,7 +1154,7 @@ def wallet_test():
         damaged = bytearray(current)
         damaged[-1] ^= 1
         tampered.write_bytes(damaged)
-        tampered.chmod(0o600)
+        private_permissions(tampered)
         command(f"-walletverifybackup={tampered}", ok=False)
         command(f"-walletrestore={tampered}", ok=False, target=restore_arg)
         assert not (fresh / primary.name).exists()
@@ -1123,9 +1162,9 @@ def wallet_test():
         linked.symlink_to(backup)
         command(f"-walletverifybackup={linked}", ok=False)
         command(f"-walletbackup={linked}", ok=False)
-        backup.chmod(0o644)
+        private_permissions(backup, broad=True)
         command(f"-walletverifybackup={backup}", ok=False)
-        backup.chmod(0o600)
+        private_permissions(backup)
         command(f"-walletrestore={backup}", ok=False)
         restored = command(f"-walletrestore={backup}", target=restore_arg)
         assert restored["operation"] == "restored"
@@ -1160,9 +1199,9 @@ def wallet_balance_test():
               "available_confirmed", "pending_incoming", "pending_outgoing",
               "pending_unspent", "pending_net", "projected_total"}
 
-    with tempfile.TemporaryDirectory(prefix="abyte-balance-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-balance-", dir=None if WINDOWS else "/tmp") as name:
         node = pathlib.Path(name).resolve() / "node"
-        node.mkdir(mode=0o700)
+        private_directory(node)
         arg = "-datadir=" + str(node)
         primary = node / "abyte-wallet-v1.dat"
 
@@ -1235,9 +1274,9 @@ def wallet_signing_test():
     password = "disposable signing test passphrase\n"
     wrong = "incorrect signing test passphrase\n"
 
-    with tempfile.TemporaryDirectory(prefix="abyte-sign-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-sign-", dir=None if WINDOWS else "/tmp") as name:
         node = pathlib.Path(name).resolve() / "node"
-        node.mkdir(mode=0o700)
+        private_directory(node)
         arg = "-datadir=" + str(node)
         call(DAEMON, arg, "-init")
         created = json.loads(call(DAEMON, arg, "-walletcreate", input_text=password * 2).stdout)
@@ -1279,16 +1318,16 @@ def wallet_readonly_rpc_test():
     password = "disposable read only rpc passphrase\n"
     wrong = "incorrect read only rpc passphrase\n"
 
-    with tempfile.TemporaryDirectory(prefix="abyte-wrpc-", dir="/tmp") as name:
+    with tempfile.TemporaryDirectory(prefix="abyte-wrpc-", dir=None if WINDOWS else "/tmp") as name:
         root = pathlib.Path(name).resolve()
         node, peer = root / "node", root / "peer"
         for directory in (node, peer):
-            directory.mkdir(mode=0o700)
+            private_directory(directory)
             call(DAEMON, "-datadir=" + str(directory), "-init")
         arg, peer_arg = "-datadir=" + str(node), "-datadir=" + str(peer)
         primary = node / "abyte-wallet-v1.dat"
         call(DAEMON, arg, "-walletreadonly", ok=False, input_text=password)
-        assert not (node / "abyte-control.sock").exists()
+        assert control_absent(node)
         created = json.loads(call(DAEMON, arg, "-walletcreate", input_text=password * 2).stdout)
         added = json.loads(call(DAEMON, arg, "-walletnewaddress", input_text=password).stdout)
         addresses = [created["latest_address"], added["latest_address"]]
@@ -1300,7 +1339,7 @@ def wallet_readonly_rpc_test():
         failed = call(DAEMON, arg, "-walletreadonly", "-peerlisten=0", ok=False, input_text=wrong)
         assert "Wallet authentication failed" in failed.stderr
         assert password.strip() not in failed.stderr
-        assert not (node / "abyte-control.sock").exists()
+        assert control_absent(node)
         assert primary.read_bytes() == original
 
         def rpc(command, *extra, ok=True):
@@ -1319,7 +1358,7 @@ def wallet_readonly_rpc_test():
             assert info["operation"] == "watch_only"
             assert info["development_only"] and info["encrypted"] and info["watch_only"]
             assert not info["spending_enabled"] and not info["private_keys_loaded"]
-            assert info["wallet_rpc_transport"] == "same_user_unix_socket"
+            assert info["wallet_rpc_transport"] == ("same_user_named_pipe" if WINDOWS else "same_user_unix_socket")
             assert info["key_count"] == 2 and info["addresses"] == addresses
             assert info["latest_address"] == addresses[-1]
             assert info["blocks"] == height and info["bestblockhash"] == tip

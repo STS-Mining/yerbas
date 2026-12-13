@@ -209,6 +209,10 @@ private:
 class LockedPoolManager : public LockedPool
 {
 public:
+#ifdef WIN32
+    // Call before any secure allocation in the private development process.
+    static bool RequirePrivateWindowsMemory();
+#endif
     /** Return the current instance, or create it once */
     static LockedPoolManager& Instance()
     {

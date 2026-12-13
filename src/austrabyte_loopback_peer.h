@@ -15,8 +15,13 @@
 #include <chrono>
 #include <mutex>
 #include <thread>
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <netinet/in.h>
 #include <poll.h>
+#endif
 
 namespace AustrabyteLoopback {
 namespace L = AustrabyteLocal;
@@ -255,19 +260,109 @@ inline sockaddr_in Address(int port)
     return address;
 }
 
+#if defined(_WIN32)
+using SocketType = SOCKET;
+using PollDescriptor = WSAPOLLFD;
+using AddressSize = int;
+constexpr SocketType INVALID_PEER_SOCKET = INVALID_SOCKET;
+inline bool InterruptedSocket() { return ::WSAGetLastError() == WSAEINTR; }
+inline bool RetrySocket() { const int e = ::WSAGetLastError(); return e == WSAEINTR || e == WSAEWOULDBLOCK; }
+inline bool PendingSocket() { return ::WSAGetLastError() == WSAEWOULDBLOCK; }
+inline int PollSocket(PollDescriptor* p, int timeout) { return ::WSAPoll(p, 1, timeout); }
+inline std::runtime_error PeerError(const char* what) {
+    return std::runtime_error(std::string(what) + ": Winsock error " + std::to_string(::WSAGetLastError()));
+}
+class SocketFD {
+    SocketType socket_ = INVALID_SOCKET;
+public:
+    explicit SocketFD(SocketType s = INVALID_SOCKET) : socket_(s) {}
+    ~SocketFD() { Reset(INVALID_SOCKET); }
+    SocketFD(const SocketFD&) = delete;
+    SocketFD& operator=(const SocketFD&) = delete;
+    SocketType Get() const { return socket_; }
+    void Reset(SocketType s) { if (socket_ != INVALID_SOCKET) ::closesocket(socket_); socket_ = s; }
+};
+inline SocketType PrepareSocket(SocketType s)
+{
+    if (s == INVALID_SOCKET) return s;
+    u_long nonblocking = 1;
+    if (!::SetHandleInformation(reinterpret_cast<HANDLE>(s), HANDLE_FLAG_INHERIT, 0) ||
+        ::ioctlsocket(s, FIONBIO, &nonblocking)) {
+        const int error = ::WSAGetLastError();
+        ::closesocket(s);
+        ::WSASetLastError(error ? error : WSAEACCES);
+        return INVALID_SOCKET;
+    }
+    return s;
+}
+inline SocketType NewSocket()
+{
+    static const bool initialized = [] {
+        WSADATA data{};
+        return ::WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    }();
+    if (!initialized) throw std::runtime_error("Winsock startup failed");
+    return PrepareSocket(::WSASocketW(AF_INET, SOCK_STREAM, IPPROTO_TCP, nullptr, 0,
+        WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT));
+}
+inline SocketType AcceptSocket(SocketType s, sockaddr* address, AddressSize* size)
+{ return PrepareSocket(::accept(s, address, size)); }
+inline int SendSocket(SocketType s, const char* data, size_t n)
+{ return ::send(s, data, static_cast<int>(n), 0); }
+inline int ReceiveSocket(SocketType s, char* data, size_t n)
+{ return ::recv(s, data, static_cast<int>(n), 0); }
+inline int FinishSocket(SocketType s) { return ::shutdown(s, SD_SEND); }
+inline int CheckSocket(SocketType s, int* error, AddressSize* length)
+{ return ::getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(error), length); }
+inline void SetSocketError(int error) { ::WSASetLastError(error); }
+inline int ListenOption(SocketType s)
+{
+    int enabled = 1;
+    return ::setsockopt(s, SOL_SOCKET, SO_EXCLUSIVEADDRUSE,
+        reinterpret_cast<const char*>(&enabled), sizeof(enabled));
+}
+#else
+using SocketType = int;
+using PollDescriptor = pollfd;
+using AddressSize = socklen_t;
+constexpr SocketType INVALID_PEER_SOCKET = -1;
+inline bool InterruptedSocket() { return errno == EINTR; }
+inline bool RetrySocket() { return errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK; }
+inline bool PendingSocket() { return errno == EINPROGRESS; }
+inline int PollSocket(PollDescriptor* p, int timeout) { return ::poll(p, 1, timeout); }
+inline std::runtime_error PeerError(const char* what) { return L::SystemError(what); }
+using SocketFD = L::FD;
+inline SocketType NewSocket() { return AustrabytePosix::Socket(AF_INET, true); }
+inline SocketType AcceptSocket(SocketType s, sockaddr* address, AddressSize* size)
+{ return AustrabytePosix::Accept(s, address, size, true); }
+inline auto SendSocket(SocketType s, const char* data, size_t n)
+{ return AustrabytePosix::Send(s, data, n); }
+inline auto ReceiveSocket(SocketType s, char* data, size_t n)
+{ return ::recv(s, data, n, 0); }
+inline int FinishSocket(SocketType s) { return ::shutdown(s, SHUT_WR); }
+inline int CheckSocket(SocketType s, int* error, AddressSize* length)
+{ return ::getsockopt(s, SOL_SOCKET, SO_ERROR, error, length); }
+inline void SetSocketError(int error) { errno = error; }
+inline int ListenOption(SocketType s)
+{
+    int reuse = 1;
+    return ::setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+}
+#endif
+
 // One absolute deadline across each connection, not a renewable timeout
 // per byte. All sockets are nonblocking, including connect and accept.
-inline void Wait(int fd, short events, Clock::time_point deadline)
+inline void Wait(SocketType fd, short events, Clock::time_point deadline)
 {
     for (;;) {
         const auto remaining = deadline - Clock::now();
         if (remaining <= Clock::duration::zero())
             throw std::runtime_error("Development peer deadline exceeded");
         const auto milliseconds = std::chrono::duration_cast<std::chrono::milliseconds>(remaining).count();
-        pollfd ready{fd, events, 0};
-        const int result = ::poll(&ready, 1, static_cast<int>(milliseconds + 1));
-        if (result < 0 && errno == EINTR) continue;
-        if (result < 0) throw L::SystemError("poll development peer");
+        PollDescriptor ready{fd, events, 0};
+        const int result = PollSocket(&ready, static_cast<int>(milliseconds + 1));
+        if (result < 0 && InterruptedSocket()) continue;
+        if (result < 0) throw PeerError("poll development peer");
         if (!result) continue;
         if (ready.revents & POLLNVAL)
             throw std::runtime_error("Development peer socket invalid");
@@ -275,30 +370,30 @@ inline void Wait(int fd, short events, Clock::time_point deadline)
     }
 }
 
-inline void Send(int fd, const std::string& message, Clock::time_point deadline)
+inline void Send(SocketType fd, const std::string& message, Clock::time_point deadline)
 {
     size_t offset = 0;
     while (offset < message.size()) {
         Wait(fd, POLLOUT, deadline);
-        const auto count = AustrabytePosix::Send(fd, message.data() + offset, message.size() - offset);
-        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        if (count <= 0) throw L::SystemError("send development peer message");
+        const auto count = SendSocket(fd, message.data() + offset, message.size() - offset);
+        if (count < 0 && (RetrySocket())) continue;
+        if (count <= 0) throw PeerError("send development peer message");
         offset += static_cast<size_t>(count);
     }
-    if (::shutdown(fd, SHUT_WR) != 0) throw L::SystemError("finish development peer message");
+    if (FinishSocket(fd) != 0) throw PeerError("finish development peer message");
 }
 
 // Exactly one newline-terminated message followed by write-side EOF.
 // Reject trailing or oversized data before passing it to the decoder.
-inline std::string Receive(int fd, size_t maximum, Clock::time_point deadline)
+inline std::string Receive(SocketType fd, size_t maximum, Clock::time_point deadline)
 {
     std::string message;
     char buffer[4096];
     for (;;) {
         Wait(fd, POLLIN, deadline);
-        const auto count = ::recv(fd, buffer, sizeof(buffer), 0);
-        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK)) continue;
-        if (count < 0) throw L::SystemError("receive development peer message");
+        const auto count = ReceiveSocket(fd, buffer, sizeof(buffer));
+        if (count < 0 && (RetrySocket())) continue;
+        if (count < 0) throw PeerError("receive development peer message");
         if (count == 0) break;
         if (static_cast<size_t>(count) > maximum - message.size())
             throw std::runtime_error("Development peer message exceeds limit");
@@ -314,20 +409,20 @@ inline std::string Receive(int fd, size_t maximum, Clock::time_point deadline)
 inline std::string Fetch(int port, const std::string& request, size_t maxResponse)
 {
     if (port < 1024 || port > 65535) throw std::runtime_error("Invalid development peer port");
-    L::FD fd(AustrabytePosix::Socket(AF_INET, true));
-    if (fd.Get() < 0) throw L::SystemError("create development peer socket");
+    SocketFD fd(NewSocket());
+    if (fd.Get() == INVALID_PEER_SOCKET) throw PeerError("create development peer socket");
     const auto deadline = Clock::now() + std::chrono::seconds(IO_SECONDS);
     const auto address = Address(port);
     if (::connect(fd.Get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
-        if (errno != EINPROGRESS) throw L::SystemError("connect development peer");
+        if (!PendingSocket()) throw PeerError("connect development peer");
         Wait(fd.Get(), POLLOUT, deadline);
         int error = 0;
-        socklen_t size = sizeof(error);
-        if (::getsockopt(fd.Get(), SOL_SOCKET, SO_ERROR, &error, &size) != 0)
-            throw L::SystemError("check development peer connection");
+        AddressSize size = sizeof(error);
+        if (CheckSocket(fd.Get(), &error, &size) != 0)
+            throw PeerError("check development peer connection");
         if (error) {
-            errno = error;
-            throw L::SystemError("connect development peer");
+            SetSocketError(error);
+            throw PeerError("connect development peer");
         }
     }
     Send(fd.Get(), request, deadline);
@@ -337,7 +432,7 @@ inline std::string Fetch(int port, const std::string& request, size_t maxRespons
 // Serve immutable serialized snapshots on a separate thread. This thread
 // never reads node databases, validates blocks, or runs CLI commands.
 class Server {
-    L::FD fd;
+    SocketFD fd;
     std::mutex mutex;
     std::shared_ptr<const Snapshot> snapshot;
     std::atomic<bool> done{false};
@@ -348,19 +443,19 @@ class Server {
     void Run()
     {
         while (!done.load()) {
-            pollfd ready{fd.Get(), POLLIN, 0};
-            const int count = ::poll(&ready, 1, 100);
-            if (count < 0 && errno == EINTR) continue;
+            PollDescriptor ready{fd.Get(), POLLIN, 0};
+            const int count = PollSocket(&ready, 100);
+            if (count < 0 && InterruptedSocket()) continue;
             if (count < 0 || (count && !(ready.revents & POLLIN))) {
                 healthy.store(false);
                 return;
             }
             if (!count) continue;
             sockaddr_in peer{};
-            socklen_t size = sizeof(peer);
-            L::FD client(AustrabytePosix::Accept(fd.Get(), reinterpret_cast<sockaddr*>(&peer), &size, true));
-            if (client.Get() < 0) {
-                if (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK) continue;
+            AddressSize size = sizeof(peer);
+            SocketFD client(AcceptSocket(fd.Get(), reinterpret_cast<sockaddr*>(&peer), &size));
+            if (client.Get() == INVALID_PEER_SOCKET) {
+                if (RetrySocket()) continue;
                 healthy.store(false);
                 return;
             }
@@ -393,16 +488,15 @@ class Server {
 public:
     Server(int listenPort, Snapshot initial)
     {
-        fd.Reset(AustrabytePosix::Socket(AF_INET, true));
-        if (fd.Get() < 0) throw L::SystemError("create development peer listener");
-        int reuse = 1;
-        if (::setsockopt(fd.Get(), SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) != 0)
-            throw L::SystemError("set development peer listener option");
+        fd.Reset(NewSocket());
+        if (fd.Get() == INVALID_PEER_SOCKET) throw PeerError("create development peer listener");
+        if (ListenOption(fd.Get()) != 0)
+            throw PeerError("set development peer listener option");
         auto address = Address(listenPort);
         if (::bind(fd.Get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 ||
             ::listen(fd.Get(), 8) != 0)
-            throw L::SystemError("bind development loopback peer listener");
-        socklen_t size = sizeof(address);
+            throw PeerError("bind development loopback peer listener");
+        AddressSize size = sizeof(address);
         if (::getsockname(fd.Get(), reinterpret_cast<sockaddr*>(&address), &size) != 0 ||
             size != sizeof(address) || address.sin_addr.s_addr != htonl(INADDR_LOOPBACK))
             throw std::runtime_error("Development listener address verification failed");

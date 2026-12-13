@@ -107,14 +107,14 @@ BENCHMARKS =
 
 if BUILD_BITCOIND
   bin_PROGRAMS += yerbasd
-if BUILD_AUSTRABYTE_POSIX
+if BUILD_AUSTRABYTE_PRIVATE
   noinst_PROGRAMS += austrabyted
 endif
 endif
 
 if BUILD_BITCOIN_UTILS
   bin_PROGRAMS += yerbas-cli yerbas-tx
-if BUILD_AUSTRABYTE_POSIX
+if BUILD_AUSTRABYTE_PRIVATE
   noinst_PROGRAMS += austrabyte-cli
 endif
 endif
@@ -710,19 +710,27 @@ yerbas_cli_LDADD = \
 yerbas_cli_LDADD += $(BACKTRACE_LIB) $(BOOST_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(EVENT_LIBS) $(BLS_LIBS)
 #
 
-# Private POSIX development binaries; never installed with legacy binaries.
-if BUILD_AUSTRABYTE_POSIX
+# Private development binaries; never installed with legacy binaries.
+if BUILD_AUSTRABYTE_PRIVATE
 austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h austrabyte_loopback_peer.h austrabyte_wallet_file.h
 austrabyted_CPPFLAGS = $(yerbasd_CPPFLAGS)
 austrabyted_CXXFLAGS = $(yerbasd_CXXFLAGS)
 austrabyted_LDFLAGS = $(yerbasd_LDFLAGS)
 austrabyted_LDADD = $(yerbasd_LDADD)
+if TARGET_WINDOWS
+austrabyted_CPPFLAGS += -D_WIN32_WINNT=0x0A00
+austrabyted_LDADD += -ladvapi32 -lbcrypt -lws2_32
+endif
 
 austrabyte_cli_SOURCES = austrabyte-cli.cpp austrabyte_local_control.h
 austrabyte_cli_CPPFLAGS = $(yerbas_cli_CPPFLAGS)
 austrabyte_cli_CXXFLAGS = $(yerbas_cli_CXXFLAGS)
 austrabyte_cli_LDFLAGS = $(yerbas_cli_LDFLAGS)
 austrabyte_cli_LDADD = $(yerbas_cli_LDADD)
+if TARGET_WINDOWS
+austrabyte_cli_CPPFLAGS += -D_WIN32_WINNT=0x0A00
+austrabyte_cli_LDADD += -ladvapi32 -lws2_32
+endif
 endif
 
 # yerbas-tx binary #
@@ -789,7 +797,7 @@ EXTRA_DIST += leveldb/LICENSE
 # The generated benchmark header must be rebuilt from its immutable raw fixture.
 EXTRA_DIST += bench/data/block813851.raw
 # Included by the SPH implementations; this helper is not a separate object.
-EXTRA_DIST += crypto/md_helper.c austrabyte_posix.h austrabyte_private_file.h austrabyte_windows.h austrabyte_windows_private_file.h austrabyte_windows_secret_input.h austrabyte_windows_locked_memory.h
+EXTRA_DIST += crypto/md_helper.c austrabyte_posix.h austrabyte_private_file.h austrabyte_windows.h austrabyte_windows_private_file.h austrabyte_windows_secret_input.h austrabyte_windows_locked_memory.h austrabyte_windows_local_control.h austrabyte_windows_wallet_io.h
 
 
 # Generated configuration header and Autoheader template.

@@ -1,6 +1,9 @@
 // Distributed under the MIT software license, see COPYING.
 #ifndef AUSTRABYTE_LOCAL_CONTROL_H
 #define AUSTRABYTE_LOCAL_CONTROL_H
+#if defined(_WIN32)
+#include "austrabyte_windows_local_control.h"
+#else
 
 // Private POSIX development control channel. No TCP listener,
 // inherited configuration, wallet, network-selection or mining interface.
@@ -217,4 +220,5 @@ inline std::string ReadLine(int fd, size_t maximum)
 }
 
 } // namespace AustrabyteLocal
+#endif // platform
 #endif // AUSTRABYTE_LOCAL_CONTROL_H

@@ -113,7 +113,7 @@ inline bool NonInheritable(HANDLE pipe)
     return ::GetHandleInformation(pipe, &flags) != FALSE && (flags & HANDLE_FLAG_INHERIT) == 0;
 }
 
-inline Handle CreatePrivate(const std::wstring& suffix)
+inline Handle CreatePrivate(const std::wstring& suffix, bool overlapped = false)
 {
     const auto path = Endpoint(suffix);
     const auto owner = ProcessSid();
@@ -130,14 +130,14 @@ inline Handle CreatePrivate(const std::wstring& suffix)
     LocalMemory security(descriptor);
     SECURITY_ATTRIBUTES attributes{static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)), descriptor, FALSE};
     Handle pipe(::CreateNamedPipeW(path.c_str(),
-        PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
+        PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE | (overlapped ? FILE_FLAG_OVERLAPPED : 0),
         PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
         1, 4096, 4096, 0, &attributes));
     if (!pipe || !NonInheritable(pipe.Get()) || !OwnerOnly(pipe.Get(), owner)) return Handle();
     return pipe;
 }
 
-inline Handle OpenOwnerPipe(const std::wstring& suffix)
+inline Handle OpenOwnerPipe(const std::wstring& suffix, bool overlapped = false)
 {
     const auto path = Endpoint(suffix);
     const auto owner = ProcessSid();
@@ -145,7 +145,8 @@ inline Handle OpenOwnerPipe(const std::wstring& suffix)
     // Identification only: a server cannot use this handle to impersonate
     // the client for filesystem or other privileged operations.
     Handle pipe(::CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE | READ_CONTROL,
-        0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr));
+        0, nullptr, OPEN_EXISTING, SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION |
+            (overlapped ? FILE_FLAG_OVERLAPPED : 0), nullptr));
     if (!pipe || !NonInheritable(pipe.Get()) || !OwnerOnly(pipe.Get(), owner)) return Handle();
     return pipe;
 }
@@ -162,16 +163,10 @@ inline bool WriteByte(HANDLE pipe, char value)
     return ::WriteFile(pipe, &value, 1, &count, nullptr) != FALSE && count == 1;
 }
 
-// Read the non-secret handshake before inspecting the client's kernel token.
-// No command, wallet data or passphrase may be read or executed here.
-inline bool AcceptOwner(HANDLE pipe)
+inline bool AuthenticateOwner(HANDLE pipe)
 {
     const auto owner = ProcessSid();
-    if (!OwnerOnly(pipe, owner) || !NonInheritable(pipe)) return false;
-    if (!::ConnectNamedPipe(pipe, nullptr) && ::GetLastError() != ERROR_PIPE_CONNECTED) return false;
-    char hello = 0;
-    if (!ReadByte(pipe, hello) || hello != 'A') return false;
-    if (!::ImpersonateNamedPipeClient(pipe)) return false;
+    if (owner.empty() || !::ImpersonateNamedPipeClient(pipe)) return false;
     HANDLE raw = nullptr;
     const BOOL opened = ::OpenThreadToken(::GetCurrentThread(), TOKEN_QUERY, TRUE, &raw);
     // Revert even when opening the token failed; never continue under an
@@ -181,8 +176,22 @@ inline bool AcceptOwner(HANDLE pipe)
     if (!opened || !client) return false;
     const auto sid = TokenSid(client.Get());
     if (sid.empty() || !Matches(const_cast<unsigned char*>(sid.data()), owner)) return false;
-    return WriteByte(pipe, 'K');
+
+    return true;
 }
+
+// Read the non-secret handshake before inspecting the client's kernel token.
+// No command, wallet data or passphrase may be read or executed here.
+inline bool AcceptOwner(HANDLE pipe)
+{
+    const auto owner = ProcessSid();
+    if (!OwnerOnly(pipe, owner) || !NonInheritable(pipe)) return false;
+    if (!::ConnectNamedPipe(pipe, nullptr) && ::GetLastError() != ERROR_PIPE_CONNECTED) return false;
+    char hello = 0;
+    if (!ReadByte(pipe, hello) || hello != 'A') return false;
+    return AuthenticateOwner(pipe) && WriteByte(pipe, 'K');
+}
+
 
 inline Handle ConnectOwner(const std::wstring& suffix)
 {

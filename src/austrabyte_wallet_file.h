@@ -12,6 +12,10 @@
 #include <univalue.h>
 #include <csignal>
 #include <iostream>
+#if defined(_WIN32)
+#include "austrabyte_windows_wallet_io.h"
+namespace AustrabyteWalletFile {
+#else
 #include <termios.h>
 
 namespace AustrabyteWalletFile {
@@ -187,6 +191,8 @@ inline void Publish(const fs::path& destination, const W::Bytes& record, bool re
     }
 }
 
+#endif // platform-specific file and input operations
+
 inline UniValue Info(const W::Keys& keys, const char* operation)
 {
     const auto addresses = W::Addresses(keys);
@@ -217,10 +223,14 @@ inline UniValue Run(const fs::path& root, const std::string& mode, const std::st
     fs::path backup;
     if (!backupName.empty()) backup = CheckBackupPath(backupName);
     if (mode == "-walletcreate" || mode == "-walletrestore") {
+#if defined(_WIN32)
+        if (!PrimaryMissing(primary)) throw std::runtime_error("Development wallet already exists; refusing overwrite");
+#else
         struct stat st{};
         if (::lstat(primary.c_str(), &st) == 0)
             throw std::runtime_error("Development wallet already exists; refusing overwrite");
         if (errno != ENOENT) throw L::SystemError("check primary wallet path");
+#endif
     }
     const auto password = Password("Development wallet passphrase: ");
     if (mode == "-walletcreate") {
@@ -252,7 +262,11 @@ inline UniValue Run(const fs::path& root, const std::string& mode, const std::st
         const auto next = W::Encrypt(keys, password);
         if (W::Addresses(W::Decrypt(next, password)) != W::Addresses(keys))
             throw std::runtime_error("Development wallet encryption verification failed");
+#if defined(_WIN32)
+        Publish(primary, next, true, &record);
+#else
         Publish(primary, next, true);
+#endif
         return Info(keys, "address_created");
     }
     throw std::runtime_error("Unsupported offline wallet command");

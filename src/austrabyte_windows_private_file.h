@@ -344,13 +344,14 @@ struct FindGuard {
     ~FindGuard() { if (value != INVALID_HANDLE_VALUE) ::FindClose(value); }
 };
 
-inline bool EmptyExceptLock(HANDLE directory)
+inline bool EmptyExceptLock(HANDLE directory, bool requireLock = true)
 {
     const auto path = DirectoryPath(directory);
     if (path.empty()) return false;
     WIN32_FIND_DATAW data{};
     FindGuard search{::FindFirstFileW((path + L"\\*").c_str(), &data)};
-    if (search.value == INVALID_HANDLE_VALUE) return false;
+    if (search.value == INVALID_HANDLE_VALUE)
+        return !requireLock && ::GetLastError() == ERROR_FILE_NOT_FOUND;
     bool foundLock = false;
     do {
         const std::wstring name(data.cFileName);
@@ -360,7 +361,7 @@ inline bool EmptyExceptLock(HANDLE directory)
             return false;
         foundLock = true;
     } while (::FindNextFileW(search.value, &data));
-    return foundLock && ::GetLastError() == ERROR_NO_MORE_FILES;
+    return (!requireLock || foundLock) && ::GetLastError() == ERROR_NO_MORE_FILES;
 }
 
 // The lock and checked ancestor handles live for the entire session.

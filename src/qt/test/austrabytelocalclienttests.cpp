@@ -25,6 +25,53 @@
 #include <QTabWidget>
 #include <stdexcept>
 #include <sys/stat.h>
+#if defined(_WIN32)
+#include <thread>
+#endif
+
+
+#if defined(_WIN32)
+namespace {
+namespace L = AustrabyteLocal;
+namespace F = AustrabyteWindowsFile;
+void privateFixtureDirectory(const QString& path)
+{
+    // Test-only initialization of a newly created disposable directory.
+    const auto descriptor = F::PrivateDescriptor();
+    if (!descriptor || !::SetFileSecurityW(path.toStdWString().c_str(),
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+        descriptor.get()))
+        throw std::runtime_error("Unable to protect disposable Qt fixture directory");
+}
+class ReplyFixture {
+    std::thread worker;
+public:
+    ReplyFixture(const QString& path, QByteArray packet, bool slow = false)
+    {
+        auto root = L::CheckRoot(path.toStdString());
+        // Construct the authenticated listener before starting the worker.
+        auto listener = std::make_shared<L::Listener>(root);
+        worker = std::thread([listener, packet, slow] {
+            try {
+                auto connection = listener->Accept(5000);
+                if (!connection || L::ReadLine(connection.Get(), L::MAX_REQUEST) != "getdashboardinfo")
+                    return;
+                if (slow) {
+                    ::Sleep(3200);
+                    return;
+                }
+                L::SendAll(connection.Get(), std::string(packet.constData(), static_cast<size_t>(packet.size())));
+            } catch (const std::exception&) {}
+        });
+    }
+    ~ReplyFixture() { if (worker.joinable()) worker.join(); }
+};
+}
+#else
+namespace {
+void privateFixtureDirectory(const QString&) {}
+}
+#endif
 
 QString AustraByteLocalClientTests::binary(const QString& name) const
 {
@@ -32,7 +79,11 @@ QString AustraByteLocalClientTests::binary(const QString& name) const
     if (build.dirName() == ".libs") build.cdUp();
     build.cdUp();
     build.cdUp();
+#if defined(_WIN32)
+    return build.absoluteFilePath(name + ".exe");
+#else
     return build.absoluteFilePath(name);
+#endif
 }
 
 QByteArray AustraByteLocalClientTests::run(const QString& name, const QStringList& arguments, const QByteArray& input)
@@ -54,6 +105,7 @@ void AustraByteLocalClientTests::initTestCase()
     QVERIFY(font.supportsCharacter(static_cast<uint>('A')));
     QVERIFY(font.supportsCharacter(static_cast<uint>('0')));
     QVERIFY(directory.isValid());
+    privateFixtureDirectory(directory.path());
     const QString path = "-datadir=" + directory.path();
     run("austrabyted", {path, "-init"});
     const QByteArray secret("disposable Qt test passphrase\n");
@@ -62,7 +114,12 @@ void AustraByteLocalClientTests::initTestCase()
     QVERIFY(node.waitForStarted(10000));
     node.write(secret);
     node.closeWriteChannel();
+#if defined(_WIN32)
+    QTRY_VERIFY_WITH_TIMEOUT(::WaitNamedPipeW(AustrabyteWindows::Endpoint(
+        AustrabyteLocal::PipeSuffix(fs::path(directory.path().toStdString()))).c_str(), 10) != FALSE, 20000);
+#else
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(directory.path() + "/abyte-control.sock"), 20000);
+#endif
     sample = QJsonDocument::fromJson(run("austrabyte-cli", {path, "getdashboardinfo"})).object();
     QVERIFY(!sample.isEmpty());
     AustraByteLocalClient::validate(sample);
@@ -83,8 +140,9 @@ void AustraByteLocalClientTests::livePrivateSnapshot()
 
 void AustraByteLocalClientTests::exactAmountRendering()
 {
-    QTemporaryDir fake("/tmp/abyte-qt-amount-XXXXXX");
+    QTemporaryDir fake(QDir::tempPath() + "/abyte-qt-amount-XXXXXX");
     QVERIFY(fake.isValid());
+    privateFixtureDirectory(fake.path());
     AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
     auto snapshot = sample;
     auto wallet = snapshot.value("wallet").toObject();
@@ -96,6 +154,9 @@ void AustraByteLocalClientTests::exactAmountRendering()
     wallet.insert("balances_abyte", balances);
     snapshot.insert("wallet", wallet);
     const auto packet = QJsonDocument(QJsonObject{{"result", snapshot}}).toJson(QJsonDocument::Compact) + '\n';
+#if defined(_WIN32)
+    ReplyFixture server(fake.path(), packet);
+#else
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
@@ -108,6 +169,7 @@ void AustraByteLocalClientTests::exactAmountRendering()
             socket->disconnectFromServer();
         });
     });
+#endif
     AustraByteDevelopmentWindow window(fake.path());
     auto* available = window.findChild<QLabel*>("available_confirmed");
     auto* pending = window.findChild<QLabel*>("pending_net");
@@ -156,8 +218,9 @@ void AustraByteLocalClientTests::privateWindowAndDisconnect()
 
 void AustraByteLocalClientTests::rejectForeignDirectories()
 {
-    QTemporaryDir foreign("/tmp/abyte-qt-foreign-XXXXXX");
+    QTemporaryDir foreign(QDir::tempPath() + "/abyte-qt-foreign-XXXXXX");
     QVERIFY(foreign.isValid());
+    privateFixtureDirectory(foreign.path());
     QFile sentinel(foreign.path() + "/wallet.dat");
     QVERIFY(sentinel.open(QIODevice::WriteOnly));
     QCOMPARE(sentinel.write("legacy wallet sentinel"), qint64(22));
@@ -222,9 +285,13 @@ void AustraByteLocalClientTests::rejectAmountsAndTipChanges()
 
 void AustraByteLocalClientTests::rejectedPacket(const QByteArray& packet)
 {
-    QTemporaryDir fake("/tmp/abyte-qt-packet-XXXXXX");
+    QTemporaryDir fake(QDir::tempPath() + "/abyte-qt-packet-XXXXXX");
     QVERIFY(fake.isValid());
+    privateFixtureDirectory(fake.path());
     AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
+#if defined(_WIN32)
+    ReplyFixture server(fake.path(), packet);
+#else
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
@@ -237,6 +304,7 @@ void AustraByteLocalClientTests::rejectedPacket(const QByteArray& packet)
             socket->disconnectFromServer();
         });
     });
+#endif
     AustraByteLocalClient client(fake.path());
     QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);
     QSignalSpy ready(&client, &AustraByteLocalClient::snapshotReady);
@@ -256,12 +324,17 @@ void AustraByteLocalClientTests::rejectBrokenFrames()
 
 void AustraByteLocalClientTests::timeoutAndOverlap()
 {
-    QTemporaryDir fake("/tmp/abyte-qt-slow-XXXXXX");
+    QTemporaryDir fake(QDir::tempPath() + "/abyte-qt-slow-XXXXXX");
     QVERIFY(fake.isValid());
+    privateFixtureDirectory(fake.path());
     AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
+#if defined(_WIN32)
+    ReplyFixture server(fake.path(), {}, true);
+#else
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
     QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+#endif
     AustraByteLocalClient client(fake.path());
     QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);
     QVERIFY(client.refresh());
