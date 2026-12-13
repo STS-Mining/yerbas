@@ -39,7 +39,7 @@ inline int Trace(int result, const char* operation)
     return result;
 }
 
-inline int Configure(int fd, bool nonblocking)
+inline int Configure(int fd, bool nonblocking, bool inheritedSignalProtection = false)
 {
     if (fd < 0) return fd;
     const int flags = Trace(::fcntl(fd, F_GETFD), "get descriptor flags");
@@ -50,7 +50,10 @@ inline int Configure(int fd, bool nonblocking)
     }
 #if defined(__APPLE__)
     int enabled = 1;
-    if (valid) valid = Trace(::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)), "disable SIGPIPE") == 0;
+    if (valid && !inheritedSignalProtection)
+        valid = Trace(::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)), "disable SIGPIPE") == 0;
+#else
+    (void)inheritedSignalProtection;
 #endif
     if (valid) return fd;
     const int saved = errno;
@@ -75,7 +78,13 @@ inline int Accept(int listener, sockaddr* address = nullptr, socklen_t* size = n
 #if defined(__linux__)
     return ::accept4(listener, address, size, SOCK_CLOEXEC | (nonblocking ? SOCK_NONBLOCK : 0));
 #else
-    return Configure(Trace(::accept(listener, address, size), "accept"), nonblocking);
+    // XNU inherits SO_NOSIGPIPE from the listener. Reapplying socket
+    // options after a peer has already closed can fail with EINVAL.
+    int enabled = 0;
+    socklen_t length = sizeof(enabled);
+    if (::getsockopt(listener, SOL_SOCKET, SO_NOSIGPIPE, &enabled, &length) != 0) return -1;
+    if (length != sizeof(enabled) || !enabled) { errno = EINVAL; return -1; }
+    return Configure(Trace(::accept(listener, address, size), "accept"), nonblocking, true);
 #endif
 }
 

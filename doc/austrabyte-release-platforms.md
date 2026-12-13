@@ -46,3 +46,10 @@ The first standalone Linux transport job passed. The first macOS job compiled
 but failed at runtime with EINVAL. Accept any successful nonnegative fcntl
 result (POSIX uses -1 for errors) and include descriptor-stage diagnostics in
 the test. A fresh macOS result is required; no macOS package is claimed.
+
+The syscall trace isolated the Darwin failure to resetting SO_NOSIGPIPE on
+an accepted socket after the child had closed. XNU uipc_socket2.c inherits
+SOF_NOSIGPIPE from the listener. Verify that listener protection before
+accepting and keep the inherited flag without resetting it. The conformance
+test now rejects unprotected listeners and actually sends to a closed child
+with SIGPIPE at its default disposition. No signal protection is disabled.

@@ -25,6 +25,7 @@ int main()
 {
     namespace P = AustrabytePosix;
     try {
+        ::signal(SIGPIPE, SIG_DFL);
         require(!P::OwningPeer(-1), "invalid descriptor authenticated");
         int internet = P::Socket(AF_INET, true);
         flags(internet, true, "Internet socket");
@@ -37,6 +38,13 @@ int main()
         address.sun_family = AF_UNIX;
         require(path.size() < sizeof(address.sun_path), "socket path too long");
         std::memcpy(address.sun_path, path.c_str(), path.size() + 1);
+#if defined(__APPLE__)
+        int unsafe = ::socket(AF_UNIX, SOCK_STREAM, 0);
+        require(unsafe >= 0, "unsafe-listener fixture creation failed");
+        require(P::Accept(unsafe) == -1 && errno == EINVAL,
+                "listener without SIGPIPE protection must be rejected");
+        ::close(unsafe);
+#endif
         int listener = P::Socket(AF_UNIX);
         flags(listener, false, "local listener");
         require(::bind(listener, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0 &&
@@ -59,6 +67,10 @@ int main()
                 "client could not authenticate server or send");
         char value = 0;
         require(::recv(accepted, &value, 1, 0) == 1 && value == 'x', "transport bytes changed");
+        // The child has exited and closed its endpoint. The accepted
+        // socket must retain SIGPIPE suppression inherited from its listener.
+        require(P::Send(accepted, "y", 1) == -1 && errno == EPIPE,
+                "accepted closed-peer send must fail without SIGPIPE");
         ::close(accepted);
         ::close(listener);
         require(::unlink(path.c_str()) == 0 && ::rmdir(directory) == 0, "test cleanup failed");
