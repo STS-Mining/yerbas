@@ -516,3 +516,27 @@ Keep the full Windows suite, dependency and compiler caches, consensus
 settings and all non-Windows pauses unchanged. The allocator header
 change can invalidate cached objects. Wallet/Qt integration, ZIP
 verification and source rebuild still need native CI verification.
+
+### Combined Windows build #89 — complete source distribution
+
+Build #89 (49101083324) passed actual native Windows compilation,
+all checkout tests, private wallet and Qt integration, native ZIP
+creation, extracted package runtime verification, notices, provenance
+and checksums. The extracted source archive also compiled and passed
+its native and runtime tests, but two Python checks failed: the
+development fund and genesis serialization sources were absent from
+the archive. All four tracked contrib/austrabyte files are now explicit
+Automake distribution inputs and mandatory byte-checked archive members.
+Regression tests reject each missing or stale contribution file before
+the independent compilation begins.
+
+The checkout compiler cache hit rate was 637/638 (99.84%); the archive
+rebuild reached only 35/638 (5.49%). Preserve the exact #89 extraction
+path across future Windows runs to give compatible cached objects a
+stable directory identity. The directory must be created exclusively,
+the archive must be freshly extracted, Git remains disabled for the
+source rebuild, and the full independent compilation and test gates
+remain required. No pre-existing source tree or test results are reused.
+The next native run must establish actual cache reuse and source test
+success. No dependency recipes, consensus settings, public-network
+restrictions, or other platform runner conditions change.

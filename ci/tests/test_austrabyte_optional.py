@@ -84,11 +84,15 @@ class OptionalEvidenceTests(unittest.TestCase):
         with tarfile.open(archive, "w:gz") as package:
             files = list(dict.fromkeys(list(VERIFY.DIST_FILES) + sorted(VERIFY.resource_sources(root))))
             for index, path in enumerate(files):
+                if mutation == "missing:" + path:
+                    continue
                 if mutation == "missing" and index == 0:
                     continue
                 if mutation == "missing_resource" and path.endswith("fixture.png"):
                     continue
                 content = (root / path).read_bytes()
+                if mutation == "stale:" + path:
+                    content = b"stale data"
                 if (mutation == "stale" and index == 0) or (mutation == "stale_resource" and path.endswith("fixture.ts")):
                     content = b"stale data"
                 prefix = "wrong" if mutation == "root" else "austrabyte-development-1.2.3"
@@ -124,6 +128,22 @@ class OptionalEvidenceTests(unittest.TestCase):
                     package.addfile(member, io.BytesIO(content))
             with self.assertRaises(KeyError):
                 VERIFY.verify_dist(archive, root)
+
+    def test_development_fund_and_genesis_inputs_required(self):
+        required = (
+            "contrib/austrabyte/development_fund.py",
+            "contrib/austrabyte/genesis-development.json",
+            "contrib/austrabyte/genesis_candidate.py",
+            "contrib/austrabyte/test_development_fund.py",
+        )
+        for path in required:
+            self.assertIn(path, VERIFY.DIST_FILES)
+            for mutation in ("missing:", "stale:"):
+                with self.subTest(path=path, mutation=mutation), tempfile.TemporaryDirectory() as name:
+                    root = pathlib.Path(name)
+                    archive = self.archive(root, mutation + path)
+                    with self.assertRaises((ValueError, KeyError)):
+                        VERIFY.verify_dist(archive, root)
 
     def test_distribution_invalid(self):
         for mutation in ("missing", "stale", "root", "duplicate", "identity", "missing_resource", "stale_resource"):

@@ -23,6 +23,10 @@ QT_CASES = {
                                  "timeoutAndOverlap", "rejectImplicitAndConfigurationPaths"},
 }
 DIST_FILES = (
+    "contrib/austrabyte/development_fund.py",
+    "contrib/austrabyte/genesis-development.json",
+    "contrib/austrabyte/genesis_candidate.py",
+    "contrib/austrabyte/test_development_fund.py",
     "README.md", "README.yerbas.md", "COPYING", "configure.ac",
     "src/config/austrabyte-config.h.in", "src/austrabyted.cpp", "src/austrabyte-cli.cpp",
     "src/austrabyte_posix.h", "ci/test_austrabyte_posix.cpp",

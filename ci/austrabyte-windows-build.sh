@@ -312,7 +312,11 @@ case "${1:-}" in
         archives=(austrabyte-development-*.tar.gz)
         [[ "${#archives[@]}" == 1 ]]
         run source-archive-layout python3 ci/verify_austrabyte_optional.py --archive "${archives[0]}"
-        unpacked=$(mktemp -d "$logs/source-build-XXXXXX")
+        # Stable extraction path matching the successful #89 compilation.
+        # Reuse compatible compiler objects, never a previous source tree.
+        # Exclusive mkdir rejects a pre-existing path before cleanup is set.
+        unpacked="$logs/source-build-oIqEj9"
+        mkdir -- "$unpacked"
         trap 'rm -rf -- "$unpacked"' EXIT
         tar -xzf "${archives[0]}" -C "$unpacked"
         children=("$unpacked"/austrabyte-development-*)
