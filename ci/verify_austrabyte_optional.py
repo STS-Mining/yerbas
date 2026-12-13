@@ -28,6 +28,7 @@ DIST_FILES = (
     "src/austrabyte_posix.h", "ci/test_austrabyte_posix.cpp",
     "src/austrabyte_windows.h", "ci/test_austrabyte_windows.cpp",
     "src/austrabyte_windows_private_file.h", "ci/test_austrabyte_windows_private_file.cpp",
+    "src/austrabyte_windows_secret_input.h", "ci/test_austrabyte_windows_secret_input.cpp",
     "src/austrabyte_private_file.h", "ci/test_austrabyte_private_file.cpp",
     "ci/tests/test_austrabyte_source_build.py", "ci/austrabyte-macos-build.sh",
     "src/austrabyte_local_control.h", "src/austrabyte_loopback_peer.h", "src/austrabyte_wallet_file.h",

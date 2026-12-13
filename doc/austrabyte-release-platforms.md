@@ -150,3 +150,38 @@ secrets are used or cached in these tests.
 API references: Microsoft Win32 FILE_RENAME_INFO, SetFileInformationByHandle,
 CreateFileW, GetSecurityInfo, GetFileInformationByHandle and
 FlushFileBuffers documentation.
+
+## Windows isolated console input gate
+
+Build #76 passed the Windows transport and file-publication tests, restored
+the compiler cache saved by #75, and recorded two hits and one miss
+(66.67%). The Windows-only CI configuration remains in effect.
+
+The next isolated gate introduces a non-inheritable native console-input
+guard and bounded, non-copyable, explicitly wiped secret buffers. It disables
+echo, line processing and processed input, reads Unicode key events, converts
+to UTF-8 without a lossy code-page conversion, and enforces the existing
+12-1024-byte, no-control-character password policy. It rejects invalid
+handles and redirected input, supports backspace, recognizes cancellation
+events, and uses a bounded wait. Normal completion, input errors, cancellation
+and timeout restore the original console mode; pending input is discarded
+before echo is restored. The caller must be the console's only input reader.
+
+The native test launches a disposable child with a separate real Windows
+console and queues synthetic input events. It tests normal and Unicode
+input, backspace, short and oversized values, cancellation, invalid UTF-16,
+control characters, timeout, wiped output, invalid/redirected handles and
+restoration on destruction. No real credentials appear on argv, in the
+environment, in files, on the console, or in cached objects.
+
+This is not production wallet passphrase support. The guard alone does not
+guarantee restoration on process termination, console-close or Ctrl+Break,
+or protect against other processes with console access. Process dump
+protection, locked-memory integration with SecureString, console-control
+event lifecycle handling, any approved noninteractive input path, and full
+private wallet integration must be verified separately before secrets are
+handled. POSIX input, consensus and the wallet format are unchanged.
+
+API references: Microsoft Win32 GetConsoleMode, SetConsoleMode,
+ReadConsoleInputW, WriteConsoleInputW, WideCharToMultiByte and
+SecureZeroMemory documentation.
