@@ -14,8 +14,8 @@ concurrency:
 
 jobs:
   ubuntu24:
-    # Revalidate Ubuntu 24.04 after the successful Windows build #90.
-    if: github.ref == 'refs/heads/new-coin'
+    # Build #91 passed; defer Ubuntu while validating Debian 13.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -89,10 +89,8 @@ jobs:
           retention-days: 14
 
   debian13-qt:
-    # Paused for the entire Windows compatibility phase, per Steve.
-    # Restore the new-coin branch condition only after complete Windows
-    # daemon, CLI, Qt, runtime and release-package validation.
-    if: ${{ false }}
+    # Revalidate Debian 13 Qt after successful Windows and Ubuntu gates.
+    if: github.ref == 'refs/heads/new-coin'
     name: Debian 13 Qt build and isolated tests
     runs-on: ubuntu-24.04
     container: debian:13@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
