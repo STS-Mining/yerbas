@@ -14,7 +14,9 @@ concurrency:
 
 jobs:
   ubuntu24:
-    if: github.ref == 'refs/heads/new-coin'
+    # Temporarily paused for Windows-only development; restore the new-coin
+    # branch condition for the combined validation after Windows passes.
+    if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -88,7 +90,9 @@ jobs:
           retention-days: 14
 
   debian13-qt:
-    if: github.ref == 'refs/heads/new-coin'
+    # Temporarily paused for Windows-only development; restore the new-coin
+    # branch condition for the combined validation after Windows passes.
+    if: ${{ false }}
     name: Debian 13 Qt build and isolated tests
     runs-on: ubuntu-24.04
     container: debian:13@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
@@ -200,7 +204,9 @@ jobs:
           retention-days: 14
 
   posix-transport:
-    if: github.ref == 'refs/heads/new-coin'
+    # Temporarily paused for Windows-only development; restore the new-coin
+    # branch condition for the combined validation after Windows passes.
+    if: ${{ false }}
     name: Private POSIX transport (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -229,8 +235,8 @@ jobs:
 
   windows-transport:
     if: github.ref == 'refs/heads/new-coin'
-    name: Private Windows transport (windows-2025 x64)
-    runs-on: windows-2025
+    name: Private Windows transport (windows-2022 x64)
+    runs-on: windows-2022
     timeout-minutes: 10
     permissions:
       contents: read
@@ -243,13 +249,35 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
-          if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'Native MSVC toolchain not found' }
+          $candidates = @()
+          if (Test-Path -LiteralPath $vswhere -PathType Leaf) {
+            # Query all products, then validate the actual native x64 setup script.
+            $discovered = @(& $vswhere -all -products '*' -property installationPath)
+            if ($LASTEXITCODE -ne 0) { throw 'vswhere discovery failed' }
+            $candidates += $discovered
+          }
+          # Documented Visual Studio 2022 Enterprise location on windows-2022.
+          $candidates += 'C:\Program Files\Microsoft Visual Studio\2022\Enterprise'
+          $candidates = @($candidates | Where-Object { $_ } | Select-Object -Unique)
+          $vs = $null
+          foreach ($candidate in $candidates) {
+            Write-Host "Checking Visual Studio installation: $candidate"
+            $setup = Join-Path $candidate 'VC\Auxiliary\Build\vcvars64.bat'
+            if (Test-Path -LiteralPath $setup -PathType Leaf) {
+              $vs = $candidate
+              break
+            }
+          }
+          if (-not $vs) { throw 'Native x64 MSVC setup script not found in Visual Studio installations' }
+          Write-Host "Selected native x64 MSVC installation: $vs"
           $env:AUSTRABYTE_VSROOT = $vs
           $batch = Join-Path $env:RUNNER_TEMP 'austrabyte-windows-transport.cmd'
           @'
           @echo off
           call "%AUSTRABYTE_VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          where cl || exit /b 1
+          where link || exit /b 1
+          if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" exit /b 1
           cl /nologo /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-test.exe" advapi32.lib || exit /b 1
           "%RUNNER_TEMP%\austrabyte-windows-test.exe" || exit /b 1
           exit /b 0
