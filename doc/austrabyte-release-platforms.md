@@ -339,3 +339,30 @@ and existing Linux/macOS/cross-compiler recipes retain their previous
 commands. All versions, source checksums, full Windows test/package
 gates, caches and paused platform runners are retained. Native success
 still requires the next CI run; no release or network activation occurs.
+
+### Combined Windows build #82 — pinned static GMP and partial cache
+
+Build #82 (49079781617) passed every standalone Windows gate with 100%
+MSVC compiler cache hits. Boost 1.92.0 and GMP 6.3.0 built and were
+cached locally, but the Chia BLS/RELIC configure output explicitly
+selected the MSYS2 UCRT64 system libgmp.a. Its objects referenced
+__imp___gmpn_* DLL imports and the static test/benchmark links failed.
+The actual daemon, CLI, Qt and package gates were not reached.
+
+The native-only BLS recipe now probes the pinned static GMP header and
+archive, sets native Windows prefix, include and library search paths
+and restricts CMake dependency searches to that prefix. Both historical
+GMP find modules can clear their cached paths, so setting the cached
+variables alone is not sufficient. Verify the final CMakeCache.txt
+paths before building and preserve all BLS tests and benchmarks. Other
+platform recipes, dependency versions, checksums and consensus behavior
+remain unchanged. Native Windows verification is required.
+
+When a dependency build fails later in the sequence, the Windows
+workflow can retain a partial cache of complete locally checksum-verified
+dependency archives and downloaded sources. The existing depends recipe
+still rechecks its expected archive identities and pinned source hashes.
+The partial key is separate from the complete dependency cache key;
+no configured work directory, test state or wallet data is saved.
+Remove older duplicate cache generations in GitHub Actions as necessary.
+All other platform runners remain paused.

@@ -11,6 +11,8 @@ ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
 $(package)_dependencies=gmp
 $(package)_cmake=cmake
 $(package)_generator=-G "MSYS Makefiles"
+chia_bls_native_prefix := $(shell cygpath -m "$(host_prefix)")
+chia_bls_native_staging = $(shell cygpath -m "$(chia_bls_staging_prefix_dir)")
 endif
 $(package)_patches=relic-symbol-namespace.patch
 
@@ -21,7 +23,20 @@ endef
 define $(package)_set_vars
   $(package)_config_opts=-DCMAKE_INSTALL_PREFIX=$($(package)_staging_dir)/$(host_prefix)
   $(package)_config_opts+= -DCMAKE_POLICY_VERSION_MINIMUM=3.5
-  $(package)_config_opts+= -DCMAKE_PREFIX_PATH=$($(package)_staging_dir)/$(host_prefix)
+  ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
+    # The historical Findgmp.cmake and RELIC gmp.cmake both unset cached
+    # GMP paths before searching. Pin the search directories themselves.
+    $(package)_config_opts+= -DCMAKE_INSTALL_PREFIX="$(chia_bls_native_staging)"
+    $(package)_config_opts+= -DCMAKE_PREFIX_PATH="$(chia_bls_native_prefix)"
+    $(package)_config_opts+= -DCMAKE_INCLUDE_PATH="$(chia_bls_native_prefix)/include"
+    $(package)_config_opts+= -DCMAKE_LIBRARY_PATH="$(chia_bls_native_prefix)/lib"
+    $(package)_config_opts+= -DGMP_INCLUDE_DIR:PATH="$(chia_bls_native_prefix)/include"
+    $(package)_config_opts+= -DGMP_LIBRARIES:FILEPATH="$(chia_bls_native_prefix)/lib/libgmp.a"
+    $(package)_config_opts+= -DCMAKE_FIND_ROOT_PATH="$(chia_bls_native_prefix)"
+    $(package)_config_opts+= -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY
+  else
+    $(package)_config_opts+= -DCMAKE_PREFIX_PATH=$($(package)_staging_dir)/$(host_prefix)
+  endif
   # Namespace RELIC symbols (including bn_init) away from OpenSSL.
   $(package)_config_opts+= -DLABEL=yerbas_bls
   $(package)_config_opts+= -DSTLIB=ON -DSHLIB=OFF -DSTBIN=ON
@@ -40,6 +55,26 @@ define $(package)_set_vars
   endif
 endef
 
+ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
+define $(package)_config_cmds
+  test -f "$(chia_bls_native_prefix)/include/gmp.h" && \
+  test -f "$(chia_bls_native_prefix)/lib/libgmp.a" && \
+  printf '%s\n' '#include <gmp.h>' '#if __GMP_LIBGMP_DLL' '#error GMP header must describe the pinned static library' '#endif' 'int main(void) { mpz_t x; mpz_init_set_ui(x, 42); int ok = mpz_cmp_ui(x, 42) == 0; mpz_clear(x); return !ok; }' | \
+    "$($(package)_cc)" -I"$(chia_bls_native_prefix)/include" -x c - -x none "$(chia_bls_native_prefix)/lib/libgmp.a" -o gmp-static-probe.exe && \
+  ./gmp-static-probe.exe && \
+  rm gmp-static-probe.exe && \
+  export CC="$($(package)_cc)" && \
+  export CXX="$($(package)_cxx)" && \
+  export CFLAGS="$(subst $(host_prefix),$(chia_bls_native_prefix),$($(package)_cflags) $($(package)_cppflags))" && \
+  export CXXFLAGS="$(subst $(host_prefix),$(chia_bls_native_prefix),$($(package)_cxxflags) $($(package)_cppflags))" && \
+  export LDFLAGS="$(subst $(host_prefix),$(chia_bls_native_prefix),$($(package)_ldflags))" && \
+  mkdir -p build && cd build && \
+  $($(package)_cmake) $($(package)_generator) ../ $($(package)_config_opts) && \
+  grep -Fx 'GMP_INCLUDE_DIR:PATH=$(chia_bls_native_prefix)/include' CMakeCache.txt && \
+  grep -Fx 'GMP_LIBRARIES:FILEPATH=$(chia_bls_native_prefix)/lib/libgmp.a' CMakeCache.txt && \
+  echo AUSTRABYTE_WINDOWS_PINNED_STATIC_GMP=1
+endef
+else
 define $(package)_config_cmds
   export CC="$($(package)_cc)" && \
   export CXX="$($(package)_cxx)" && \
@@ -49,6 +84,7 @@ define $(package)_config_cmds
   mkdir -p build && cd build && \
   $($(package)_cmake) $($(package)_generator) ../ $($(package)_config_opts)
 endef
+endif
 
 define $(package)_build_cmds
   cd build && \

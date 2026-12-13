@@ -437,6 +437,7 @@ jobs:
             depends/built
           key: austrabyte-win64-ucrt-depends-${{ steps.mingw-scope.outputs.scope }}-${{ hashFiles('depends/Makefile', 'depends/**/*.mk', 'depends/patches/**', 'depends/config.site.in') }}
           restore-keys: |
+            austrabyte-win64-ucrt-depends-${{ steps.mingw-scope.outputs.scope }}-${{ hashFiles('depends/Makefile', 'depends/**/*.mk', 'depends/patches/**', 'depends/config.site.in') }}-partial-
             austrabyte-win64-ucrt-depends-${{ steps.mingw-scope.outputs.scope }}-
       - name: Restore Windows MinGW compiler cache
         id: mingw-object-cache
@@ -458,6 +459,19 @@ jobs:
             depends/sources
             depends/built
           key: ${{ steps.mingw-dependency-cache.outputs.cache-primary-key }}
+      - name: Verify completed dependency archives after a dependency failure
+        id: mingw-partial-cache-check
+        if: failure() && steps.mingw-deps.outcome == 'failure' && steps.mingw-dependency-cache.outcome == 'success'
+        shell: msys2 {0}
+        run: bash ci/austrabyte-windows-build.sh cache-verify
+      - name: Preserve checksum-verified partial Windows dependency cache
+        if: failure() && steps.mingw-partial-cache-check.outcome == 'success'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: |
+            depends/sources
+            depends/built
+          key: ${{ steps.mingw-dependency-cache.outputs.cache-primary-key }}-partial-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Compile actual private daemon CLI Qt and full native tests
         id: mingw-build
         shell: msys2 {0}

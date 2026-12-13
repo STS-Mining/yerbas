@@ -153,6 +153,25 @@ case "${1:-}" in
             BUILD_ID_SALT="$fingerprint" HOST_ID_SALT="$fingerprint"
         test -f "$prefix/share/config.site"
         ;;
+    cache-verify)
+        # Failed dependency builds may leave complete package archives.
+        # Only save a partial dependency cache when every built archive
+        # has its own matching checksum and at least one is complete.
+        # Source archives are still checked against pinned recipe hashes
+        # by depends before extraction. Never cache work/ or executables.
+        [[ -d depends/built/$host ]]
+        count=0
+        while IFS= read -r -d '' archive; do
+            stamp="$archive.hash"
+            [[ -f "$stamp" && ! -L "$stamp" && ! -L "$archive" ]]
+            read -r digest filename extra < "$stamp"
+            [[ "$digest" =~ ^[[:xdigit:]]{64}$ && "$filename" == "$(basename "$archive")" && -z "$extra" ]]
+            (cd "$(dirname "$archive")" && sha256sum --check --strict "$(basename "$stamp")")
+            count=$((count + 1))
+        done < <(find "depends/built/$host" -type f -name '*.tar.gz' -print0)
+        (( count > 0 ))
+        printf 'AUSTRABYTE_WINDOWS_PARTIAL_DEPENDENCIES=%s\n' "$count" | tee "$logs/partial-dependency-cache.txt"
+        ;;
     build)
         run autogen bash ./autogen.sh
         configure_build
