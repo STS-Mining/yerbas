@@ -88,3 +88,33 @@ No macOS GUI release or portable package is claimed by this backend-only gate.
 
 Reference for working-directory-sensitive compiler caching:
 https://ccache.dev/manual/latest.html#_configuration_options (hash_dir).
+
+## Windows local transport gate (first isolated milestone)
+
+The full Intel macOS backend gate remains deferred after build #65 because
+required Intel dependency archives returned HTTP 404; the macOS POSIX tests
+remain required. Build #66 passed the four enabled jobs.
+
+The Windows x64 gate compiles a standalone named-pipe adapter using the
+native Windows MSVC toolchain, and runs it with disposable non-secret data.
+The pipe name is local-only and application-specific, the kernel object
+has an explicit current-user owner and one-user DACL, remote clients are
+rejected, handles are non-inheritable, and a second server instance fails.
+The client validates the pipe owner and DACL before writing a handshake.
+The server checks the client's token SID using identification-only
+impersonation, reverts immediately, and rejects failure and anonymous
+identities before acknowledging. Tests exercise a real same-user child
+process, invalid paths, a different expected SID, broad/default DACLs,
+duplicate instances, anonymous peers and closed-peer writes.
+
+This is an isolated native conformance gate, not Windows daemon, CLI, Qt
+or wallet support. The test-only synchronous I/O has a job timeout; bounded
+runtime I/O, integration with the actual private backend, true separate
+Windows-account denial tests, secure wallet publication, and passphrase
+handling must still be implemented and verified before exposing wallet data.
+No production call sites or consensus parameters change here. The Windows
+job must actually pass before recording even the transport as verified.
+
+API references: Microsoft Win32 Named Pipe Security and Access Rights,
+CreateNamedPipeW, GetSecurityInfo, ImpersonateNamedPipeClient,
+OpenThreadToken and RevertToSelf documentation.

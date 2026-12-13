@@ -227,6 +227,36 @@ jobs:
           c++ -std=c++11 -Wall -Wextra -Werror -I src ci/test_austrabyte_private_file.cpp -o "$RUNNER_TEMP/austrabyte-file-test"
           "$RUNNER_TEMP/austrabyte-file-test"
 
+  windows-transport:
+    if: github.ref == 'refs/heads/new-coin'
+    name: Private Windows transport (windows-2025 x64)
+    runs-on: windows-2025
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          persist-credentials: false
+      - name: Compile and exercise native owner-authenticated named pipes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath | Select-Object -First 1
+          if ($LASTEXITCODE -ne 0 -or -not $vs) { throw 'Native MSVC toolchain not found' }
+          $env:AUSTRABYTE_VSROOT = $vs
+          $batch = Join-Path $env:RUNNER_TEMP 'austrabyte-windows-transport.cmd'
+          @'
+          @echo off
+          call "%AUSTRABYTE_VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          cl /nologo /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-test.exe" advapi32.lib || exit /b 1
+          "%RUNNER_TEMP%\austrabyte-windows-test.exe" || exit /b 1
+          exit /b 0
+          '@ | Set-Content -LiteralPath $batch -Encoding ascii
+          & $batch
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   macos-private-backend:
     # Temporarily deferred with Steve's approval after build #65: MacPorts
     # Intel xz 5.8.5 binary archive required by ccache returned HTTP 404.
