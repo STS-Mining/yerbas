@@ -531,8 +531,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install native macOS build tools
-        # Missing Intel archives can require verified source dependency builds.
-        timeout-minutes: 90
+        # Allow bounded builds of missing Intel archives, including ccache.
+        timeout-minutes: 120
         run: |
           set -euo pipefail
           # Homebrew no longer supplies Intel bottles; use MacPorts binary archives.
@@ -546,16 +546,11 @@ jobs:
           sudo -n /usr/sbin/installer -pkg "$pkg" -target /
           /opt/local/bin/port version
           sudo -n /opt/local/bin/port -N -b install autoconf automake libtool pkgconfig coreutils gmake
-          # Intel xz archives were missing in runs 65 and 93. Keep the
-          # MacPorts Portfile checksum verification when building from source.
-          if ! sudo -n /opt/local/bin/port -N -b install xz; then
-            sudo -n /opt/local/bin/port -N -s install xz
-          fi
-          # Intel ccache archives can also be missing (run 95); preserve
-          # MacPorts source checksum verification rather than dropping caching.
-          if ! sudo -n /opt/local/bin/port -N -b install ccache; then
-            sudo -n /opt/local/bin/port -N -s install ccache
-          fi
+          # MacPorts defaults to buildfromsource=ifneeded: use available
+          # verified archives and build only missing ports from checked sources.
+          # Run 96 timed out because -s forced the entire ccache build dependency
+          # tree from source, including CMake. Keep the normal per-port fallback.
+          sudo -n /opt/local/bin/port -N install xz ccache
           # Reuse the runner CMake when present; otherwise install a MacPorts binary.
           if ! command -v cmake >/dev/null 2>&1; then
             sudo -n /opt/local/bin/port -N -b install cmake
