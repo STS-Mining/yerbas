@@ -28,10 +28,10 @@ inline int Configure(int fd, bool nonblocking)
 {
     if (fd < 0) return fd;
     const int flags = ::fcntl(fd, F_GETFD);
-    bool valid = flags >= 0 && ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) == 0;
+    bool valid = flags >= 0 && ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != -1;
     if (valid && nonblocking) {
         const int status = ::fcntl(fd, F_GETFL);
-        valid = status >= 0 && ::fcntl(fd, F_SETFL, status | O_NONBLOCK) == 0;
+        valid = status >= 0 && ::fcntl(fd, F_SETFL, status | O_NONBLOCK) != -1;
     }
 #if defined(__APPLE__)
     int enabled = 1;

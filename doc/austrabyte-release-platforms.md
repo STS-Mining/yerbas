@@ -41,3 +41,8 @@ transport test exercises real local IPC on both systems. This does not yet
 make the complete backend portable: wallet/file protection remains Linux-only.
 
 API references: Apple OSS Libc gen/FreeBSD/getpeereid.3 and XNU bsd/sys/socket.h.
+
+The first standalone Linux transport job passed. The first macOS job compiled
+but failed at runtime with EINVAL. Accept any successful nonnegative fcntl
+result (POSIX uses -1 for errors) and include descriptor-stage diagnostics in
+the test. A fresh macOS result is required; no macOS package is claimed.
