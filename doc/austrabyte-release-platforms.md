@@ -243,3 +243,34 @@ Windows-only CI and persistent compiler caching remain in effect.
 
 API references: Microsoft Win32 CreateFileW sharing modes,
 GetFileInformationByHandle, GetFileSizeEx and CreateProcessW documentation.
+
+## Windows checked development-root and identity gate
+
+Build #79 passed the native exclusive lock and previous Windows gates;
+the compiler cache recorded three hits and one miss (75 percent).
+
+The next isolated gate pins each existing absolute local directory
+component using non-delete-sharing handles, rejects ambiguous paths,
+reparse points and noncanonical paths, and requires an owner-only
+local NTFS leaf. The session holds the validated directory chain and
+exclusive root lock. It rechecks directory identity and accepts only
+the same exact private development marker used on POSIX. Explicit
+initialization refuses an existing marker or any unrelated content,
+and publishes a new flushed marker without overwrite. Missing,
+unrecognized and inaccessible markers remain distinct outcomes.
+
+The native fixtures verify explicit initialization, persistent identity,
+duplicate-session refusal, foreign marker preservation, nonempty-root
+refusal, hard/symbolic-linked markers, reparse-point ancestors and leaves,
+and broadly accessible roots. No actual daemon, wallet, public network,
+chain parameters or POSIX behavior changes in this gate.
+
+This remains a private conformance test, not integrated backend support.
+The marker is not proof of consensus or a security boundary against a
+hostile owning account/administrator. Rechecks and non-delete-sharing
+handles do not substitute for handle-relative namespace operations if
+an untrusted process can mutate the ancestors. Authenticated wallet
+replacement, directory-entry crash recovery, process/console lifecycle
+protection, bounded IPC, separate-account tests and actual daemon, CLI
+and Qt integration still require verification. The other platform
+runners remain paused until the full Windows package is verified.

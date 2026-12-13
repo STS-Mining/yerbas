@@ -5,11 +5,14 @@
 #include "austrabyte_windows.h"
 #include <cstddef>
 #include <cstring>
+#include <utility>
+#include <initializer_list>
 
 // Isolated Windows file primitives, not a production wallet implementation.
 // Callers must retain a validated, non-delete-sharing private directory
-// handle. Production ancestry and identity validation, authenticated record
-// replacement, crash recovery and process protection are separate gates.
+// handle. Checked development-root and identity primitives are also below.
+// Authenticated record replacement, crash recovery and process protection
+// remain separate gates.
 // Do not handle wallet secrets until those gates are implemented.
 namespace AustrabyteWindowsFile {
 namespace W = AustrabyteWindows;
@@ -218,5 +221,183 @@ inline bool PublishNew(HANDLE directory, HANDLE temporary, const std::wstring& d
     return ::SetFileInformationByHandle(temporary, FileRenameInfo,
         rename, static_cast<DWORD>(buffer.size())) != FALSE;
 }
+
+// Require ordinary absolute DOS paths, without aliases, relative segments,
+// alternate streams, UNC/device namespaces, or ambiguous trailing characters.
+// Internal opens use the explicit extended-length local path.
+inline bool ValidDirectoryComponent(const std::wstring& part)
+{
+    if (part.empty() || part.size() > 255 || part.back() == L'.' ||
+        part.back() == L' ' || part.find_first_of(L"<>:\"/\\|?*") != std::wstring::npos)
+        return false;
+    for (const auto c : part)
+        if (c < 32 || c == 127) return false;
+    const auto stem = part.substr(0, part.find(L'.'));
+    for (const wchar_t* reserved : {L"CON", L"PRN", L"AUX", L"NUL", L"CONIN$", L"CONOUT$"})
+        if (SamePath(stem, reserved)) return false;
+    if (stem.size() == 4 &&
+        (SamePath(stem.substr(0, 3), L"COM") || SamePath(stem.substr(0, 3), L"LPT"))) {
+        const auto digit = stem[3];
+        if ((digit >= L'1' && digit <= L'9') || digit == 0x00b9 ||
+            digit == 0x00b2 || digit == 0x00b3) return false;
+    }
+    return true;
+}
+
+inline bool DirectoryMatches(HANDLE directory, const std::wstring& path)
+{
+    BY_HANDLE_FILE_INFORMATION info{};
+    return directory && directory != INVALID_HANDLE_VALUE &&
+        W::NonInheritable(directory) && ::GetFileType(directory) == FILE_TYPE_DISK &&
+        ::GetFileInformationByHandle(directory, &info) &&
+        (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+        !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+        SamePath(FinalPath(directory), path);
+}
+
+// Pin each existing directory component with a non-delete-sharing handle.
+// Ancestors need not be private (e.g. C:\Users); the leaf must be owner-only
+// on local fixed NTFS. Recheck the path and attributes before each operation.
+// This is not a sandbox against a hostile owning account or administrator.
+class CheckedDirectory {
+    std::vector<W::Handle> handles_;
+    std::vector<std::wstring> paths_;
+public:
+    explicit CheckedDirectory(const std::wstring& name)
+    {
+        if (name.size() < 4 || name.size() > 32000 ||
+            !((name[0] >= L'A' && name[0] <= L'Z') ||
+              (name[0] >= L'a' && name[0] <= L'z')) ||
+            name[1] != L':' || name[2] != L'\\' ||
+            ::GetDriveTypeW(name.substr(0, 3).c_str()) != DRIVE_FIXED) return;
+        std::vector<std::wstring> names;
+        std::wstring prefix = L"\\\\?\\" + name.substr(0, 3);
+        names.push_back(prefix);
+        size_t offset = 3;
+        for (;;) {
+            const size_t end = name.find(L'\\', offset);
+            const auto part = name.substr(offset, end == std::wstring::npos ? end : end - offset);
+            if (!ValidDirectoryComponent(part)) return;
+            if (prefix.back() != L'\\') prefix += L'\\';
+            prefix += part;
+            names.push_back(prefix);
+            if (end == std::wstring::npos) break;
+            offset = end + 1;
+        }
+        std::vector<W::Handle> opened;
+        for (size_t i = 0; i < names.size(); ++i) {
+            const bool leaf = i + 1 == names.size();
+            const DWORD access = FILE_READ_ATTRIBUTES |
+                (leaf ? (FILE_LIST_DIRECTORY | FILE_TRAVERSE | READ_CONTROL) : 0);
+            W::Handle handle(::CreateFileW(names[i].c_str(), access,
+                FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+            if (!handle || !DirectoryMatches(handle.Get(), names[i])) return;
+            if (leaf && !SamePath(DirectoryPath(handle.Get()), names[i])) return;
+            opened.push_back(std::move(handle));
+        }
+        handles_.swap(opened);
+        paths_.swap(names);
+    }
+    CheckedDirectory(const CheckedDirectory&) = delete;
+    CheckedDirectory& operator=(const CheckedDirectory&) = delete;
+    bool Ready() const
+    {
+        if (handles_.empty() || handles_.size() != paths_.size()) return false;
+        for (size_t i = 0; i < handles_.size(); ++i)
+            if (!DirectoryMatches(handles_[i].Get(), paths_[i])) return false;
+        return SamePath(DirectoryPath(handles_.back().Get()), paths_.back());
+    }
+    HANDLE Get() const { return Ready() ? handles_.back().Get() : INVALID_HANDLE_VALUE; }
+};
+
+constexpr wchar_t IDENTITY_FILE[] = L"abyte-development.identity";
+constexpr char IDENTITY[] = "AustraByte isolated development v1\n";
+enum class IdentityState { Missing, Valid, Invalid };
+
+// Keep the identity test separate from the lock test. Missing is different
+// from inaccessible, malformed, linked, or overlong. No fallback to Yerbas.
+inline IdentityState ReadIdentity(HANDLE directory)
+{
+    const auto path = ChildPath(directory, IDENTITY_FILE);
+    if (path.empty()) return IdentityState::Invalid;
+    W::Handle file(::CreateFileW(path.c_str(), GENERIC_READ | READ_CONTROL,
+        FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+    if (!file)
+        return ::GetLastError() == ERROR_FILE_NOT_FOUND ? IdentityState::Missing : IdentityState::Invalid;
+    if (!SafeObject(file.Get(), false) || !SamePath(FinalPath(file.Get()), path))
+        return IdentityState::Invalid;
+    LARGE_INTEGER size{};
+    constexpr DWORD expected = static_cast<DWORD>(sizeof(IDENTITY) - 1);
+    if (!::GetFileSizeEx(file.Get(), &size) || size.QuadPart != expected)
+        return IdentityState::Invalid;
+    char bytes[sizeof(IDENTITY)]{};
+    DWORD count = 0;
+    if (!::ReadFile(file.Get(), bytes, static_cast<DWORD>(sizeof(bytes)), &count, nullptr) ||
+        count != expected || std::memcmp(bytes, IDENTITY, expected) != 0)
+        return IdentityState::Invalid;
+    return IdentityState::Valid;
+}
+
+struct FindGuard {
+    HANDLE value;
+    ~FindGuard() { if (value != INVALID_HANDLE_VALUE) ::FindClose(value); }
+};
+
+inline bool EmptyExceptLock(HANDLE directory)
+{
+    const auto path = DirectoryPath(directory);
+    if (path.empty()) return false;
+    WIN32_FIND_DATAW data{};
+    FindGuard search{::FindFirstFileW((path + L"\\*").c_str(), &data)};
+    if (search.value == INVALID_HANDLE_VALUE) return false;
+    bool foundLock = false;
+    do {
+        const std::wstring name(data.cFileName);
+        if (name == L"." || name == L"..") continue;
+        if (name != LOCK_FILE || foundLock ||
+            (data.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+            return false;
+        foundLock = true;
+    } while (::FindNextFileW(search.value, &data));
+    return foundLock && ::GetLastError() == ERROR_NO_MORE_FILES;
+}
+
+// The lock and checked ancestor handles live for the entire session.
+// Explicit initialization is allowed only for a new directory containing
+// its lock and nothing else. Interrupted initialization is not repaired or
+// adopted automatically. The identity is a development marker, not proof
+// of a chain or authorization to start public networking.
+class DevelopmentRoot {
+    CheckedDirectory directory_;
+    W::Handle lock_;
+public:
+    explicit DevelopmentRoot(const std::wstring& name)
+        : directory_(name), lock_(AcquireRootLock(directory_.Get())) {}
+    DevelopmentRoot(const DevelopmentRoot&) = delete;
+    DevelopmentRoot& operator=(const DevelopmentRoot&) = delete;
+    bool Ready() const { return static_cast<bool>(lock_) && directory_.Ready(); }
+    IdentityState Identity() const
+    {
+        return Ready() ? ReadIdentity(directory_.Get()) : IdentityState::Invalid;
+    }
+    bool Initialize()
+    {
+        if (!Ready() || Identity() != IdentityState::Missing ||
+            !EmptyExceptLock(directory_.Get())) return false;
+        bool published = false;
+        {
+            auto temporary = CreateTemporary(directory_.Get(), L"abyte-temp-identity");
+            if (!temporary) return false;
+            constexpr DWORD expected = static_cast<DWORD>(sizeof(IDENTITY) - 1);
+            DWORD count = 0;
+            if (::WriteFile(temporary.Get(), IDENTITY, expected, &count, nullptr) && count == expected &&
+                Ready() && PublishNew(directory_.Get(), temporary.Get(), IDENTITY_FILE))
+                published = true;
+            if (!published) Discard(temporary.Get());
+        }
+        return published && Identity() == IdentityState::Valid;
+    }
+};
 }
 #endif

@@ -171,6 +171,151 @@ void LockCases(HANDLE directory, const std::wstring& parent)
     std::cout << "AUSTRABYTE_WINDOWS_ROOT_LOCK=1\n";
 }
 
+// Fixture-only marker publication with the previously verified primitives.
+void PutMarker(HANDLE directory, const char* contents)
+{
+    auto file = F::CreateTemporary(directory, L"abyte-temp-marker-fixture");
+    Require(static_cast<bool>(file), "create marker fixture");
+    Write(file.Get(), contents);
+    Require(F::PublishNew(directory, file.Get(), F::IDENTITY_FILE), "publish marker fixture");
+}
+
+void IdentityCases(HANDLE directory, const std::wstring& parent, SECURITY_ATTRIBUTES& attributes)
+{
+    const auto path = parent + L"\\identity-root";
+    const auto ordinary = path.substr(4);
+    Require(::CreateDirectoryW(path.c_str(), &attributes) != FALSE, "create identity root");
+    {
+        F::CheckedDirectory relative(L"identity-root");
+        F::CheckedDirectory prefixed(path);
+        F::CheckedDirectory dot(parent.substr(4) + L"\\.\\identity-root");
+        F::CheckedDirectory trailing(ordinary + L"\\");
+        F::CheckedDirectory stream(ordinary + L":stream");
+        F::CheckedDirectory missing(ordinary + L"\\missing");
+        Require(!relative.Ready() && !prefixed.Ready() && !dot.Ready() &&
+            !trailing.Ready() && !stream.Ready() && !missing.Ready(), "ambiguous directory accepted");
+        F::DevelopmentRoot root(ordinary);
+        Require(root.Ready(), "open validated private development root");
+        Require(root.Identity() == F::IdentityState::Missing, "new root already identified");
+        F::DevelopmentRoot duplicate(ordinary);
+        Require(!duplicate.Ready(), "second development session accepted");
+        Require(root.Initialize() && root.Identity() == F::IdentityState::Valid,
+            "explicit identity initialization failed");
+        Require(!root.Initialize(), "existing development root reinitialized");
+    }
+    {
+        F::DevelopmentRoot root(ordinary);
+        Require(root.Ready() && root.Identity() == F::IdentityState::Valid, "identity not persistent");
+        Require(!root.Initialize(), "persistent marker overwritten");
+    }
+    const auto identity = path + L"\\" + F::IDENTITY_FILE;
+    Require(::DeleteFileW(identity.c_str()) != FALSE, "remove disposable valid marker");
+    {
+        auto leaf = OpenDirectory(path);
+        Require(static_cast<bool>(leaf), "open identity fixture directory");
+        auto file = F::CreateTemporary(leaf.Get(), L"abyte-temp-unrelated");
+        Require(static_cast<bool>(file), "create unrelated record fixture");
+        Write(file.Get(), "unrelated");
+        Require(F::PublishNew(leaf.Get(), file.Get(), L"abyte-unrelated.dat"), "publish unrelated fixture");
+    }
+    {
+        F::DevelopmentRoot root(ordinary);
+        Require(root.Ready() && root.Identity() == F::IdentityState::Missing && !root.Initialize(),
+            "nonempty unrelated directory initialized");
+    }
+    Require(::GetFileAttributesW(identity.c_str()) == INVALID_FILE_ATTRIBUTES &&
+        ::GetLastError() == ERROR_FILE_NOT_FOUND, "nonempty init created marker");
+    Require(::DeleteFileW((path + L"\\abyte-unrelated.dat").c_str()) != FALSE, "clean unrelated fixture");
+    {
+        auto leaf = OpenDirectory(path);
+        Require(static_cast<bool>(leaf), "open wrong identity fixture directory");
+        PutMarker(leaf.Get(), "Yerbas unrelated chain\n");
+    }
+    {
+        F::DevelopmentRoot root(ordinary);
+        Require(root.Ready() && root.Identity() == F::IdentityState::Invalid && !root.Initialize(),
+            "foreign marker adopted");
+    }
+    {
+        auto leaf = OpenDirectory(path);
+        auto marker = F::OpenPrivate(leaf.Get(), F::IDENTITY_FILE);
+        char bytes[32]{};
+        DWORD count = 0;
+        Require(static_cast<bool>(marker) && ::ReadFile(marker.Get(), bytes,
+            static_cast<DWORD>(sizeof(bytes)), &count, nullptr) != FALSE &&
+            count == 23 && std::memcmp(bytes, "Yerbas unrelated chain\n", 23) == 0,
+            "foreign marker modified");
+    }
+    Require(::DeleteFileW(identity.c_str()) != FALSE, "remove foreign marker");
+    {
+        auto leaf = OpenDirectory(path);
+        PutMarker(leaf.Get(), F::IDENTITY);
+    }
+    const auto alias = path + L"\\abyte-marker-alias";
+    Require(::CreateHardLinkW(alias.c_str(), identity.c_str(), nullptr) != FALSE,
+        "create hard-linked identity fixture");
+    {
+        F::DevelopmentRoot root(ordinary);
+        Require(root.Ready() && root.Identity() == F::IdentityState::Invalid && !root.Initialize(),
+            "hard-linked identity accepted");
+    }
+    Require(::DeleteFileW(identity.c_str()) != FALSE, "remove hard-linked marker");
+    BOOL linked = ::CreateSymbolicLinkW(identity.c_str(), alias.c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    if (!linked && ::GetLastError() == ERROR_INVALID_PARAMETER)
+        linked = ::CreateSymbolicLinkW(identity.c_str(), alias.c_str(), 0);
+    Require(linked != FALSE, "create symbolic-link identity fixture");
+    {
+        F::DevelopmentRoot root(ordinary);
+        Require(root.Ready() && root.Identity() == F::IdentityState::Invalid && !root.Initialize(),
+            "symbolic-link identity accepted");
+    }
+    Require(::DeleteFileW(identity.c_str()) != FALSE && ::DeleteFileW(alias.c_str()) != FALSE,
+        "clean identity link fixtures");
+
+    // Reject a reparse point in either the root or its ancestors.
+    const auto nested = path + L"\\nested";
+    Require(::CreateDirectoryW(nested.c_str(), &attributes) != FALSE, "create nested directory fixture");
+    const auto redirect = parent + L"\\identity-redirect";
+    linked = ::CreateSymbolicLinkW(redirect.c_str(), path.c_str(),
+        SYMBOLIC_LINK_FLAG_DIRECTORY | SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE);
+    if (!linked && ::GetLastError() == ERROR_INVALID_PARAMETER)
+        linked = ::CreateSymbolicLinkW(redirect.c_str(), path.c_str(), SYMBOLIC_LINK_FLAG_DIRECTORY);
+    Require(linked != FALSE, "create redirected directory fixture");
+    {
+        F::CheckedDirectory valid(nested.substr(4));
+        F::CheckedDirectory leafLink(redirect.substr(4));
+        F::CheckedDirectory ancestorLink(redirect.substr(4) + L"\\nested");
+        Require(valid.Ready() && !leafLink.Ready() && !ancestorLink.Ready(),
+            "directory reparse check failed");
+    }
+    Require(::RemoveDirectoryW(redirect.c_str()) != FALSE, "remove directory link fixture");
+    Require(::RemoveDirectoryW(nested.c_str()) != FALSE, "remove nested directory fixture");
+    Require(::DeleteFileW((path + L"\\" + F::LOCK_FILE).c_str()) != FALSE, "remove identity lock fixture");
+    Require(::RemoveDirectoryW(path.c_str()) != FALSE, "remove identity fixture root");
+
+    // A leaf created with an explicitly broad DACL cannot become a root.
+    const auto broad = parent + L"\\identity-broad";
+    const auto owner = W::ProcessSid();
+    LPWSTR ownerText = nullptr;
+    Require(!owner.empty() && ::ConvertSidToStringSidW(const_cast<unsigned char*>(owner.data()),
+        &ownerText) != FALSE, "resolve root ACL fixture owner");
+    W::LocalMemory ownerStorage(ownerText);
+    const auto sddl = std::wstring(L"O:") + ownerText + L"D:P(A;;FA;;;" + ownerText + L")(A;;FR;;;WD)";
+    PSECURITY_DESCRIPTOR raw = nullptr;
+    Require(::ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.c_str(), SDDL_REVISION_1,
+        &raw, nullptr) != FALSE, "create broad root security descriptor");
+    W::LocalMemory broadDescriptor(raw);
+    SECURITY_ATTRIBUTES broadAttributes{static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)), raw, FALSE};
+    Require(::CreateDirectoryW(broad.c_str(), &broadAttributes) != FALSE, "create broad root fixture");
+    {
+        F::CheckedDirectory rejected(broad.substr(4));
+        Require(!rejected.Ready(), "broad root accepted");
+    }
+    Require(::RemoveDirectoryW(broad.c_str()) != FALSE, "remove broad root fixture");
+    Require(F::SamePath(F::DirectoryPath(directory), parent), "parent directory changed");
+    std::cout << "AUSTRABYTE_WINDOWS_DEVELOPMENT_ROOT=1\n";
+}
+
 int wmain(int argc, wchar_t** argv)
 {
     if (argc == 3 && std::wstring(argv[1]) == L"--lock-available") return LockChild(argv[2], true);
@@ -193,6 +338,7 @@ int wmain(int argc, wchar_t** argv)
             const auto parent = F::DirectoryPath(directory.Get());
             Require(!parent.empty(), "private NTFS directory validation");
             LockCases(directory.Get(), parent);
+            IdentityCases(directory.Get(), parent, attributes);
             Require(!F::CreateTemporary(directory.Get(), L"abyte-temp-../escape"), "unsafe basename accepted");
             Require(!F::CreateTemporary(directory.Get(), L"abyte-temp-ads:stream"), "alternate stream accepted");
             Require(!F::OpenPrivate(directory.Get(), L"abyte-wallet.dat"), "missing file accepted");
