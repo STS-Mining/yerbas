@@ -551,7 +551,11 @@ jobs:
           if ! sudo -n /opt/local/bin/port -N -b install xz; then
             sudo -n /opt/local/bin/port -N -s install xz
           fi
-          sudo -n /opt/local/bin/port -N -b install ccache
+          # Intel ccache archives can also be missing (run 95); preserve
+          # MacPorts source checksum verification rather than dropping caching.
+          if ! sudo -n /opt/local/bin/port -N -b install ccache; then
+            sudo -n /opt/local/bin/port -N -s install ccache
+          fi
           # Reuse the runner CMake when present; otherwise install a MacPorts binary.
           if ! command -v cmake >/dev/null 2>&1; then
             sudo -n /opt/local/bin/port -N -b install cmake
