@@ -14,10 +14,8 @@ concurrency:
 
 jobs:
   ubuntu24:
-    # Paused for the entire Windows compatibility phase, per Steve.
-    # Restore the new-coin branch condition only after complete Windows
-    # daemon, CLI, Qt, runtime and release-package validation.
-    if: ${{ false }}
+    # Revalidate Ubuntu 24.04 after the successful Windows build #90.
+    if: github.ref == 'refs/heads/new-coin'
     runs-on: ubuntu-24.04
     timeout-minutes: 240
     env:
@@ -237,7 +235,8 @@ jobs:
           "$RUNNER_TEMP/austrabyte-file-test"
 
   windows-transport:
-    if: github.ref == 'refs/heads/new-coin'
+    # Build #90 passed; defer Windows while validating Ubuntu 24.04.
+    if: ${{ false }}
     name: Private Windows transport and full build (windows-2022 x64)
     runs-on: windows-2022
     timeout-minutes: 240
