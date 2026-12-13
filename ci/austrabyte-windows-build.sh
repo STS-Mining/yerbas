@@ -66,10 +66,29 @@ qt_tool() {
     fi
     printf '%s\n' "${candidates[0]}"
 }
+qt_tool_version() {
+    local path=$1 qt_version=$2 version status
+    if version=$("$path" -version 2>&1); then
+        version=$(printf '%s' "$version" | tr -d '\r') || return 1
+        printf 'Native Qt tool: %s -> %s\n' "$path" "$version"
+        case "$version" in
+            *" $qt_version"|*" $qt_version "*) return 0 ;;
+            *)
+                printf 'Qt tool version differs from Qt6Core %s: %s\n' "$qt_version" "$path" >&2
+                return 1
+                ;;
+        esac
+    else
+        status=$?
+        printf 'Qt tool failed to start: %s (exit %s)\n%s\n' "$path" "$status" "$version" >&2
+        return 1
+    fi
+}
+
 configure_qt_tools() {
     local base=mingw-w64-ucrt-x86_64-qt6-base
     local linguist=mingw-w64-ucrt-x86_64-qt6-tools
-    local qt_version path version
+    local qt_version path optional
     qt_version=$(pkg-config --modversion Qt6Core) || return 1
     [[ "$qt_version" =~ ^6\.[0-9]+\.[0-9]+$ ]] || {
         printf 'Unexpected Qt6Core version: %s\n' "$qt_version" >&2
@@ -79,23 +98,28 @@ configure_qt_tools() {
     UIC=$(qt_tool uic "$base") || return 1
     RCC=$(qt_tool rcc "$base") || return 1
     LRELEASE=$(qt_tool lrelease "$linguist") || return 1
-    LUPDATE=$(qt_tool lupdate "$linguist") || return 1
-    export MOC UIC RCC LRELEASE LUPDATE
-    for path in "$MOC" "$UIC" "$RCC" "$LRELEASE" "$LUPDATE"; do
-        version=$("$path" -version 2>&1) || {
-            printf 'Qt tool failed to start: %s\n%s\n' "$path" "$version" >&2
-            return 1
-        }
-        version=$(printf '%s' "$version" | tr -d '\r') || return 1
-        printf 'Native Qt tool: %s -> %s\n' "$path" "$version"
-        case "$version" in
-            *" $qt_version"|*" $qt_version "*) ;;
-            *)
-                printf 'Qt tool version differs from Qt6Core %s: %s\n' "$qt_version" "$path" >&2
-                return 1
-                ;;
-        esac
+    export MOC UIC RCC LRELEASE
+    for path in "$MOC" "$UIC" "$RCC" "$LRELEASE"; do
+        qt_tool_version "$path" "$qt_version" || return 1
     done
+
+    # lupdate regenerates .ts sources only for the explicit translate
+    # maintenance target. The existing Qt configure macro already treats
+    # it as optional. Never allow a failed optional probe to prevent the
+    # normal wallet build, or to reselect the same broken executable in
+    # AC_PATH_PROGS. lrelease remains mandatory for compiled translations.
+    LUPDATE=
+    if optional=$(qt_tool lupdate "$linguist") &&
+        qt_tool_version "$optional" "$qt_version"; then
+        LUPDATE=$optional
+        printf 'AUSTRABYTE_WINDOWS_QT_LUPDATE=1\n'
+    else
+        printf 'WARNING: optional lupdate unavailable; translation-source regeneration disabled for this build.\n' >&2
+        printf 'AUSTRABYTE_WINDOWS_QT_LUPDATE=0\n'
+    fi
+    export LUPDATE
+    ac_cv_path_LUPDATE=$LUPDATE
+    export ac_cv_path_LUPDATE
     echo AUSTRABYTE_WINDOWS_QT_TOOLS=1
 }
 configure_build() {

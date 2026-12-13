@@ -412,3 +412,29 @@ The dependency recipes, dependency cache identity, toolchain selection,
 existing native tests, full Windows build/package gates and disabled
 non-Windows runners remain unchanged. The next build must verify
 discovery, application compilation and runtime behavior.
+
+### Combined Windows build #85 — optional translation-update tool
+
+Build #85 (49091310517) restored the exact complete native dependency
+cache from #84, passed dependency verification and all standalone
+MSVC fixtures (100% compiler-cache hits), and found four required Qt
+6.12.1 executables: moc, uic, rcc and lrelease. The optional lupdate
+executable returned nonzero with no diagnostic output during its
+version probe. The previous preflight erroneously required it before
+starting configure. No full application compilation was reached.
+
+Match the existing BITCOIN_QT_CONFIGURE policy: all four required
+tools must start and match Qt6Core. Attempt lupdate discovery and
+version verification, logging its exit status if it fails. If it
+is unavailable, retain an explicit warning, leave LUPDATE empty and
+cache that optional result for AC_PATH_PROGS so configure cannot
+rediscover the unusable executable. lupdate is needed only for the
+explicit translation-source regeneration target; lrelease remains
+required and translation compilation is unchanged. This does not
+claim that lupdate itself has been repaired. Both normal and source
+archive builds use the corrected policy.
+
+No dependency recipes, cache identities, tests, consensus settings,
+networking, application sources, or other platform runner conditions
+are changed. Native Windows CI must still verify actual configure,
+application compilation, full tests and packaging.
