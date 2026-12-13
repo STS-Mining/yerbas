@@ -8,11 +8,12 @@
 
 // Isolated Windows file primitives, not a production wallet implementation.
 // Callers must retain a validated, non-delete-sharing private directory
-// handle. Production ancestry validation, root locking, replacement of
-// authenticated records, crash recovery and process protection are separate
-// gates. Do not handle wallet secrets until those gates are implemented.
+// handle. Production ancestry and identity validation, authenticated record
+// replacement, crash recovery and process protection are separate gates.
+// Do not handle wallet secrets until those gates are implemented.
 namespace AustrabyteWindowsFile {
 namespace W = AustrabyteWindows;
+constexpr wchar_t LOCK_FILE[] = L"abyte-development.lock";
 
 inline W::LocalMemory PrivateDescriptor()
 {
@@ -121,6 +122,33 @@ inline std::wstring ChildPath(HANDLE directory, const std::wstring& name)
     return parent + L"\\" + name;
 }
 
+// A persistent, empty, owner-only lock file. The exclusive, non-inheritable
+// open handle is the lock; the filename is never deleted by acquisition or
+// release. A prior process exiting leaves no held lock. No truncation,
+// stale-file deletion, alternate name, sharing fallback or waiting.
+inline W::Handle AcquireRootLock(HANDLE directory)
+{
+    const auto path = ChildPath(directory, LOCK_FILE);
+    auto descriptor = PrivateDescriptor();
+    if (path.empty() || !descriptor) return W::Handle();
+    SECURITY_ATTRIBUTES attributes{static_cast<DWORD>(sizeof(SECURITY_ATTRIBUTES)),
+        descriptor.get(), FALSE};
+    constexpr DWORD access = GENERIC_READ | GENERIC_WRITE | READ_CONTROL;
+    constexpr DWORD flags = FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT;
+    HANDLE raw = ::CreateFileW(path.c_str(), access, 0, &attributes, CREATE_NEW, flags, nullptr);
+    if (raw == INVALID_HANDLE_VALUE) {
+        const DWORD error = ::GetLastError();
+        if (error != ERROR_FILE_EXISTS && error != ERROR_ALREADY_EXISTS) return W::Handle();
+        raw = ::CreateFileW(path.c_str(), access, 0, nullptr, OPEN_EXISTING, flags, nullptr);
+    }
+    W::Handle lock(raw);
+    LARGE_INTEGER size{};
+    if (!lock || !SafeObject(lock.Get(), false) || !SamePath(FinalPath(lock.Get()), path) ||
+        !::GetFileSizeEx(lock.Get(), &size) || size.QuadPart != 0)
+        return W::Handle();
+    return lock;
+}
+
 inline bool Discard(HANDLE temporary)
 {
     FILE_DISPOSITION_INFO disposition{};
@@ -152,6 +180,7 @@ inline W::Handle CreateTemporary(HANDLE directory, const std::wstring& name)
 
 inline W::Handle OpenPrivate(HANDLE directory, const std::wstring& name)
 {
+    if (name == LOCK_FILE) return W::Handle();
     const auto path = ChildPath(directory, name);
     if (path.empty()) return W::Handle();
     W::Handle file(::CreateFileW(path.c_str(), GENERIC_READ | READ_CONTROL,
@@ -167,7 +196,8 @@ inline W::Handle OpenPrivate(HANDLE directory, const std::wstring& name)
 // rename does not itself prove directory-entry durability after power loss.
 inline bool PublishNew(HANDLE directory, HANDLE temporary, const std::wstring& destination)
 {
-    if (!ValidName(destination) || TempName(destination) || !SafeObject(temporary, false))
+    if (!ValidName(destination) || TempName(destination) || destination == LOCK_FILE ||
+        !SafeObject(temporary, false))
         return false;
     const auto parent = DirectoryPath(directory);
     if (parent.empty()) return false;

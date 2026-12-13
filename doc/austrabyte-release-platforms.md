@@ -214,3 +214,32 @@ data only; no private wallet data or secrets enter the CI cache.
 API references: Microsoft Win32 VirtualAlloc, VirtualLock, VirtualUnlock,
 SecureZeroMemory, QueryWorkingSetEx, WerRegisterExcludedMemoryBlock and
 WerUnregisterExcludedMemoryBlock documentation.
+
+## Windows exclusive development-directory lock gate
+
+Build #78 passed native transport, private file, hidden console and locked
+memory/WER-registration tests. It restored the previous cache and recorded
+three compiler hits and one miss (75 percent).
+
+The next Windows file fixture uses the same reserved lock filename as POSIX,
+abyte-development.lock. AcquireRootLock opens or creates a private, empty,
+single-link, non-reparse file in the checked directory, exclusively and
+without handle inheritance. A held handle is the lock; no lock file is
+truncated, deleted or replaced to take ownership. An existing unsafe,
+nonempty, broadly accessible or linked lock fails closed. The lock name
+is reserved from ordinary record reading and publication. Releasing the
+handle leaves a persistent file so subsequent processes can acquire the
+same file. The test uses a separate native child process to verify
+exclusion, successful acquisition after release, and reuse of file identity.
+The test alone removes its disposable fixture files at completion.
+
+This is not an integrated daemon or wallet lock. The caller must retain
+the validated private directory handle throughout use. Full canonical
+ancestry and development identity validation, coordinated wallet
+replacement and crash recovery, process-wide protections, console-control
+handling and actual backend call sites still require verification.
+No changes to POSIX lock behavior, consensus, networking or wallet format.
+Windows-only CI and persistent compiler caching remain in effect.
+
+API references: Microsoft Win32 CreateFileW sharing modes,
+GetFileInformationByHandle, GetFileSizeEx and CreateProcessW documentation.
