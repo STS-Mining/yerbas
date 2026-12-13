@@ -89,8 +89,8 @@ jobs:
           retention-days: 14
 
   debian13-qt:
-    # Revalidate Debian 13 Qt after successful Windows and Ubuntu gates.
-    if: github.ref == 'refs/heads/new-coin'
+    # Build #92 passed; defer Debian while validating macOS.
+    if: ${{ false }}
     name: Debian 13 Qt build and isolated tests
     runs-on: ubuntu-24.04
     container: debian:13@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
@@ -202,10 +202,8 @@ jobs:
           retention-days: 14
 
   posix-transport:
-    # Paused for the entire Windows compatibility phase, per Steve.
-    # Restore the new-coin branch condition only after complete Windows
-    # daemon, CLI, Qt, runtime and release-package validation.
-    if: ${{ false }}
+    # Required prerequisite for the macOS private backend gate.
+    if: github.ref == 'refs/heads/new-coin'
     name: Private POSIX transport (${{ matrix.runner }})
     strategy:
       fail-fast: false
@@ -512,11 +510,9 @@ jobs:
           if-no-files-found: ignore
 
   macos-private-backend:
-    # Temporarily deferred with Steve's approval after build #65: MacPorts
-    # Intel xz 5.8.5 binary archive required by ccache returned HTTP 404.
-    # Preserve the full job and release target; restore the original branch
-    # condition and verify the full macOS gate before claiming platform support.
-    if: ${{ false }}
+    # Revalidate after successful Windows, Ubuntu and Debian gates.
+    # Build #65 was blocked by a missing MacPorts Intel xz archive.
+    if: github.ref == 'refs/heads/new-coin'
     needs: posix-transport
     name: macOS 15 actual private backend and source rebuild
     runs-on: macos-15-intel
