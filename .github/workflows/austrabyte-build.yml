@@ -531,7 +531,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install native macOS build tools
-        timeout-minutes: 20
+        # Missing Intel archives can require verified source dependency builds.
+        timeout-minutes: 90
         run: |
           set -euo pipefail
           # Homebrew no longer supplies Intel bottles; use MacPorts binary archives.
