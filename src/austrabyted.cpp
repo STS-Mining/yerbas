@@ -438,7 +438,7 @@ UniValue OfflineWalletBalance(const fs::path& root, CEvoDB& db,
 {
     namespace F = AustrabyteWalletFile;
     namespace W = A::DevelopmentWallet;
-    if (::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+    if (AustrabytePrivateFile::DisableDumps() != 0)
         throw L::SystemError("disable development wallet process dumps");
     UniValue result;
     std::set<CScript> scripts;
@@ -480,7 +480,7 @@ ReadOnlyWallet LoadReadOnlyWallet(const fs::path& root)
 {
     namespace F = AustrabyteWalletFile;
     namespace W = A::DevelopmentWallet;
-    if (::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+    if (AustrabytePrivateFile::DisableDumps() != 0)
         throw L::SystemError("disable development wallet process dumps");
     ReadOnlyWallet wallet;
     {
@@ -556,7 +556,7 @@ UniValue OfflineWalletSign(const fs::path& root, CEvoDB& db,
     if (!W::DestinationScript(address, destination) ||
         !W::ParsePaymentAmount(request.substr(comma + 1), amount))
         throw std::runtime_error("Invalid development recipient or amount");
-    if (::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+    if (AustrabytePrivateFile::DisableDumps() != 0)
         throw L::SystemError("disable development wallet process dumps");
     const auto params = X::Parameters(fund);
     auto view = LoadOfflineWalletView(db, fund, params);

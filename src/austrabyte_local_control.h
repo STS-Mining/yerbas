@@ -2,7 +2,7 @@
 #ifndef AUSTRABYTE_LOCAL_CONTROL_H
 #define AUSTRABYTE_LOCAL_CONTROL_H
 
-// Linux-only private development control channel. No TCP listener,
+// Private POSIX development control channel. No TCP listener,
 // inherited configuration, wallet, network-selection or mining interface.
 #include "fs.h"
 #include "austrabyte_posix.h"

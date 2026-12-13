@@ -2,18 +2,16 @@
 #ifndef AUSTRABYTE_WALLET_FILE_H
 #define AUSTRABYTE_WALLET_FILE_H
 
-// Linux-only offline wallet commands. The caller holds RootLock and has
+// Private POSIX offline wallet commands. The caller holds RootLock and has
 // validated the explicit development datadir identity. Never run from
 // the peer transport or the daemon's local control socket.
 #include "austrabyte_local_control.h"
+#include "austrabyte_private_file.h"
 #include "wallet/austrabyte_development_wallet.h"
 
 #include <univalue.h>
 #include <csignal>
 #include <iostream>
-#include <linux/fs.h>
-#include <sys/prctl.h>
-#include <sys/syscall.h>
 #include <termios.h>
 
 namespace AustrabyteWalletFile {
@@ -144,7 +142,7 @@ inline W::Bytes ReadRecord(const fs::path& path)
 // Write complete encrypted bytes to a fresh same-directory temporary
 // file, fsync, atomically rename and fsync the directory. New wallets
 // and backups never overwrite existing paths (including symlinks).
-// Require Linux renameat2 support rather than using a racy fallback.
+// Require the native atomic no-overwrite operation; no racy fallback.
 inline void Publish(const fs::path& destination, const W::Bytes& record, bool replace)
 {
     if (record.empty() || record.size() > W::MAX_RECORD_SIZE)
@@ -155,7 +153,7 @@ inline void Publish(const fs::path& destination, const W::Bytes& record, bool re
     std::string pattern = (parent / ".abyte-wallet-XXXXXX").string();
     std::vector<char> name(pattern.begin(), pattern.end());
     name.push_back('\0');
-    L::FD fd(::mkostemp(name.data(), O_CLOEXEC));
+    L::FD fd(AustrabytePrivateFile::CreateTemporary(name.data()));
     if (fd.Get() < 0) throw L::SystemError("create encrypted wallet temporary file");
     const std::string temporary(name.data());
     try {
@@ -178,8 +176,7 @@ inline void Publish(const fs::path& destination, const W::Bytes& record, bool re
             if (::rename(temporary.c_str(), destination.c_str()) != 0)
                 throw L::SystemError("replace encrypted development wallet");
         } else {
-            if (::syscall(SYS_renameat2, AT_FDCWD, temporary.c_str(),
-                AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) != 0)
+            if (AustrabytePrivateFile::PublishNew(temporary.c_str(), destination.c_str()) != 0)
                 throw L::SystemError("publish new wallet or backup without overwrite");
         }
         if (::fsync(directory.Get()) != 0)
@@ -214,7 +211,7 @@ inline UniValue Run(const fs::path& root, const std::string& mode, const std::st
 {
     // Restrict process dumps before handling secrets. This is not a
     // substitute for an uncompromised OS, terminal or backup medium.
-    if (::prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0)
+    if (AustrabytePrivateFile::DisableDumps() != 0)
         throw L::SystemError("disable development wallet process dumps");
     const auto primary = root / WALLET_FILE;
     fs::path backup;

@@ -107,14 +107,14 @@ BENCHMARKS =
 
 if BUILD_BITCOIND
   bin_PROGRAMS += yerbasd
-if TARGET_LINUX
+if BUILD_AUSTRABYTE_POSIX
   noinst_PROGRAMS += austrabyted
 endif
 endif
 
 if BUILD_BITCOIN_UTILS
   bin_PROGRAMS += yerbas-cli yerbas-tx
-if TARGET_LINUX
+if BUILD_AUSTRABYTE_POSIX
   noinst_PROGRAMS += austrabyte-cli
 endif
 endif
@@ -710,8 +710,8 @@ yerbas_cli_LDADD = \
 yerbas_cli_LDADD += $(BACKTRACE_LIB) $(BOOST_LIBS) $(SSL_LIBS) $(CRYPTO_LIBS) $(EVENT_LIBS) $(BLS_LIBS)
 #
 
-# Private Linux development binaries; never installed with legacy binaries.
-if TARGET_LINUX
+# Private POSIX development binaries; never installed with legacy binaries.
+if BUILD_AUSTRABYTE_POSIX
 austrabyted_SOURCES = austrabyted.cpp austrabyte_local_control.h austrabyte_loopback_peer.h austrabyte_wallet_file.h
 austrabyted_CPPFLAGS = $(yerbasd_CPPFLAGS)
 austrabyted_CXXFLAGS = $(yerbasd_CXXFLAGS)
@@ -789,7 +789,7 @@ EXTRA_DIST += leveldb/LICENSE
 # The generated benchmark header must be rebuilt from its immutable raw fixture.
 EXTRA_DIST += bench/data/block813851.raw
 # Included by the SPH implementations; this helper is not a separate object.
-EXTRA_DIST += crypto/md_helper.c austrabyte_posix.h
+EXTRA_DIST += crypto/md_helper.c austrabyte_posix.h austrabyte_private_file.h
 
 
 # Generated configuration header and Autoheader template.

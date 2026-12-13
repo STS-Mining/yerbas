@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Rebuild the actual source archive with pinned external dependencies, without Git."""
 import argparse
+import contextlib
 import os
 import pathlib
 import shutil
 import subprocess
 import tarfile
-import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
@@ -14,6 +14,19 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 def execute(arguments, directory, environment):
     print("SOURCE BUILD:", " ".join(map(str, arguments)), flush=True)
     subprocess.run(list(map(str, arguments)), cwd=directory, env=environment, check=True)
+
+
+@contextlib.contextmanager
+def source_directory(parent, profile):
+    # Stable compiler working directories allow ccache to reuse verified
+    # objects across runs. Creation is exclusive: never reuse or remove an
+    # existing directory or symlink, and never cache the extracted build tree.
+    directory = parent / ("austrabyte-source-rebuild-" + profile)
+    directory.mkdir(mode=0o700)
+    try:
+        yield directory
+    finally:
+        shutil.rmtree(directory)
 
 
 def main():
@@ -35,8 +48,7 @@ def main():
         isolated = logs / ("source-test-" + suffix)
         isolated.mkdir(mode=0o700)
         env[variable] = str(isolated)
-    with tempfile.TemporaryDirectory(prefix="abyte-source-", dir="/tmp") as temp:
-        unpacked = pathlib.Path(temp)
+    with source_directory(pathlib.Path("/tmp").resolve(), "qt" if args.with_qt else "headless") as unpacked:
         with tarfile.open(archive, "r:gz") as package:
             members = package.getmembers()
             roots = {pathlib.PurePosixPath(item.name).parts[0] for item in members}
@@ -55,7 +67,11 @@ def main():
             options.append("--enable-ccache")
         options += ["--with-gui=qt6", "--with-qtdbus=no"] if args.with_qt else ["--with-gui=no"]
         execute(options, source, env)
+        if shutil.which("ccache"):
+            execute(["ccache", "--zero-stats"], source, env)
         execute(["make", "-j" + str(args.jobs)], source, env)
+        if shutil.which("ccache"):
+            execute(["ccache", "--show-stats"], source, env)
         report = logs / "source-native-all.xml"
         execute([source / "src/test/test_austrabyte", "--log_level=test_suite", "--report_format=XML",
                  "--report_level=detailed", "--report_sink=" + str(report)], source, env)

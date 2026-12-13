@@ -53,3 +53,38 @@ SOF_NOSIGPIPE from the listener. Verify that listener protection before
 accepting and keep the inherited flag without resetting it. The conformance
 test now rejects unprotected listeners and actually sends to a closed child
 with SIGPIPE at its default disposition. No signal protection is disabled.
+
+## Wallet-file port gate
+
+The next adapter uses Linux renameat2(RENAME_NOREPLACE) and Darwin
+renamex_np(RENAME_EXCL), preserving atomic rejection of existing files and
+symlinks. Secret-bearing processes retain Linux PR_SET_DUMPABLE=0; Darwin
+requires both a zero hard/soft core limit and PT_DENY_ATTACH. There is no
+silent fallback when a protection operation fails. The temporary descriptor
+must remain private and close-on-exec, and file/directory synchronization
+remain mandatory. Direct filesystem/protection tests run on Linux and macOS,
+while every existing native, wallet, runtime and Qt requirement stays enabled.
+The full macOS backend and release package still need separate verification.
+
+## Source-rebuild cache working directories
+
+Use exclusively created, mode-0700 build directories at stable profile-specific
+paths under canonical /tmp. This preserves compiler working-directory identity
+for ccache while still extracting, configuring, building and testing a fresh
+source tree every time. Existing directories or symlinks cause failure without
+alteration. Remove the owned tree on success or exception. No final binary or
+configured build tree is cached. Source compilation now logs its own cache
+statistics; warm performance requires a subsequent successful run.
+
+## Native macOS backend verification
+
+After both kernel-primitive tests pass, the new Intel macOS 15 job builds the
+actual private daemon/CLI with pinned native dependencies, wallet, benchmark
+and test support. It requires the complete native report, fund/genesis checks,
+every Linux-required private runtime marker, a real first-block smoke check,
+UniValue generator equality, branding/source-archive checks, and a second
+build/test from the actual source archive. Only disposable private nodes run.
+No macOS GUI release or portable package is claimed by this backend-only gate.
+
+Reference for working-directory-sensitive compiler caching:
+https://ccache.dev/manual/latest.html#_configuration_options (hash_dir).
