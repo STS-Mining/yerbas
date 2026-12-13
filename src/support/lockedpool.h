@@ -39,6 +39,9 @@ public:
      * is unknown. Return 0 if no memory can be locked at all.
      */
     virtual size_t GetLimit() = 0;
+#ifdef WIN32
+    virtual bool ProtectExisting(void*, size_t) { return false; }
+#endif
 };
 
 /* An arena manages a contiguous region of memory by dividing it into
@@ -167,6 +170,10 @@ public:
 
     /** Get pool usage statistics */
     Stats stats() const;
+#ifdef WIN32
+protected:
+    bool ProtectExistingWindowsArenas();
+#endif
 private:
     LockedPool(const LockedPool& other) = delete; // non construction-copyable
     LockedPool& operator=(const LockedPool&) = delete; // non copyable
@@ -179,6 +186,9 @@ private:
     public:
         LockedPageArena(LockedPageAllocator *alloc_in, void *base_in, size_t size, size_t align);
         ~LockedPageArena();
+#ifdef WIN32
+        bool ProtectExisting() { return allocator->ProtectExisting(base, size); }
+#endif
     private:
         void *base;
         size_t size;
@@ -210,7 +220,7 @@ class LockedPoolManager : public LockedPool
 {
 public:
 #ifdef WIN32
-    // Call before any secure allocation in the private development process.
+    // Call before accepting wallet input; preexisting arenas are verified.
     static bool RequirePrivateWindowsMemory();
 #endif
     /** Return the current instance, or create it once */

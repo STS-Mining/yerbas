@@ -192,6 +192,11 @@ tests() {
     check private-qt-tests env QT_QPA_PLATFORM=windows "$root/src/qt/test/test_austrabyte-local-qt.exe" \
         -o -,txt -o test-results/qt-AustraByteLocalClientTests.log,txt \
         -o test-results/qt-AustraByteLocalClientTests.xml,junitxml
+    if [[ -f test-results/qt-AustraByteLocalClientTests.log ]]; then
+        cat test-results/qt-AustraByteLocalClientTests.log
+    else
+        echo "Private Qt text report was not generated" >&2
+    fi
     cd "$root"
     check qt-reports python3 ci/verify_austrabyte_optional.py --qt-reports "$logs/test-results"
     marker qt-reports AUSTRABYTE_QT_REPORTS=1

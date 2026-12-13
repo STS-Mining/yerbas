@@ -33,9 +33,29 @@ descriptor_from_string = bind(A, "ConvertStringSecurityDescriptorToSecurityDescr
 set_security = bind(A, "SetFileSecurityW", T.BOOL, T.LPCWSTR, T.DWORD, T.LPVOID)
 get_security = bind(A, "GetFileSecurityW", T.BOOL, T.LPCWSTR, T.DWORD, T.LPVOID,
                     T.DWORD, C.POINTER(T.DWORD))
-security_to_string = bind(A, "ConvertSecurityDescriptorToStringSecurityDescriptorW",
-                          T.BOOL, T.LPVOID, T.DWORD, T.DWORD, C.POINTER(T.LPWSTR),
-                          C.POINTER(T.DWORD))
+sid_from_string = bind(A, "ConvertStringSidToSidW", T.BOOL, T.LPCWSTR, C.POINTER(T.LPVOID))
+equal_sid = bind(A, "EqualSid", T.BOOL, T.LPVOID, T.LPVOID)
+valid_sid = bind(A, "IsValidSid", T.BOOL, T.LPVOID)
+valid_acl = bind(A, "IsValidAcl", T.BOOL, T.LPVOID)
+get_owner = bind(A, "GetSecurityDescriptorOwner", T.BOOL, T.LPVOID,
+                 C.POINTER(T.LPVOID), C.POINTER(T.BOOL))
+get_dacl = bind(A, "GetSecurityDescriptorDacl", T.BOOL, T.LPVOID,
+                C.POINTER(T.BOOL), C.POINTER(T.LPVOID), C.POINTER(T.BOOL))
+get_control = bind(A, "GetSecurityDescriptorControl", T.BOOL, T.LPVOID,
+                   C.POINTER(T.WORD), C.POINTER(T.DWORD))
+get_acl_information = bind(A, "GetAclInformation", T.BOOL, T.LPVOID,
+                           T.LPVOID, T.DWORD, C.c_int)
+get_ace = bind(A, "GetAce", T.BOOL, T.LPVOID, T.DWORD, C.POINTER(T.LPVOID))
+
+class AclSizeInformation(C.Structure):
+    _fields_ = [("ace_count", T.DWORD), ("bytes_in_use", T.DWORD),
+                ("bytes_free", T.DWORD)]
+
+class AccessAllowedAce(C.Structure):
+    _fields_ = [("ace_type", C.c_ubyte), ("ace_flags", C.c_ubyte),
+                ("ace_size", T.WORD), ("mask", T.DWORD),
+                ("sid_start", T.DWORD)]
+
 wait_pipe = bind(K, "WaitNamedPipeW", T.BOOL, T.LPCWSTR, T.DWORD)
 peek = bind(K, "PeekNamedPipe", T.BOOL, T.HANDLE, T.LPVOID, T.DWORD,
             C.POINTER(T.DWORD), C.POINTER(T.DWORD), C.POINTER(T.DWORD))
@@ -93,20 +113,39 @@ def make_directory(path):
         local_free(descriptor)
 
 def assert_private(path):
+    # Compare binary SIDs, never SDDL display aliases such as LA.
     size = T.DWORD()
     get_security(str(path), OWNER_DACL, None, 0, C.byref(size))
     assert size.value > 0 and C.get_last_error() == 122
     data = C.create_string_buffer(size.value)
     checked(get_security(str(path), OWNER_DACL, data, size.value, C.byref(size)))
-    text = T.LPWSTR()
-    checked(security_to_string(data, 1, OWNER_DACL, C.byref(text), None))
+    expected = T.LPVOID()
+    checked(sid_from_string(sid(), C.byref(expected)))
     try:
-        sddl = text.value
-        owner = sid()
-        assert sddl.startswith(f"O:{owner}D:P"), sddl
-        assert sddl.count("(") == 1 and f"(A;;FA;;;{owner})" in sddl, sddl
+        owner, acl = T.LPVOID(), T.LPVOID()
+        defaulted, present = T.BOOL(), T.BOOL()
+        checked(get_owner(data, C.byref(owner), C.byref(defaulted)))
+        assert owner.value and valid_sid(owner) and equal_sid(owner, expected), "Unexpected owner SID"
+        checked(get_dacl(data, C.byref(present), C.byref(acl), C.byref(defaulted)))
+        assert present.value and acl.value and valid_acl(acl), "Missing or invalid DACL"
+        control, revision = T.WORD(), T.DWORD()
+        checked(get_control(data, C.byref(control), C.byref(revision)))
+        assert control.value & 0x1000, "DACL inheritance not protected"
+        info = AclSizeInformation()
+        checked(get_acl_information(acl, C.byref(info), C.sizeof(info), 2))
+        assert info.ace_count == 1, "Expected exactly one owner ACE"
+        raw = T.LPVOID()
+        checked(get_ace(acl, 0, C.byref(raw)))
+        assert raw.value
+        ace = C.cast(raw, C.POINTER(AccessAllowedAce)).contents
+        assert ace.ace_size >= C.sizeof(AccessAllowedAce)
+        assert ace.ace_type == 0 and ace.ace_flags == 0, "Unexpected ACE type or flags"
+        assert ace.mask == 0x001F01FF, "Expected FILE_ALL_ACCESS for owner only"
+        ace_sid = T.LPVOID(raw.value + AccessAllowedAce.sid_start.offset)
+        assert valid_sid(ace_sid) and equal_sid(ace_sid, expected), "Unexpected ACE SID"
     finally:
-        local_free(C.cast(text, T.HLOCAL))
+        local_free(expected)
+
 
 def pipe_name(root):
     handle = create(str(root), 0x80, 3, None, 3, 0x02000000 | 0x00200000, None)

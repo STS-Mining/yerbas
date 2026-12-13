@@ -9,7 +9,7 @@ import unittest
 CI = pathlib.Path(__file__).resolve().parents[1]
 if os.name == "nt":
     sys.path.insert(0, str(CI))
-    from austrabyte_windows_fixtures import assert_private
+    from austrabyte_windows_fixtures import assert_private, private_acl
 
 SPEC = importlib.util.spec_from_file_location("source_build", CI / "verify_austrabyte_source_build.py")
 VERIFY = importlib.util.module_from_spec(SPEC)
@@ -21,6 +21,13 @@ class SourceDirectoryTests(unittest.TestCase):
             parent = pathlib.Path(name)
             with VERIFY.source_directory(parent, "qt") as first:
                 if os.name == "nt":
+                    assert_private(first)
+                    private_acl(first, broad=True)
+                    try:
+                        with self.assertRaises(AssertionError):
+                            assert_private(first)
+                    finally:
+                        private_acl(first)
                     assert_private(first)
                 else:
                     self.assertEqual(first.stat().st_mode & 0o777, 0o700)

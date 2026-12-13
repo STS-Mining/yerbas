@@ -483,3 +483,36 @@ All previous tests, dependency recipes, cache identities, full native
 runtime and packaging gates remain enabled. Windows-only CI continues;
 this is a test candidate, not a release. Native wallet, Qt, ZIP
 verification and independent source rebuild still need to pass.
+
+### Combined Windows build #87 — protect existing secure arenas and verify binary ACLs
+
+Build #87 (49095211594) compiled all native programs in about four
+minutes, with 635/638 cacheable compiler calls hitting (99.53%).
+The complete dependency cache, full native suite, all fourteen
+dedicated suites, first-block smoke, standard Qt tests, private
+branding audit and source archive passed. Wallet startup failed closed
+because static initialization had already allocated secure arenas.
+The Windows source-directory self-test rejected the valid local
+administrator SID when Windows rendered it as the SDDL alias LA.
+
+Before reading wallet input, protect all existing arenas under the
+pool mutex using successful VirtualLock and WER exclusion registration.
+Preserve live allocations. Track successful registrations for cleanup,
+including partial promotion, and update locked-byte accounting only
+when all existing regions have been protected. Working set headroom
+includes existing arena sizes. Require the original WER policy
+readback and actual protected allocation probe; new arenas also
+require both protections. Failure still prevents wallet startup.
+This does not establish security of arbitrary pre-startup allocations
+or immunity from full process dumps.
+
+The Python ACL fixture now checks actual binary owner and ACE SIDs,
+a protected valid DACL, exactly one non-inherited allow ACE, and the
+exact FILE_ALL_ACCESS mask. Explicitly reject an added broad ACE and
+restore the disposable directory afterward. Echo the private Qt test
+log so native GUI launcher output cannot obscure diagnostic failures.
+
+Keep the full Windows suite, dependency and compiler caches, consensus
+settings and all non-Windows pauses unchanged. The allocator header
+change can invalidate cached objects. Wallet/Qt integration, ZIP
+verification and source rebuild still need native CI verification.
