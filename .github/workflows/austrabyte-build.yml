@@ -240,14 +240,20 @@ jobs:
     if: github.ref == 'refs/heads/new-coin'
     name: Private Windows transport (windows-2022 x64)
     runs-on: windows-2022
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
+    env:
+      SCCACHE_DIR: ${{ runner.temp }}/austrabyte-windows-sccache
+      SCCACHE_CACHE_SIZE: '1G'
+      # Hash preprocessed inputs; do not reuse unchecked header inputs.
+      SCCACHE_DIRECT: 'false'
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
           persist-credentials: false
-      - name: Compile and exercise native owner-authenticated named pipes
+      - name: Discover native x64 compiler and identify Windows cache scope
+        id: windows-cache-scope
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -274,6 +280,68 @@ jobs:
           if (-not $vs) { throw 'Native x64 MSVC setup script not found in Visual Studio installations' }
           Write-Host "Selected native x64 MSVC installation: $vs"
           $env:AUSTRABYTE_VSROOT = $vs
+          "AUSTRABYTE_VSROOT=$vs" >> $env:GITHUB_ENV
+          $probe = Join-Path $env:RUNNER_TEMP 'austrabyte-msvc-probe.cmd'
+          @'
+          @echo off
+          call "%AUSTRABYTE_VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" exit /b 1
+          where cl.exe > "%RUNNER_TEMP%\austrabyte-msvc-path.txt" || exit /b 1
+          where link.exe || exit /b 1
+          (
+            echo %VCToolsVersion%
+            echo %WindowsSDKVersion%
+            echo %VCToolsInstallDir%
+            echo %WindowsSdkDir%
+            echo %VSCMD_ARG_TGT_ARCH%
+          ) > "%RUNNER_TEMP%\austrabyte-msvc-identity.txt"
+          exit /b 0
+          '@ | Set-Content -LiteralPath $probe -Encoding ascii
+          & $probe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $compiler = Get-Content -LiteralPath (Join-Path $env:RUNNER_TEMP 'austrabyte-msvc-path.txt') | Select-Object -First 1
+          if (-not $compiler -or -not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Compiler probe did not locate cl.exe' }
+          $identity = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP 'austrabyte-msvc-identity.txt')
+          $compilerHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $compiler).Hash
+          $scopeText = @('windows-2022-x64-msvc-sccache-0.21.0-v1', $env:ImageVersion, $env:GITHUB_WORKSPACE, $compiler, $compilerHash, $identity) -join "|"
+          $scope = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($scopeText))).ToLowerInvariant()
+          Write-Host "Windows cache scope: $scope"
+          Write-Host $identity
+          "scope=$scope" >> $env:GITHUB_OUTPUT
+          "AUSTRABYTE_CL=$compiler" >> $env:GITHUB_ENV
+      - name: Install checksum-pinned sccache for native Windows MSVC
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archive = Join-Path $env:RUNNER_TEMP 'austrabyte-sccache-0.21.0.zip'
+          $directory = Join-Path $env:RUNNER_TEMP 'austrabyte-sccache-tool-0.21.0'
+          $url = 'https://github.com/mozilla/sccache/releases/download/v0.21.0/sccache-v0.21.0-x86_64-pc-windows-msvc.zip'
+          $expected = '1a2b19e68170ce500784a9d252c2a63eeca37fe5649bccb6a6bc681072241a34'
+          & curl.exe --fail --location --silent --show-error --retry 2 --connect-timeout 20 --max-time 120 $url -o $archive
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash.ToLowerInvariant() -ne $expected) {
+            throw 'sccache release archive checksum mismatch'
+          }
+          Expand-Archive -LiteralPath $archive -DestinationPath $directory
+          $executables = @(Get-ChildItem -LiteralPath $directory -Recurse -File -Filter 'sccache.exe')
+          if ($executables.Count -ne 1) { throw 'Expected exactly one sccache executable' }
+          $sccache = $executables[0].FullName
+          $version = & $sccache --version
+          if ($LASTEXITCODE -ne 0 -or $version -notmatch '^sccache 0\.21\.0(\s|$)') { throw "Unexpected sccache version: $version" }
+          Write-Host $version
+          "AUSTRABYTE_SCCACHE=$sccache" >> $env:GITHUB_ENV
+      - name: Restore native Windows compiler cache
+        id: windows-compiler-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: austrabyte-sccache-windows-${{ steps.windows-cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            austrabyte-sccache-windows-${{ steps.windows-cache-scope.outputs.scope }}-
+      - name: Compile and exercise native owner-authenticated named pipes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
           $batch = Join-Path $env:RUNNER_TEMP 'austrabyte-windows-transport.cmd'
           @'
           @echo off
@@ -281,12 +349,46 @@ jobs:
           where cl || exit /b 1
           where link || exit /b 1
           if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" exit /b 1
-          cl /nologo /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-test.exe" advapi32.lib || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" --start-server || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" --zero-stats || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" --show-stats --stats-format json > "%RUNNER_TEMP%\austrabyte-windows-cache-first.json" || exit /b 1
+          rem Require an actual compiler cache hit after removing the object.
+          del /Q "%RUNNER_TEMP%\austrabyte-windows-test.obj"
+          if exist "%RUNNER_TEMP%\austrabyte-windows-test.obj" exit /b 1
+          "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" --show-stats --stats-format json > "%RUNNER_TEMP%\austrabyte-windows-cache-second.json" || exit /b 1
+          rem Link and execute freshly on every run; never cache test binaries.
+          "%AUSTRABYTE_CL%" /nologo "%RUNNER_TEMP%\austrabyte-windows-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-test.exe" /link advapi32.lib || exit /b 1
           "%RUNNER_TEMP%\austrabyte-windows-test.exe" || exit /b 1
           exit /b 0
           '@ | Set-Content -LiteralPath $batch -Encoding ascii
-          & $batch
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          function Get-CacheHits([string]$name) {
+            $data = Get-Content -Raw -LiteralPath (Join-Path $env:RUNNER_TEMP $name) | ConvertFrom-Json -AsHashtable
+            $counts = $data.stats.cache_hits.counts
+            if ($null -eq $counts) { throw 'sccache JSON hit counters missing' }
+            return [long](($counts.Values | Measure-Object -Sum).Sum)
+          }
+          try {
+            & $batch
+            if ($LASTEXITCODE -ne 0) { throw "Native Windows cached build or test failed: $LASTEXITCODE" }
+            $first = Get-CacheHits 'austrabyte-windows-cache-first.json'
+            $second = Get-CacheHits 'austrabyte-windows-cache-second.json'
+            & $env:AUSTRABYTE_SCCACHE --show-stats
+            if ($LASTEXITCODE -ne 0) { throw 'sccache statistics unavailable' }
+            Write-Host "WINDOWS_SCCACHE_FIRST_COMPILE_HITS=$first"
+            Write-Host "WINDOWS_SCCACHE_SECOND_COMPILE_HITS=$second"
+            if ($second -le $first) { throw 'Second compile did not produce a cache hit' }
+            Write-Host 'AUSTRABYTE_WINDOWS_SCCACHE=1'
+          } finally {
+            & $env:AUSTRABYTE_SCCACHE --stop-server
+            if ($LASTEXITCODE -ne 0) { throw 'sccache server shutdown failed' }
+          }
+      - name: Save native Windows compiler cache after passing tests
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ env.SCCACHE_DIR }}
+          key: ${{ steps.windows-compiler-cache.outputs.cache-primary-key }}
 
   macos-private-backend:
     # Temporarily deferred with Steve's approval after build #65: MacPorts
