@@ -228,7 +228,11 @@ jobs:
           "$RUNNER_TEMP/austrabyte-file-test"
 
   macos-private-backend:
-    if: github.ref == 'refs/heads/new-coin'
+    # Temporarily deferred with Steve's approval after build #65: MacPorts
+    # Intel xz 5.8.5 binary archive required by ccache returned HTTP 404.
+    # Preserve the full job and release target; restore the original branch
+    # condition and verify the full macOS gate before claiming platform support.
+    if: ${{ false }}
     needs: posix-transport
     name: macOS 15 actual private backend and source rebuild
     runs-on: macos-15-intel
