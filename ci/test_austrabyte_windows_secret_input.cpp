@@ -1,17 +1,61 @@
 // Distributed under the MIT software license, see COPYING.
 #include "austrabyte_windows_secret_input.h"
 #include <cstring>
+#include <psapi.h>
+#include <type_traits>
 #include <iostream>
 #include <stdexcept>
 
 namespace S = AustrabyteWindowsSecret;
 namespace W = AustrabyteWindows;
+namespace M = AustrabyteWindowsMemory;
 static_assert(sizeof(void*) == 8, "Native Windows x64 console gate required");
 
 void Require(bool ok, const char* message)
 {
     if (!ok) throw std::runtime_error(std::string(message) + " (Win32 error " +
         std::to_string(::GetLastError()) + ")");
+}
+
+void RequireLocked(const void* address)
+{
+    Require(address != nullptr, "protected region unavailable");
+    MEMORY_BASIC_INFORMATION memory{};
+    Require(::VirtualQuery(address, &memory, sizeof(memory)) == sizeof(memory) &&
+        memory.State == MEM_COMMIT && memory.Protect == PAGE_READWRITE,
+        "protected region is not committed read/write memory");
+    PSAPI_WORKING_SET_EX_INFORMATION working{};
+    working.VirtualAddress = const_cast<void*>(address);
+    Require(::QueryWorkingSetEx(::GetCurrentProcess(), &working, static_cast<DWORD>(sizeof(working))) != FALSE &&
+        working.VirtualAttributes.Valid && working.VirtualAttributes.Locked,
+        "protected memory is not locked in working set");
+}
+
+void MemoryCases()
+{
+    static_assert(!std::is_copy_constructible<M::LockedRegion>::value &&
+        !std::is_move_constructible<M::LockedRegion>::value, "protected region must not be copied or moved");
+    M::LockedRegion empty(0), oversized(M::MAX_REGION + 1);
+    Require(!empty.Ready() && !oversized.Ready(), "invalid protected allocation size accepted");
+    M::LockedRegion region(4097);
+    Require(region.Ready() && region.Capacity() >= 4097 && region.Capacity() <= M::MAX_REGION,
+        "bounded protected allocation failed");
+    auto* bytes = static_cast<unsigned char*>(region.Data());
+    SYSTEM_INFO system{};
+    ::GetSystemInfo(&system);
+    for (size_t offset = 0; offset < region.Capacity(); offset += system.dwPageSize)
+        RequireLocked(bytes + offset);
+    std::memset(bytes, 0x5a, region.Capacity());
+    region.Clear();
+    for (size_t i = 0; i < region.Capacity(); ++i)
+        Require(bytes[i] == 0, "protected memory clear failed");
+    RequireLocked(bytes);
+    const void* released = region.Data();
+    Require(region.Close() && !region.Ready() && region.Close(), "protected memory release failed");
+    MEMORY_BASIC_INFORMATION memory{};
+    Require(::VirtualQuery(released, &memory, sizeof(memory)) == sizeof(memory) &&
+        memory.State == MEM_FREE, "protected address was not released");
+    std::cout << "AUSTRABYTE_WINDOWS_LOCKED_MEMORY=1\n";
 }
 
 INPUT_RECORD Key(wchar_t value, WORD code = 0, WORD repeat = 1, DWORD modifiers = 0)
@@ -53,6 +97,8 @@ void Case(HANDLE input, const std::vector<INPUT_RECORD>& events,
 {
     const DWORD saved = Mode(input);
     S::SecretBytes secret;
+    Require(secret.Ready(), "protected secret allocation failed");
+    RequireLocked(secret.Data());
     {
         S::ConsoleInput console(input);
         Require(console.Active(), "activate hidden console input");
@@ -152,6 +198,7 @@ int wmain(int argc, wchar_t** argv)
     if (argc == 2 && std::wstring(argv[1]) == L"--console-test") return ConsoleChild();
     try {
         Require(argc == 1, "unexpected test arguments");
+        MemoryCases();
         {
             S::ConsoleInput invalid(INVALID_HANDLE_VALUE);
             S::SecretBytes secret;

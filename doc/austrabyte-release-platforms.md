@@ -185,3 +185,32 @@ handled. POSIX input, consensus and the wallet format are unchanged.
 API references: Microsoft Win32 GetConsoleMode, SetConsoleMode,
 ReadConsoleInputW, WriteConsoleInputW, WideCharToMultiByte and
 SecureZeroMemory documentation.
+
+## Windows locked secret-memory gate
+
+Build #77 passed the hidden Unicode console input and previous native
+Windows tests. The compiler cache was restored and saved with three hits
+and one miss (75 percent). Other platform runners remain paused.
+
+The next gate allocates dedicated bounded read/write pages using VirtualAlloc,
+requires VirtualLock and successful Windows Error Reporting memory-exclusion
+registration before accepting a secret, and wipes the whole allocation
+before unregistering, unlocking and freeing it. Missing APIs or failed
+protection cause refusal rather than fallback to ordinary memory. A failed
+exclusion removal retains the wiped page to avoid reusing a registered
+address. The native tests check real committed and locked working-set pages,
+clear/release behavior and invalid allocation sizes. The isolated console
+fixture now stores UTF-8 output, UTF-16 accumulation and input records in
+these protected allocations, and reruns all existing input assertions.
+
+These protections reduce paging and applicable WER report exposure only.
+They do not disable arbitrary full process dumps, protect compiler/register
+temporaries or OS console buffers, secure other wallet allocations, or
+prevent privileged inspection. Production SecureString/key protection,
+process-wide dump policy, console-close/control handling, secure wallet
+replacement and backend integration remain outstanding. Tests use synthetic
+data only; no private wallet data or secrets enter the CI cache.
+
+API references: Microsoft Win32 VirtualAlloc, VirtualLock, VirtualUnlock,
+SecureZeroMemory, QueryWorkingSetEx, WerRegisterExcludedMemoryBlock and
+WerUnregisterExcludedMemoryBlock documentation.

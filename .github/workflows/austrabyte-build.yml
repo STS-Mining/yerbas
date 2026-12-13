@@ -367,7 +367,7 @@ jobs:
           "%RUNNER_TEMP%\austrabyte-windows-file-test.exe" || exit /b 1
           rem Test isolated no-echo native console input with synthetic data only.
           "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows_secret_input.cpp /Fo"%RUNNER_TEMP%\austrabyte-windows-secret-test.obj" || exit /b 1
-          "%AUSTRABYTE_CL%" /nologo "%RUNNER_TEMP%\austrabyte-windows-secret-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-secret-test.exe" /link advapi32.lib || exit /b 1
+          "%AUSTRABYTE_CL%" /nologo "%RUNNER_TEMP%\austrabyte-windows-secret-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-secret-test.exe" /link advapi32.lib psapi.lib || exit /b 1
           "%RUNNER_TEMP%\austrabyte-windows-secret-test.exe" || exit /b 1
           exit /b 0
           '@ | Set-Content -LiteralPath $batch -Encoding ascii

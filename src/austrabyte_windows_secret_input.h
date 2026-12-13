@@ -2,16 +2,18 @@
 #ifndef AUSTRABYTE_WINDOWS_SECRET_INPUT_H
 #define AUSTRABYTE_WINDOWS_SECRET_INPUT_H
 
-#include "austrabyte_windows.h"
+#include "austrabyte_windows_locked_memory.h"
 #include <cstddef>
+#include <new>
 
 // Initial, isolated console-input primitive. Only a non-inheritable local
 // console input handle with a single reader is supported. No argv, env,
 // redirected pipe, GUI, wallet or daemon integration in this gate.
-// Process dump protection, locked memory and console-control event lifecycle
-// handling must be verified before real wallet passphrases are enabled.
+// Dedicated locked/excluded memory is required here. Process-wide dump
+// protection and console-control lifecycle handling remain production gates.
 namespace AustrabyteWindowsSecret {
 namespace W = AustrabyteWindows;
+namespace M = AustrabyteWindowsMemory;
 constexpr size_t MIN_BYTES = 12;
 constexpr size_t MAX_BYTES = 1024;
 
@@ -19,7 +21,8 @@ class ConsoleInput;
 
 class SecretBytes {
     friend class ConsoleInput;
-    char data_[MAX_BYTES]{};
+    M::LockedRegion storage_{MAX_BYTES};
+    char* Writable() noexcept { return static_cast<char*>(storage_.Data()); }
     size_t size_ = 0;
 public:
     SecretBytes() = default;
@@ -28,10 +31,11 @@ public:
     ~SecretBytes() { Clear(); }
     void Clear() noexcept
     {
-        ::SecureZeroMemory(data_, sizeof(data_));
+        storage_.Clear();
         size_ = 0;
     }
-    const char* Data() const noexcept { return data_; }
+    bool Ready() const noexcept { return storage_.Ready(); }
+    const char* Data() const noexcept { return static_cast<const char*>(storage_.Data()); }
     size_t Size() const noexcept { return size_; }
 };
 
@@ -40,13 +44,9 @@ class ConsoleInput {
     DWORD saved_ = 0;
     bool active_ = false;
 
-    struct WideSecret {
-        wchar_t data[MAX_BYTES]{};
-        ~WideSecret() { ::SecureZeroMemory(data, sizeof(data)); }
-    };
-    struct Event {
-        INPUT_RECORD record{};
-        ~Event() { ::SecureZeroMemory(&record, sizeof(record)); }
+    struct Workspace {
+        wchar_t text[MAX_BYTES]{};
+        INPUT_RECORD event{};
     };
 
     static bool IsLow(wchar_t c) noexcept { return c >= 0xdc00 && c <= 0xdfff; }
@@ -54,7 +54,18 @@ class ConsoleInput {
 
     bool ReadCore(SecretBytes& output, DWORD timeout) noexcept
     {
-        WideSecret text;
+        M::LockedRegion storage(sizeof(Workspace));
+        if (!storage.Ready()) return false;
+        auto* workspace = ::new (storage.Data()) Workspace{};
+        const bool read = ReadEvents(output, *workspace, timeout);
+        workspace->~Workspace();
+        const bool closed = storage.Close();
+        return read && closed;
+    }
+
+    bool ReadEvents(SecretBytes& output, Workspace& workspace, DWORD timeout) noexcept
+    {
+        auto& text = workspace.text;
         size_t used = 0;
         const ULONGLONG started = ::GetTickCount64();
         for (;;) {
@@ -62,13 +73,14 @@ class ConsoleInput {
             if (elapsed >= timeout) return false;
             if (::WaitForSingleObject(input_, timeout - static_cast<DWORD>(elapsed)) != WAIT_OBJECT_0)
                 return false;
-            Event event;
+            auto& event = workspace.event;
+            ::SecureZeroMemory(&event, sizeof(event));
             DWORD count = 0;
-            if (!::ReadConsoleInputW(input_, &event.record, 1, &count) || count != 1)
+            if (!::ReadConsoleInputW(input_, &event, 1, &count) || count != 1)
                 return false;
-            if (event.record.EventType != KEY_EVENT || !event.record.Event.KeyEvent.bKeyDown)
+            if (event.EventType != KEY_EVENT || !event.Event.KeyEvent.bKeyDown)
                 continue;
-            const auto& key = event.record.Event.KeyEvent;
+            const auto& key = event.Event.KeyEvent;
             const auto& value = key.uChar.UnicodeChar;
             const bool ctrl = (key.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0;
             if (key.wVirtualKeyCode == VK_ESCAPE || key.wVirtualKeyCode == VK_CANCEL ||
@@ -77,14 +89,14 @@ class ConsoleInput {
             if (value == L'\r' || (key.wVirtualKeyCode == VK_RETURN && value == L'\n')) {
                 if (used == 0) return false;
                 const int length = ::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
-                    text.data, static_cast<int>(used), nullptr, 0, nullptr, nullptr);
+                    text, static_cast<int>(used), nullptr, 0, nullptr, nullptr);
                 if (length < static_cast<int>(MIN_BYTES) || length > static_cast<int>(MAX_BYTES))
                     return false;
-                if (::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text.data,
-                        static_cast<int>(used), output.data_, length, nullptr, nullptr) != length)
+                if (::WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, text,
+                        static_cast<int>(used), output.Writable(), length, nullptr, nullptr) != length)
                     return false;
                 for (int i = 0; i < length; ++i) {
-                    const auto byte = static_cast<unsigned char>(output.data_[i]);
+                    const auto byte = static_cast<unsigned char>(output.Writable()[i]);
                     if (byte < 32 || byte == 127) return false;
                 }
                 output.size_ = static_cast<size_t>(length);
@@ -92,11 +104,11 @@ class ConsoleInput {
             }
             if (key.wVirtualKeyCode == VK_BACK || value == L'\b') {
                 for (WORD repeat = 0; repeat < key.wRepeatCount && used != 0; ++repeat) {
-                    const bool pair = used >= 2 && IsLow(text.data[used - 1]) &&
-                        IsHigh(text.data[used - 2]);
+                    const bool pair = used >= 2 && IsLow(text[used - 1]) &&
+                        IsHigh(text[used - 2]);
                     const size_t removed = pair ? 2 : 1;
                     used -= removed;
-                    ::SecureZeroMemory(text.data + used, removed * sizeof(wchar_t));
+                    ::SecureZeroMemory(text + used, removed * sizeof(wchar_t));
                 }
                 continue;
             }
@@ -106,7 +118,7 @@ class ConsoleInput {
                 static_cast<size_t>(key.wRepeatCount) > MAX_BYTES - used)
                 return false;
             for (WORD repeat = 0; repeat < key.wRepeatCount; ++repeat)
-                text.data[used++] = value;
+                text[used++] = value;
         }
     }
 
@@ -149,7 +161,7 @@ public:
     {
         output.Clear();
         if (!active_) return false;
-        const bool read = ReadCore(output, timeout);
+        const bool read = output.Ready() && ReadCore(output, timeout);
         const bool restored = Restore();
         if (!read || !restored) {
             output.Clear();
