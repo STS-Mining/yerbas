@@ -11,6 +11,8 @@ mkdir -p "$logs"
 logs=$(cd "$logs" && pwd -P)
 [[ "${MSYSTEM:-}" == UCRT64 ]]
 [[ $(gcc -dumpmachine) == "$host" ]]
+[[ -n "${MINGW_PREFIX:-}" && -x "$MINGW_PREFIX/bin/g++.exe" ]]
+[[ $("$MINGW_PREFIX/bin/g++.exe" -dumpmachine) == "$host" ]]
 python3 -c 'import os,struct; assert os.name == "nt" and struct.calcsize("P") == 8'
 export CCACHE_MAXSIZE=2G CCACHE_COMPILERCHECK=content
 export AUSTRABYTE_MINE_GENESIS=0 AUSTRABYTE_MINE_FIRST_BLOCK=0
@@ -142,6 +144,7 @@ case "${1:-}" in
     deps)
         pacman -Q > "$logs/msys2-packages.txt"
         gcc --version > "$logs/gcc-version.txt"
+        { printf 'Native Boost compiler: %s\n' "$(cygpath -m "$MINGW_PREFIX/bin/g++.exe")"; "$MINGW_PREFIX/bin/g++.exe" --version; } | tee "$logs/boost-toolchain.txt"
         cmake --version > "$logs/cmake-version.txt"
         pkg-config --atleast-version=6.8 Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Core5Compat Qt6Test
         fingerprint=$(sha256sum "$logs/msys2-packages.txt" | cut -d' ' -f1)

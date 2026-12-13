@@ -321,3 +321,21 @@ directory-entry recovery need further security validation. Native MSYS2
 package versions are recorded but not yet frozen as a release toolchain
 lockfile. Neither public network activation nor public releases are
 authorized. Keep all other runners paused pending full Windows validation.
+
+### Combined Windows build #81 dependency correction
+
+Build #81 (49078075499) passed the mandatory MSVC transport, file,
+console and memory fixtures, compiler-cache gate and UCRT64/Qt setup.
+The pinned Boost 1.92.0 archive was downloaded and verified, and its
+B2 build engine compiled with GCC 16.2.0. However, native B2 rejected
+the bare g++ command in user-config.jam before building the libraries.
+The actual private binaries and subsequent tests were not reached.
+
+The Windows-native Boost recipe now uses explicit UCRT64 .exe paths,
+converted with cygpath, for the compiler, archive and resource tools,
+and Windows-formatted include/library/staging paths. The generated Jam
+configuration and compiler version are printed for diagnosis. Non-native
+and existing Linux/macOS/cross-compiler recipes retain their previous
+commands. All versions, source checksums, full Windows test/package
+gates, caches and paused platform runners are retained. Native success
+still requires the next CI run; no release or network activation occurs.

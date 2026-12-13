@@ -35,14 +35,46 @@ $(package)_cxxflags_darwin=-Wno-enum-constexpr-conversion
 $(package)_cxxflags_linux=-fPIC
 endef
 
+# Native B2 is a Windows executable, not an MSYS shell program. Paths
+# embedded in Jam configuration are not converted by MSYS argument
+# translation. Resolve the actual UCRT64 executables (including .exe)
+# and convert the dependency paths before writing the native configuration.
+ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
+boost_native_bin := $(shell cygpath -m "$(MINGW_PREFIX)/bin")
+boost_native_prefix := $(shell cygpath -m "$(host_prefix)")
+boost_native_staging_prefix = $(shell cygpath -m "$(boost_staging_prefix_dir)")
+boost_native_cppflags = $(subst $(host_prefix),$(boost_native_prefix),$(boost_cppflags))
+boost_native_ldflags = $(subst $(host_prefix),$(boost_native_prefix),$(boost_ldflags))
+
+define $(package)_preprocess_cmds
+  test -x "$(boost_native_bin)/g++.exe" && \
+  test -x "$(boost_native_bin)/ar.exe" && \
+  test -x "$(boost_native_bin)/strip.exe" && \
+  test -x "$(boost_native_bin)/ranlib.exe" && \
+  test -x "$(boost_native_bin)/windres.exe" && \
+  printf '%s\n' 'using gcc : : "$(boost_native_bin)/g++.exe" : <cxxflags>"$(boost_cxxflags) $(boost_cxxflags_$(host_os)) $(boost_native_cppflags)" <linkflags>"$(boost_native_ldflags)" <archiver>"$(boost_native_bin)/ar.exe" <striper>"$(boost_native_bin)/strip.exe" <ranlib>"$(boost_native_bin)/ranlib.exe" <rc>"$(boost_native_bin)/windres.exe" : ;' > user-config.jam && \
+  cat user-config.jam
+endef
+
+else
 define $(package)_preprocess_cmds
   echo "using $(boost_toolset_$(host_os)) : : $($(package)_cxx) : <cxxflags>\"$($(package)_cxxflags) $($(package)_cxxflags_$(host_os)) $($(package)_cppflags)\" <linkflags>\"$($(package)_ldflags)\" <archiver>\"$(boost_archiver_$(host_os))\" <striper>\"$(host_STRIP)\" <ranlib>\"$(host_RANLIB)\" <rc>\"$(host_WINDRES)\" : ;" > user-config.jam
 endef
+endif
 
 define $(package)_config_cmds
   ./bootstrap.sh --without-icu --with-libraries=$(boost_config_libraries)
 endef
 
+ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
+define $(package)_build_cmds
+  ./b2 --debug-configuration -d2 -j2 -d1 --prefix="$(boost_native_staging_prefix)" $($(package)_config_opts) stage
+endef
+
+define $(package)_stage_cmds
+  ./b2 -d0 -j4 --prefix="$(boost_native_staging_prefix)" $($(package)_config_opts) install
+endef
+else
 define $(package)_build_cmds
   ./b2 -d2 -j2 -d1 --prefix=$($(package)_staging_prefix_dir) $($(package)_config_opts) stage
 endef
@@ -50,3 +82,4 @@ endef
 define $(package)_stage_cmds
   ./b2 -d0 -j4 --prefix=$($(package)_staging_prefix_dir) $($(package)_config_opts) install
 endef
+endif
