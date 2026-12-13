@@ -351,12 +351,12 @@ jobs:
           if /I not "%VSCMD_ARG_TGT_ARCH%"=="x64" exit /b 1
           "%AUSTRABYTE_SCCACHE%" --start-server || exit /b 1
           "%AUSTRABYTE_SCCACHE%" --zero-stats || exit /b 1
-          "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo"%RUNNER_TEMP%\austrabyte-windows-test.obj" || exit /b 1
           "%AUSTRABYTE_SCCACHE%" --show-stats --stats-format json > "%RUNNER_TEMP%\austrabyte-windows-cache-first.json" || exit /b 1
           rem Require an actual compiler cache hit after removing the object.
           del /Q "%RUNNER_TEMP%\austrabyte-windows-test.obj"
           if exist "%RUNNER_TEMP%\austrabyte-windows-test.obj" exit /b 1
-          "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo:"%RUNNER_TEMP%\austrabyte-windows-test.obj" || exit /b 1
+          "%AUSTRABYTE_SCCACHE%" "%AUSTRABYTE_CL%" /nologo /c /EHsc /std:c++14 /W4 /WX /D_WIN32_WINNT=0x0A00 /I src ci\test_austrabyte_windows.cpp /Fo"%RUNNER_TEMP%\austrabyte-windows-test.obj" || exit /b 1
           "%AUSTRABYTE_SCCACHE%" --show-stats --stats-format json > "%RUNNER_TEMP%\austrabyte-windows-cache-second.json" || exit /b 1
           rem Link and execute freshly on every run; never cache test binaries.
           "%AUSTRABYTE_CL%" /nologo "%RUNNER_TEMP%\austrabyte-windows-test.obj" /Fe:"%RUNNER_TEMP%\austrabyte-windows-test.exe" /link advapi32.lib || exit /b 1
