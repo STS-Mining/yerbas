@@ -34,6 +34,12 @@ define $(package)_set_vars
     $(package)_config_opts+= -DGMP_LIBRARIES:FILEPATH="$(chia_bls_native_prefix)/lib/libgmp.a"
     $(package)_config_opts+= -DCMAKE_FIND_ROOT_PATH="$(chia_bls_native_prefix)"
     $(package)_config_opts+= -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=ONLY
+    # RELIC replaces CMAKE_C_FLAGS after CMake compiler detection. CMake
+    # can classify the include passed during detection as implicit and
+    # omit it later, causing the system DLL header to win. Carry the
+    # pinned include explicitly in RELIC's final COMP flags.
+    $(package)_config_opts+= -DCOMP:STRING="-O3 -funroll-loops -fomit-frame-pointer -I$(chia_bls_native_prefix)/include"
+    $(package)_config_opts+= -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_VERBOSE_MAKEFILE=ON
   else
     $(package)_config_opts+= -DCMAKE_PREFIX_PATH=$($(package)_staging_dir)/$(host_prefix)
   endif
@@ -72,6 +78,8 @@ define $(package)_config_cmds
   $($(package)_cmake) $($(package)_generator) ../ $($(package)_config_opts) && \
   grep -Fx 'GMP_INCLUDE_DIR:PATH=$(chia_bls_native_prefix)/include' CMakeCache.txt && \
   grep -Fx 'GMP_LIBRARIES:FILEPATH=$(chia_bls_native_prefix)/lib/libgmp.a' CMakeCache.txt && \
+  grep -E '^C_FLAGS = .* -I' contrib/relic/src/CMakeFiles/relic_s_yerbas_bls.dir/flags.make && \
+  grep '^C_FLAGS = ' contrib/relic/src/CMakeFiles/relic_s_yerbas_bls.dir/flags.make | grep -F -- '-I$(chia_bls_native_prefix)/include' && \
   echo AUSTRABYTE_WINDOWS_PINNED_STATIC_GMP=1
 endef
 else
@@ -86,10 +94,22 @@ define $(package)_config_cmds
 endef
 endif
 
+ifeq ($(AUSTRA_WINDOWS_NATIVE),1)
+define $(package)_build_cmds
+  cd build && \
+  $(MAKE) $($(package)_build_opts) && \
+  "$($(package)_nm)" -u contrib/relic/lib/librelic_s_yerbas_bls.a > relic-undefined-symbols.txt && \
+  if grep -E '__imp_+gmp(n|z|q|f)_' relic-undefined-symbols.txt; then \
+    echo "RELIC still imports GMP DLL symbols" >&2; exit 1; \
+  fi && \
+  echo AUSTRABYTE_WINDOWS_RELIC_STATIC_GMP=1
+endef
+else
 define $(package)_build_cmds
   cd build && \
   $(MAKE) $($(package)_build_opts)
 endef
+endif
 
 define $(package)_stage_cmds
   cd build && \

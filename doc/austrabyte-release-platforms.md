@@ -366,3 +366,26 @@ The partial key is separate from the complete dependency cache key;
 no configured work directory, test state or wallet data is saved.
 Remove older duplicate cache generations in GitHub Actions as necessary.
 All other platform runners remain paused.
+
+### Combined Windows build #83 — RELIC compiler include correction
+
+Build #83 (49082443719) passed the existing native Windows primitives
+with 100% MSVC cache hits and built Boost, OpenSSL, libevent, ZeroMQ
+and GMP. Both CMake GMP searches and the static GMP probe selected
+the pinned dependency, but the RELIC objects still referenced
+__imp___gmpn_* imports. Its configure output shows that the historical
+RELIC build rewrites CMAKE_C_FLAGS without the pinned include option.
+The native recipe now explicitly carries that include in COMP while
+preserving RELIC's existing optimization flags, verifies the final
+generated RELIC C_FLAGS, enables verbose native compilation diagnostics,
+and checks the completed RELIC archive for unexpected GMP DLL imports.
+The underlying cryptographic algorithm, symbol namespace, dependency
+versions and source checksums are unchanged. No tests are skipped.
+
+The partial dependency archive verifier also failed without a useful
+diagnostic in #83. Accept both standard GNU sha256sum text- and
+binary-mode markers, validate the exact archive basename, recheck its
+bytes, and print each checked archive or specific failure. A new
+native run must establish that partial caching succeeds. Build #83
+did not save a partial dependency cache. All non-Windows runners
+remain paused. No full application or release validation is claimed.

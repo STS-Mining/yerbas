@@ -154,22 +154,47 @@ case "${1:-}" in
         test -f "$prefix/share/config.site"
         ;;
     cache-verify)
-        # Failed dependency builds may leave complete package archives.
-        # Only save a partial dependency cache when every built archive
-        # has its own matching checksum and at least one is complete.
-        # Source archives are still checked against pinned recipe hashes
-        # by depends before extraction. Never cache work/ or executables.
-        [[ -d depends/built/$host ]]
+        # Verify complete archives using the same GNU checksum format as
+        # depends. MSYS2 may use binary-mode '*' rather than a text-mode
+        # space before the filename. Do not silently accept other paths,
+        # missing stamps, symlinks, malformed digests or mismatched bytes.
+        cache_root="depends/built/$host"
+        if [[ ! -d "$cache_root" ]]; then
+            echo "Partial cache directory missing: $cache_root" >&2
+            exit 1
+        fi
         count=0
         while IFS= read -r -d '' archive; do
             stamp="$archive.hash"
-            [[ -f "$stamp" && ! -L "$stamp" && ! -L "$archive" ]]
-            read -r digest filename extra < "$stamp"
-            [[ "$digest" =~ ^[[:xdigit:]]{64}$ && "$filename" == "$(basename "$archive")" && -z "$extra" ]]
-            (cd "$(dirname "$archive")" && sha256sum --check --strict "$(basename "$stamp")")
+            echo "Verifying $archive"
+            if [[ ! -f "$stamp" || -L "$stamp" || -L "$archive" ]]; then
+                echo "Missing or unsafe archive checksum: $stamp" >&2
+                exit 1
+            fi
+            digest_line=$(cat -- "$stamp")
+            digest_line=$(printf '%s' "$digest_line" | tr -d '\r')
+            # GNU sha256sum emits hash + space + mode marker + basename.
+            # Require exactly one record naming this specific archive.
+            digest="${digest_line:0:64}"
+            separator="${digest_line:64:2}"
+            filename="${digest_line:66}"
+            if [[ ! "$digest" =~ ^[[:xdigit:]]{64}$ ||
+                  ( "$separator" != '  ' && "$separator" != ' *' ) ||
+                  "$filename" != "$(basename "$archive")" ]]; then
+                echo "Malformed or unexpected archive checksum: $stamp" >&2
+                printf 'Checksum record: %q\n' "$digest_line" >&2
+                exit 1
+            fi
+            if ! (cd "$(dirname "$archive")" && sha256sum -c "$(basename "$stamp")"); then
+                echo "Archive checksum failed: $archive" >&2
+                exit 1
+            fi
             count=$((count + 1))
-        done < <(find "depends/built/$host" -type f -name '*.tar.gz' -print0)
-        (( count > 0 ))
+        done < <(find "$cache_root" -type f -name '*.tar.gz' -print0)
+        if (( count == 0 )); then
+            echo "No completed dependency archives found in $cache_root" >&2
+            exit 1
+        fi
         printf 'AUSTRABYTE_WINDOWS_PARTIAL_DEPENDENCIES=%s\n' "$count" | tee "$logs/partial-dependency-cache.txt"
         ;;
     build)
