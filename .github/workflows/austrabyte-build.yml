@@ -260,7 +260,7 @@ jobs:
           /usr/sbin/spctl --assess --type install -v "$pkg"
           sudo -n /usr/sbin/installer -pkg "$pkg" -target /
           /opt/local/bin/port version
-          sudo -n /opt/local/bin/port -N -b install autoconf automake libtool pkgconfig coreutils gsed gmake ccache
+          sudo -n /opt/local/bin/port -N -b install autoconf automake libtool pkgconfig coreutils gmake ccache
           # Reuse the runner CMake when present; otherwise install a MacPorts binary.
           if ! command -v cmake >/dev/null 2>&1; then
             sudo -n /opt/local/bin/port -N -b install cmake
@@ -268,10 +268,38 @@ jobs:
           /opt/local/bin/port installed active
           shim=$(mktemp -d "$RUNNER_TEMP/austrabyte-macos-tools.XXXXXX")
           test -x /opt/local/bin/gmake
-          test -x /opt/local/bin/gsed
           test -x /opt/local/libexec/gnubin/sha256sum
           ln -s /opt/local/bin/gmake "$shim/make"
-          ln -s /opt/local/bin/gsed "$shim/sed"
+          # MacPorts gsed 4.10_1 has no Darwin 24 x86_64 archive (run 64).
+          # Build the same GNU release, with SHA256 from its official announcement:
+          # https://lists.gnu.org/archive/html/info-gnu/2026-04/msg00009.html
+          sed_work=$(mktemp -d "$RUNNER_TEMP/austrabyte-gnu-sed.XXXXXX")
+          (
+            cd "$sed_work"
+            archive=sed-4.10.tar.xz
+            digest=b8e72182b2ec96a3574e2998c47b7aaa64cc20ce000d8e9ac313cc07cecf28c7
+            verified=0
+            for mirror in https://mirrors.kernel.org/gnu/sed https://ftpmirror.gnu.org/sed https://ftp.gnu.org/gnu/sed; do
+              printf "Fetching %s/%s\n" "$mirror" "$archive"
+              if /usr/bin/curl --fail --location --silent --show-error --retry 1 --connect-timeout 15 --max-time 90 "$mirror/$archive" -o "$archive"; then
+                if printf "%s  %s\n" "$digest" "$archive" | /opt/local/libexec/gnubin/sha256sum --check -; then
+                  verified=1
+                  break
+                fi
+                echo "GNU Sed source checksum mismatch" >&2
+              fi
+              rm -f "$archive"
+            done
+            test "$verified" = 1
+            /usr/bin/tar -xf "$archive"
+            cd sed-4.10
+            export PATH="/opt/local/bin:/opt/local/libexec/gnubin:$PATH"
+            CC="$(xcrun --find clang)" CFLAGS="-O2" ./configure --disable-nls --prefix="$sed_work/install"
+            /opt/local/bin/gmake -j2 sed/sed
+            test "$(printf "austra-byte\n" | ./sed/sed -E "s/-//")" = austrabyte
+            cp sed/sed "$shim/sed"
+          )
+          test -x "$shim/sed"
           for directory in /opt/local/bin /opt/local/libexec/gnubin "$shim"; do
             printf "%s\n" "$directory" >> "$GITHUB_PATH"
             export PATH="$directory:$PATH"
@@ -288,7 +316,7 @@ jobs:
         run: |
           set -euo pipefail
           fingerprint=$({ clang --version; xcrun --show-sdk-version; sw_vers; printf '%s\n' "$GITHUB_WORKSPACE"; } | shasum -a 256 | cut -d' ' -f1)
-          printf 'scope=macos15-intel-private-macports-v2-%s-%s\n' "$fingerprint" "$RECIPE" >> "$GITHUB_OUTPUT"
+          printf 'scope=macos15-intel-private-macports-v3-%s-%s\n' "$fingerprint" "$RECIPE" >> "$GITHUB_OUTPUT"
           printf 'CCACHE_DIR=%s/austrabyte-macos-ccache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
       - name: Restore native macOS pinned dependencies
         id: depends-cache
