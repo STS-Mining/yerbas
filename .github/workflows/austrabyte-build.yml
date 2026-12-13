@@ -218,5 +218,5 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          c++ -std=c++11 -Wall -Wextra -Werror -I src ci/test_austrabyte_posix.cpp -o "$RUNNER_TEMP/austrabyte-posix-test"
+          c++ -std=c++11 -Wall -Wextra -Werror -DAUSTRABYTE_POSIX_DIAGNOSTICS -I src ci/test_austrabyte_posix.cpp -o "$RUNNER_TEMP/austrabyte-posix-test"
           "$RUNNER_TEMP/austrabyte-posix-test"

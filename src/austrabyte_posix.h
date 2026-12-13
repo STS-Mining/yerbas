@@ -5,6 +5,9 @@
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#if defined(AUSTRABYTE_POSIX_DIAGNOSTICS)
+#include <cstdio>
+#endif
 
 // Local transport primitives only; no chain selection or public endpoints.
 namespace AustrabytePosix {
@@ -24,18 +27,30 @@ inline bool OwningPeer(int fd)
 #endif
 }
 
+inline int Trace(int result, const char* operation)
+{
+#if defined(AUSTRABYTE_POSIX_DIAGNOSTICS)
+    const int saved = errno;
+    std::fprintf(stderr, "POSIX %s result=%d errno=%d\n", operation, result, saved);
+    errno = saved;
+#else
+    (void)operation;
+#endif
+    return result;
+}
+
 inline int Configure(int fd, bool nonblocking)
 {
     if (fd < 0) return fd;
-    const int flags = ::fcntl(fd, F_GETFD);
-    bool valid = flags >= 0 && ::fcntl(fd, F_SETFD, flags | FD_CLOEXEC) != -1;
+    const int flags = Trace(::fcntl(fd, F_GETFD), "get descriptor flags");
+    bool valid = flags >= 0 && Trace(::fcntl(fd, F_SETFD, flags | FD_CLOEXEC), "set close-on-exec") != -1;
     if (valid && nonblocking) {
-        const int status = ::fcntl(fd, F_GETFL);
-        valid = status >= 0 && ::fcntl(fd, F_SETFL, status | O_NONBLOCK) != -1;
+        const int status = Trace(::fcntl(fd, F_GETFL), "get status flags");
+        valid = status >= 0 && Trace(::fcntl(fd, F_SETFL, status | O_NONBLOCK), "set nonblocking") != -1;
     }
 #if defined(__APPLE__)
     int enabled = 1;
-    if (valid) valid = ::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)) == 0;
+    if (valid) valid = Trace(::setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, sizeof(enabled)), "disable SIGPIPE") == 0;
 #endif
     if (valid) return fd;
     const int saved = errno;
@@ -60,7 +75,7 @@ inline int Accept(int listener, sockaddr* address = nullptr, socklen_t* size = n
 #if defined(__linux__)
     return ::accept4(listener, address, size, SOCK_CLOEXEC | (nonblocking ? SOCK_NONBLOCK : 0));
 #else
-    return Configure(::accept(listener, address, size), nonblocking);
+    return Configure(Trace(::accept(listener, address, size), "accept"), nonblocking);
 #endif
 }
 
