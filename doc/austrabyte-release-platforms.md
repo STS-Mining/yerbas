@@ -438,3 +438,48 @@ No dependency recipes, cache identities, tests, consensus settings,
 networking, application sources, or other platform runner conditions
 are changed. Native Windows CI must still verify actual configure,
 application compilation, full tests and packaging.
+
+### Combined Windows build #86 — native runtime integration correction
+
+Build #86 (49091668981) compiled and linked the actual Windows x64
+private daemon, CLI, Qt wallet, native tests and benchmarks. All 14
+dedicated native suites, the full native suite, the first GhostRider
+block, standard Qt tests, source distribution and its archive
+verification passed. Private loopback synchronization, dashboard RPC,
+identity, header-first validation, persistent peers, mempool and relay
+markers passed. The full MinGW compiler cache was saved. Wallet creation
+failed closed before reading the passphrase: the former combined
+initialization check did not identify which Windows API or quota check
+failed. The private Qt fixture also failed during initialization; an
+uncaught fixture exception prevented a useful Qt test diagnostic.
+The Python source-directory self-test used a POSIX mode assertion on
+Windows. The private branding audit rejected a newly added legacy name
+in a source comment.
+
+This candidate establishes and reads back the private WER no-heap
+policy using a real process query handle. If the initial reporting
+flags are unavailable, it sets the explicit policy and requires a
+successful readback. It logs the precise failed operation and status
+without printing secrets. If a restricted working-set quota prevents
+the requested increase, smaller 64 KiB arenas are permitted only when
+the existing quota can accommodate them and the actual allocator
+successfully locks and registers the memory with WER. A protected
+allocation probe and locked-byte check must pass before any wallet
+operation. Unprotected allocation remains forbidden; neither a failed
+probe nor a preinitialized secure pool is treated as success. The exact
+cause of the former generic startup error remains unconfirmed until
+the new diagnostics execute on Windows.
+
+The source-directory self-test now checks a protected owner-only NTFS
+DACL on Windows. The fixture creates directories exclusively with
+the security descriptor at creation time, preserving rejection of
+existing directories and symbolic links. POSIX retains its mode-0700
+assertion. The Qt fixture reports initialization and early daemon
+exit errors through the test framework instead of an uncaught exception.
+The new legacy branding comment is reworded; reviewed upstream
+attribution and consensus fixtures are unchanged.
+
+All previous tests, dependency recipes, cache identities, full native
+runtime and packaging gates remain enabled. Windows-only CI continues;
+this is a test candidate, not a release. Native wallet, Qt, ZIP
+verification and independent source rebuild still need to pass.

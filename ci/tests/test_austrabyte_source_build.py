@@ -1,10 +1,17 @@
 """Exercise exclusive source build directory ownership and cleanup."""
 import importlib.util
+import os
+import sys
 import pathlib
 import tempfile
 import unittest
 
-SPEC = importlib.util.spec_from_file_location("source_build", pathlib.Path(__file__).parents[1] / "verify_austrabyte_source_build.py")
+CI = pathlib.Path(__file__).resolve().parents[1]
+if os.name == "nt":
+    sys.path.insert(0, str(CI))
+    from austrabyte_windows_fixtures import assert_private
+
+SPEC = importlib.util.spec_from_file_location("source_build", CI / "verify_austrabyte_source_build.py")
 VERIFY = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(VERIFY)
 
@@ -13,7 +20,10 @@ class SourceDirectoryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as name:
             parent = pathlib.Path(name)
             with VERIFY.source_directory(parent, "qt") as first:
-                self.assertEqual(first.stat().st_mode & 0o777, 0o700)
+                if os.name == "nt":
+                    assert_private(first)
+                else:
+                    self.assertEqual(first.stat().st_mode & 0o777, 0o700)
                 (first / "object.o").write_bytes(b"temporary build")
             self.assertFalse(first.exists())
             with self.assertRaises(RuntimeError):

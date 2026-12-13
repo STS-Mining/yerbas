@@ -42,6 +42,13 @@ peek = bind(K, "PeekNamedPipe", T.BOOL, T.HANDLE, T.LPVOID, T.DWORD,
 read = bind(K, "ReadFile", T.BOOL, T.HANDLE, T.LPVOID, T.DWORD, C.POINTER(T.DWORD), T.LPVOID)
 write = bind(K, "WriteFile", T.BOOL, T.HANDLE, T.LPCVOID, T.DWORD, C.POINTER(T.DWORD), T.LPVOID)
 
+class SecurityAttributes(C.Structure):
+    _fields_ = [("length", T.DWORD), ("descriptor", T.LPVOID),
+                ("inherit", T.BOOL)]
+
+create_directory = bind(K, "CreateDirectoryW", T.BOOL, T.LPCWSTR,
+                        C.POINTER(SecurityAttributes))
+
 class FileInformation(C.Structure):
     _fields_ = [("attributes", T.DWORD), ("creation", T.FILETIME),
                 ("access", T.FILETIME), ("write", T.FILETIME),
@@ -72,8 +79,18 @@ def private_acl(path, broad=False):
         local_free(descriptor)
 
 def make_directory(path):
-    path.mkdir()
-    private_acl(path)
+    # Exclusive, protected creation: never chmod an existing directory or
+    # follow a preexisting link. The owner-only DACL applies from creation.
+    owner = sid()
+    descriptor = T.LPVOID()
+    checked(descriptor_from_string(f"O:{owner}D:P(A;;FA;;;{owner})", 1,
+                                   C.byref(descriptor), None))
+    try:
+        attributes = SecurityAttributes(C.sizeof(SecurityAttributes),
+                                        descriptor, False)
+        checked(create_directory(str(path), C.byref(attributes)))
+    finally:
+        local_free(descriptor)
 
 def assert_private(path):
     size = T.DWORD()

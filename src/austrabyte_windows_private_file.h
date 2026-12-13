@@ -316,7 +316,7 @@ constexpr char IDENTITY[] = "AustraByte isolated development v1\n";
 enum class IdentityState { Missing, Valid, Invalid };
 
 // Keep the identity test separate from the lock test. Missing is different
-// from inaccessible, malformed, linked, or overlong. No fallback to Yerbas.
+// from inaccessible, malformed, linked, or overlong. No legacy-chain fallback.
 inline IdentityState ReadIdentity(HANDLE directory)
 {
     const auto path = ChildPath(directory, IDENTITY_FILE);

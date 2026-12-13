@@ -90,16 +90,19 @@ QByteArray AustraByteLocalClientTests::run(const QString& name, const QStringLis
 {
     QProcess process;
     process.start(binary(name), arguments);
-    if (!process.waitForStarted(10000)) throw std::runtime_error("Private fixture program did not start");
+    if (!process.waitForStarted(10000))
+        throw std::runtime_error("Private fixture " + name.toStdString() + " did not start: " + process.errorString().toStdString());
     if (!input.isEmpty()) process.write(input);
     process.closeWriteChannel();
     if (!process.waitForFinished(30000) || process.exitStatus() != QProcess::NormalExit || process.exitCode())
-        throw std::runtime_error("Private fixture failed: " + process.readAllStandardError().toStdString());
+        throw std::runtime_error("Private fixture " + name.toStdString() + " failed (exit " +
+            std::to_string(process.exitCode()) + "): " + process.readAllStandardError().toStdString());
     return process.readAllStandardOutput();
 }
 
 void AustraByteLocalClientTests::initTestCase()
 {
+    try {
     const auto font = QRawFont::fromFont(QApplication::font());
     QVERIFY(font.isValid());
     QVERIFY(font.supportsCharacter(static_cast<uint>('A')));
@@ -115,14 +118,20 @@ void AustraByteLocalClientTests::initTestCase()
     node.write(secret);
     node.closeWriteChannel();
 #if defined(_WIN32)
-    QTRY_VERIFY_WITH_TIMEOUT(::WaitNamedPipeW(AustrabyteWindows::Endpoint(
-        AustrabyteLocal::PipeSuffix(fs::path(directory.path().toStdString()))).c_str(), 10) != FALSE, 20000);
+    const auto endpoint = AustrabyteWindows::Endpoint(
+        AustrabyteLocal::PipeSuffix(fs::path(directory.path().toStdString())));
+    QTRY_VERIFY_WITH_TIMEOUT(node.state() == QProcess::NotRunning ||
+        ::WaitNamedPipeW(endpoint.c_str(), 10) != FALSE, 20000);
+    QVERIFY2(node.state() != QProcess::NotRunning, node.readAllStandardError().constData());
 #else
     QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(directory.path() + "/abyte-control.sock"), 20000);
 #endif
     sample = QJsonDocument::fromJson(run("austrabyte-cli", {path, "getdashboardinfo"})).object();
     QVERIFY(!sample.isEmpty());
     AustraByteLocalClient::validate(sample);
+    } catch (const std::exception& error) {
+        QFAIL(error.what());
+    }
 }
 
 void AustraByteLocalClientTests::livePrivateSnapshot()

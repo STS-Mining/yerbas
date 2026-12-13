@@ -22,7 +22,11 @@ def source_directory(parent, profile):
     # objects across runs. Creation is exclusive: never reuse or remove an
     # existing directory or symlink, and never cache the extracted build tree.
     directory = parent / ("austrabyte-source-rebuild-" + profile)
-    directory.mkdir(mode=0o700)
+    if os.name == "nt":
+        from austrabyte_windows_fixtures import make_directory
+        make_directory(directory)
+    else:
+        directory.mkdir(mode=0o700)
     try:
         yield directory
     finally:

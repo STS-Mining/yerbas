@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <cstring>
+#include <cstdio>
 #include <atomic>
 #if defined(WIN32)
 #include <werapi.h>
@@ -39,6 +40,8 @@ std::once_flag LockedPoolManager::init_flag;
 #ifdef WIN32
 namespace {
 std::atomic<bool> privateWindowsMemory{false};
+std::atomic<bool> privateWindowsReady{false};
+std::atomic<size_t> privateWindowsArenaSize{LockedPool::ARENA_SIZE};
 using WerRegister = HRESULT (WINAPI*)(const void*, DWORD);
 using WerUnregister = HRESULT (WINAPI*)(const void*);
 using WerSet = HRESULT (WINAPI*)(DWORD);
@@ -54,23 +57,80 @@ template<typename T> T ResolveWer(const char* name)
 }
 bool LockedPoolManager::RequirePrivateWindowsMemory()
 {
-    if (privateWindowsMemory.load()) return true;
-    if (Instance().stats().total != 0) return false;
+    // Called during private daemon startup, before reading any passphrase.
+    if (privateWindowsMemory.load()) return privateWindowsReady.load();
+    const auto fail = [](const char* operation, unsigned long status) {
+        std::fprintf(stderr, "Private Windows memory protection: %s failed (0x%08lx)\n",
+                     operation, status);
+        return false;
+    };
+    auto& pool = Instance();
+    if (pool.stats().total != 0)
+        return fail("secure pool already initialized before private policy", 0);
     const auto set = ResolveWer<WerSet>("WerSetFlags");
     const auto get = ResolveWer<WerGet>("WerGetFlags");
-    DWORD flags = 0;
     if (!set || !get || !ResolveWer<WerRegister>("WerRegisterExcludedMemoryBlock") ||
-        !ResolveWer<WerUnregister>("WerUnregisterExcludedMemoryBlock") ||
-        get(GetCurrentProcess(), &flags) != S_OK ||
-        set(flags | WER_FAULT_REPORTING_FLAG_NOHEAP) != S_OK ||
-        get(GetCurrentProcess(), &flags) != S_OK ||
-        !(flags & WER_FAULT_REPORTING_FLAG_NOHEAP)) return false;
+        !ResolveWer<WerUnregister>("WerUnregisterExcludedMemoryBlock"))
+        return fail("resolve required WER APIs", ERROR_PROC_NOT_FOUND);
+
+    // A fresh private process need not have reporting flags initialized.
+    // Preserve existing flags if readable; otherwise establish an explicit
+    // no-heap policy and require successful readback on a real process
+    // handle. A failed initial query is not proof of protection.
+    HANDLE query = OpenProcess(PROCESS_QUERY_INFORMATION | PROCESS_VM_READ,
+                               FALSE, GetCurrentProcessId());
+    if (!query) return fail("OpenProcess for WER policy", GetLastError());
+    DWORD flags = 0;
+    const HRESULT initial = get(query, &flags);
+    if (initial != S_OK) {
+        std::fprintf(stderr, "Private Windows memory protection: initial WerGetFlags returned 0x%08lx; setting explicit policy\n",
+                     static_cast<unsigned long>(initial));
+        flags = 0;
+    }
+    HRESULT result = set(flags | WER_FAULT_REPORTING_FLAG_NOHEAP);
+    if (result != S_OK) {
+        CloseHandle(query);
+        return fail("WerSetFlags(NOHEAP)", static_cast<unsigned long>(result));
+    }
+    flags = 0;
+    result = get(query, &flags);
+    CloseHandle(query);
+    if (result != S_OK)
+        return fail("WerGetFlags policy readback", static_cast<unsigned long>(result));
+    if (!(flags & WER_FAULT_REPORTING_FLAG_NOHEAP))
+        return fail("WER no-heap flag absent", flags);
+
     SIZE_T minimum = 0, maximum = 0;
-    if (!GetProcessWorkingSetSize(GetCurrentProcess(), &minimum, &maximum)) return false;
-    const SIZE_T required = 2 * 1024 * 1024;
-    if (minimum < required && !SetProcessWorkingSetSize(GetCurrentProcess(),
-            required, (std::max)(maximum, required * 2))) return false;
+    if (!GetProcessWorkingSetSize(GetCurrentProcess(), &minimum, &maximum))
+        return fail("GetProcessWorkingSetSize", GetLastError());
+    const SIZE_T desired = 2 * 1024 * 1024;
+    if (minimum < desired) {
+        if (!SetProcessWorkingSetSize(GetCurrentProcess(), desired,
+                (std::max)(maximum, desired * 2))) {
+            // A restricted account may not be allowed to enlarge its quota.
+            // A smaller arena is acceptable only if its pages can actually
+            // be locked AND registered with WER; no unlocked fallback.
+            const DWORD status = GetLastError();
+            const SIZE_T smaller = 64 * 1024;
+            if (minimum < smaller * 2)
+                return fail("working set quota insufficient for protected arena", status);
+            privateWindowsArenaSize.store(smaller);
+            std::fprintf(stderr, "Private Windows memory protection: using 64 KiB protected arenas (quota adjustment 0x%08lx)\n",
+                         static_cast<unsigned long>(status));
+        }
+    }
     privateWindowsMemory.store(true);
+    // Prove the actual secure allocator can create a protected arena before
+    // any real password/key is accepted. The existing allocator requires
+    // both VirtualLock and successful WER exclusion registration.
+    void* probe = pool.alloc(32);
+    if (!probe) return fail("protected secure allocation probe", 0);
+    memory_cleanse(probe, 32);
+    const auto stats = pool.stats();
+    pool.free(probe);
+    if (!stats.total || stats.locked != stats.total)
+        return fail("secure pool locked-byte verification", 0);
+    privateWindowsReady.store(true);
     return true;
 }
 #endif
@@ -216,10 +276,14 @@ void *Win32LockedPageAllocator::AllocateLocked(size_t len, bool *lockingSuccess)
         // that has been VirtualLock'd almost never gets written to the pagefile
         // except in rare circumstances where memory is extremely low.
         *lockingSuccess = VirtualLock(const_cast<void*>(addr), len) != 0;
+        const DWORD lockError = *lockingSuccess ? ERROR_SUCCESS : GetLastError();
         if (privateWindowsMemory.load()) {
             const auto reg = ResolveWer<WerRegister>("WerRegisterExcludedMemoryBlock");
-            if (!*lockingSuccess || !reg || len > MAXDWORD ||
-                reg(addr, static_cast<DWORD>(len)) != S_OK) {
+            const HRESULT registration = (*lockingSuccess && reg && len <= MAXDWORD)
+                ? reg(addr, static_cast<DWORD>(len)) : E_FAIL;
+            if (!*lockingSuccess || registration != S_OK) {
+                std::fprintf(stderr, "Private Windows secure allocation rejected: VirtualLock=0x%08lx WER=0x%08lx\n",
+                             static_cast<unsigned long>(lockError), static_cast<unsigned long>(registration));
                 memory_cleanse(addr, len);
                 if (*lockingSuccess) VirtualUnlock(addr, len);
                 VirtualFree(addr, 0, MEM_RELEASE);
@@ -332,6 +396,10 @@ void* LockedPool::alloc(size_t size)
     // Don't handle impossible sizes
     if (size == 0 || size > ARENA_SIZE)
         return nullptr;
+#ifdef WIN32
+    if (privateWindowsMemory.load() && size > privateWindowsArenaSize.load())
+        return nullptr;
+#endif
 
     // Try allocating from each current arena
     for (auto &arena: arenas) {
@@ -341,7 +409,11 @@ void* LockedPool::alloc(size_t size)
         }
     }
     // If that fails, create a new one
-    if (new_arena(ARENA_SIZE, ARENA_ALIGN)) {
+    size_t arenaSize = ARENA_SIZE;
+#ifdef WIN32
+    if (privateWindowsMemory.load()) arenaSize = privateWindowsArenaSize.load();
+#endif
+    if (new_arena(arenaSize, ARENA_ALIGN)) {
         return arenas.back().alloc(size);
     }
     return nullptr;
