@@ -23,6 +23,7 @@ QT_CASES = {
                                  "timeoutAndOverlap", "rejectImplicitAndConfigurationPaths"},
 }
 DIST_FILES = (
+    "ci/verify_austrabyte_github_sources.py", "ci/tests/test_austrabyte_github_sources.py",
     "contrib/austrabyte/development_fund.py",
     "contrib/austrabyte/genesis-development.json",
     "contrib/austrabyte/genesis_candidate.py",

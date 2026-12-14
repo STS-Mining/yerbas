@@ -58,7 +58,7 @@ def emit_receipt(output, target, revision, binary, manifest, notices):
         stream.write(encoded(receipt))
 
 
-def combine(inputs, output, revision):
+def combine(inputs, output, revision, github_sources=None):
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Require complete expected revision")
     contract = json.loads((ROOT / "doc/austrabyte-release-targets.json").read_text())
@@ -110,6 +110,19 @@ def combine(inputs, output, revision):
         checksums[asset] = receipt["sha256"]
     if set(receipts) != set(expected):
         raise ValueError("Require exactly all eight native receipts")
+    source_evidence = None
+    if github_sources is not None:
+        source_evidence = json.loads(github_sources.read_text())
+        source_names = {"source-" + revision + suffix for suffix in (".zip", ".tar.gz")}
+        if (source_evidence.get("schema") != 1 or source_evidence.get("revision") != revision
+                or set(source_evidence.get("archives", {})) != source_names):
+            raise ValueError("Wrong GitHub source evidence identity")
+        for name, record in source_evidence["archives"].items():
+            if (not re.fullmatch(r"[0-9a-f]{64}", record.get("sha256", ""))
+                    or type(record.get("size")) is not int or record["size"] <= 0
+                    or type(record.get("files")) is not int or record["files"] <= 0):
+                raise ValueError("Invalid GitHub source evidence")
+            checksums[name] = record["sha256"]
     output.mkdir(parents=True, exist_ok=False)
     notices = output / ("BUILD-NOTICES-" + version + ".zip")
     write_zip(notices, combined)
@@ -117,7 +130,8 @@ def combine(inputs, output, revision):
     provenance = dict(schema=1, application="AustraByte Development", revision=revision,
                       version=version, publication="approval_required", public_network=False,
                       verification_scope="native receipts and notice bytes; binary hashes attested by native jobs",
-                      binaries_retained=False, github_source_archives_verified=False,
+                      binaries_retained=False, github_source_archives_verified=source_evidence is not None,
+                      github_source_evidence=source_evidence,
                       targets=receipts, notices_sha256=checksums[notices.name])
     provenance_path = output / "BUILD-PROVENANCE.json"
     provenance_path.write_bytes(encoded(provenance))
@@ -131,5 +145,6 @@ if __name__ == "__main__":
     parser.add_argument("--inputs", required=True, type=pathlib.Path)
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--github-sources", required=True, type=pathlib.Path)
     args = parser.parse_args()
-    combine(args.inputs, args.output, args.revision)
+    combine(args.inputs, args.output, args.revision, args.github_sources)

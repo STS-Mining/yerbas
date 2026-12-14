@@ -29,6 +29,25 @@ class ReleaseEvidenceTests(unittest.TestCase):
             binary.unlink()  # The aggregate must work without binaries.
         return inputs
 
+    def test_hosted_source_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = pathlib.Path(temp)
+            inputs = self.fixtures(root)
+            report = root / "sources.json"
+            evidence = dict(schema=1, revision="a" * 40, archives={
+                "source-" + "a" * 40 + suffix: dict(sha256="b" * 64, size=123, files=10)
+                for suffix in (".zip", ".tar.gz")})
+            report.write_bytes(encoded(evidence))
+            combine(inputs, root / "combined", "a" * 40, report)
+            provenance = json.loads((root / "combined/BUILD-PROVENANCE.json").read_text())
+            self.assertTrue(provenance["github_source_archives_verified"])
+            self.assertEqual(len((root / "combined/SHA256SUMS").read_text().splitlines()), 12)
+            evidence["revision"] = "c" * 40
+            report.write_bytes(encoded(evidence))
+            with self.assertRaises(ValueError):
+                combine(inputs, root / "bad", "a" * 40, report)
+            self.assertFalse((root / "bad").exists())
+
     def test_complete_set(self):
         with tempfile.TemporaryDirectory() as temp:
             root = pathlib.Path(temp)

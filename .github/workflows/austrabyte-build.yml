@@ -914,8 +914,23 @@ jobs:
         with:
           pattern: austrabyte-release-*
           path: release-inputs
+      - name: Verify both GitHub source archives against this exact commit
+        env:
+          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir source-archives
+          for format in zip tar.gz; do
+            curl --fail --location --silent --show-error --retry 2 --connect-timeout 20 --max-time 300 \
+              "https://github.com/$SOURCE_REPOSITORY/archive/$SOURCE_REVISION.$format" \
+              --output "source-archives/source-$SOURCE_REVISION.$format"
+          done
+          python3 ci/verify_austrabyte_github_sources.py --revision "$SOURCE_REVISION" \
+            --zip "source-archives/source-$SOURCE_REVISION.zip" \
+            --tar "source-archives/source-$SOURCE_REVISION.tar.gz" --output github-source-evidence.json
       - name: Verify all eight native receipts and combine metadata
-        run: python3 ci/austrabyte_release_evidence.py --inputs release-inputs --output combined-release-evidence --revision "${{ github.sha }}"
+        run: python3 ci/austrabyte_release_evidence.py --inputs release-inputs --output combined-release-evidence --revision "${{ github.sha }}" --github-sources github-source-evidence.json
       - name: Upload combined metadata and licensing evidence only
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
         with:

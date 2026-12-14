@@ -105,3 +105,17 @@ This stage retains receipts and licensing evidence only. Binary hashes are
 attested by native jobs; the aggregate does not download or rehash binaries.
 Source-hosted GitHub archives and private retention/reverification of the actual
 binary set remain separate milestones. No public release is created.
+
+## Hosted source archive identity gate
+
+Build #106 passed all eleven enabled jobs, including the combined receipt gate.
+The next aggregate job downloads GitHub ZIP and TAR.GZ snapshots by full commit
+SHA and compares every tracked regular file, byte and executable bit against
+Git objects, preserving the existing Git export-subst version expansion
+with GitHub's eight-character commit abbreviation. Missing, additional, duplicate, unsafe or nonregular members fail;
+archives are inspected without extraction. Both archive hashes enter the combined
+provenance and SHA256SUMS only after verification. These hosted snapshots differ
+from the Automake source distribution, whose independent rebuilds stay required.
+No hosted-source rebuild or private binary retention is implied by this check.
+Only evidence is uploaded; source archives remain transient and no public release
+is created. Native CI must verify the new gate before it is considered complete.
