@@ -7,9 +7,19 @@ The next macOS gate builds and tests a headless development tar.gz with the
 native daemon and CLI, validates Intel Mach-O headers, rejects non-system
 dynamic-library references, verifies archive bytes and modes, exercises the
 extracted programs against a disposable private node, and records its SHA-256.
-It does not yet establish macOS GUI support or satisfy the complete macOS
-release target. Its development-only name is intentionally distinct from the
-release contract in austrabyte-release-targets.json. No binaries are uploaded.
+Build #103 passed all eight platform gates, including native Intel macOS
+Qt and its independent source archive rebuild. The next gate additionally
+packages the private macOS Qt app and daemon/CLI as a separate development
+archive. It bundles only the required pinned native Qt dylibs and the Cocoa
+and minimal platform plugins, replaces build-time search paths with local
+Mach-O paths, includes notices, and ad-hoc signs the app. After extraction,
+it rechecks code signatures and dependency paths, rejects foreign/default
+directories, and launches the extracted GUI with both platform plugins
+against a disposable authenticated read-only node. It checks that the wallet
+is unchanged and records the archive SHA-256. The app is not Developer ID
+signed or notarized, and does not imply public release approval. Development
+archive names remain distinct from the final release asset contract. Only
+verification evidence is uploaded.
 Inherited installers retain their identity and are not AustraByte packages.
 
 After the matching development build passes, create and verify its bundle:

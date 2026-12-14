@@ -140,4 +140,9 @@ grep -Fq 'AUSTRABYTE_SOURCE_REBUILD=1' "$logs/source-rebuild.log"
 run development-package python3 ci/package_austrabyte_development.py \
     --revision "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" --output "$logs"
 grep -Fq 'AUSTRABYTE_MACOS_HEADLESS_PACKAGE=1' "$logs/development-package.log"
+if [[ "$qt_mode" == system ]]; then
+    run development-gui-package python3 ci/package_austrabyte_development.py --with-qt \
+        --revision "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" --output "$logs"
+    grep -Fq 'AUSTRABYTE_MACOS_GUI_PACKAGE=1' "$logs/development-gui-package.log"
+fi
 printf 'AUSTRABYTE_MACOS_PRIVATE_BACKEND=1\n' | tee "$logs/result.txt"

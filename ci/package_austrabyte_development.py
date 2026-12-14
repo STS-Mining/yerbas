@@ -8,6 +8,8 @@ import json
 import os
 import pathlib
 import platform
+import plistlib
+import shutil
 import re
 import subprocess
 import struct
@@ -148,6 +150,288 @@ def verify_relocation(directory, with_qt):
                 node.communicate(timeout=5)
 
 
+
+def native_command(*args):
+    return subprocess.check_output(list(map(str, args)), text=True, timeout=120)
+
+
+def macho_metadata(path):
+    data = path.read_bytes()
+    if len(data) < 32:
+        raise ValueError("Truncated Mach-O: " + str(path))
+    magic, cpu, _, kind = struct.unpack_from("<IIII", data)
+    if (magic, cpu) != (0xfeedfacf, 0x01000007) or kind not in (2, 6, 8):
+        raise ValueError("Expected thin Intel Mach-O: " + str(path))
+    return kind
+
+
+def parse_load_commands(output):
+    rpaths = re.findall(r"cmd LC_RPATH\s+cmdsize \d+\s+path (.*?) \(offset \d+\)", output)
+    identities = re.findall(r"cmd LC_ID_DYLIB\s+cmdsize \d+\s+name (.*?) \(offset \d+\)", output)
+    if len(identities) > 1 or len(rpaths) != len(set(rpaths)):
+        raise ValueError("Unexpected duplicate Mach-O load commands")
+    return rpaths, identities[0] if identities else None
+
+
+def load_dependencies(output, identity):
+    lines = output.splitlines()
+    if not lines or not lines[0].endswith(":"):
+        raise ValueError("Unexpected Mach-O dependency report")
+    dependencies = []
+    for line in lines[1:]:
+        match = re.fullmatch(r"\s+(.+) \(compatibility version [^,]+, current version [^)]+\)", line)
+        if not match:
+            raise ValueError("Unexpected Mach-O dependency: " + line)
+        dependencies.append(match.group(1))
+    if identity is not None:
+        if not dependencies or dependencies.pop(0) != identity:
+            raise ValueError("Mach-O library identity disagrees with dependency report")
+    return dependencies
+
+
+def inspect_macho(path):
+    kind = macho_metadata(path)
+    rpaths, identity = parse_load_commands(native_command("/usr/bin/otool", "-l", path))
+    return kind, rpaths, identity, load_dependencies(native_command("/usr/bin/otool", "-L", path), identity)
+
+
+def system_dependency(name):
+    return (name.startswith(("/usr/lib/", "/System/Library/Frameworks/"))
+            and ".." not in pathlib.PurePosixPath(name).parts)
+
+
+def qt_dependency(name, prefix):
+    # Only use the already checksum-verified, native Qt installation. No
+    # fallback to Homebrew, MacPorts, another build tree or arbitrary dylibs.
+    path = pathlib.PurePosixPath(name)
+    if not re.fullmatch(r"libQt6[A-Za-z0-9_]+(?:\.[0-9]+)*\.dylib", path.name):
+        raise ValueError("Unapproved non-system Mach-O dependency: " + name)
+    if name not in ("@rpath/" + path.name, "@loader_path/" + path.name,
+                    str(prefix / "lib" / path.name)):
+        raise ValueError("Unexpected Qt dependency path: " + name)
+    source = (prefix / "lib" / path.name).resolve(strict=True)
+    source.relative_to((prefix / "lib").resolve(strict=True))
+    if not source.is_file() or macho_metadata(source) != 6:
+        raise ValueError("Invalid pinned Qt library: " + str(source))
+    return path.name, source
+
+
+def bundle_rpath(binary, frameworks):
+    relative = os.path.relpath(frameworks, binary.parent)
+    return "@loader_path" if relative == "." else "@loader_path/" + relative
+
+
+def app_executables(app):
+    contents = app / "Contents"
+    yield contents / "MacOS/austrabyte-qt"
+    yield from sorted((contents / "Frameworks").glob("*.dylib"))
+    yield from sorted((contents / "PlugIns/platforms").glob("*.dylib"))
+
+
+def verify_app_links(app):
+    contents = app / "Contents"
+    frameworks = contents / "Frameworks"
+    for binary in app_executables(app):
+        kind, rpaths, identity, dependencies = inspect_macho(binary)
+        expected = bundle_rpath(binary, frameworks)
+        if rpaths != [expected]:
+            raise ValueError("Non-relocatable Mach-O search path: " + str(binary))
+        if kind == 2 and identity is not None:
+            raise ValueError("Executable has a dylib identity")
+        if kind == 6 and identity != "@rpath/" + binary.name:
+            raise ValueError("Non-relocatable Mach-O library identity: " + str(binary))
+        for name in dependencies:
+            if system_dependency(name):
+                continue
+            base = pathlib.PurePosixPath(name).name
+            local = frameworks / base
+            if name != "@rpath/" + base or not local.is_file() or local.is_symlink():
+                raise ValueError("Unresolved or external bundle dependency: " + name)
+        print("Verified relocated Mach-O:", binary.relative_to(app))
+    for name in ("libqcocoa.dylib", "libqminimal.dylib"):
+        if not (contents / "PlugIns/platforms" / name).is_file():
+            raise ValueError("Missing required platform plugin: " + name)
+    subprocess.run(["/usr/bin/codesign", "--verify", "--deep", "--strict", str(app)], check=True, timeout=120)
+
+
+def stage_macos_app(app, prefix, revision):
+    contents = app / "Contents"
+    frameworks = contents / "Frameworks"
+    plugins = contents / "PlugIns/platforms"
+    resources = contents / "Resources"
+    binary = contents / "MacOS/austrabyte-qt"
+    for directory in (frameworks, plugins, resources, binary.parent):
+        directory.mkdir(parents=True, exist_ok=True)
+    binary.write_bytes(macho(ROOT / "src/qt/austrabyte-qt"))
+    binary.chmod(0o755)
+    version = re.search(r"^release-version=([0-9]+(?:\.[0-9]+)+)$",
+                        (ROOT / "build.properties").read_text(), re.M)
+    if not version:
+        raise ValueError("Missing current build version")
+    full_version = version.group(1)
+    bundle_version = ".".join(full_version.split(".")[:3])
+    with (contents / "Info.plist").open("xb") as stream:
+        plistlib.dump({"CFBundleExecutable": "austrabyte-qt",
+                       "CFBundleName": "AustraByte Development",
+                       "CFBundleDisplayName": "AustraByte Development",
+                       "CFBundleIdentifier": "org.austrabyte.development",
+                       "CFBundlePackageType": "APPL",
+                       "CFBundleVersion": bundle_version,
+                       "CFBundleShortVersionString": bundle_version,
+                       "AustraByteBuildVersion": full_version,
+                       "AustraByteRevision": revision,
+                       "LSMinimumSystemVersion": "15.0",
+                       "NSHighResolutionCapable": True}, stream)
+    (resources / "qt.conf").write_text("[Paths]\nPrefix = .\nPlugins = PlugIns\nLibraries = Frameworks\n")
+    for name in ("libqcocoa.dylib", "libqminimal.dylib"):
+        source = (prefix / "plugins/platforms" / name).resolve(strict=True)
+        source.relative_to((prefix / "plugins").resolve(strict=True))
+        if not source.is_file() or macho_metadata(source) not in (6, 8):
+            raise ValueError("Invalid native platform plugin: " + name)
+        shutil.copyfile(source, plugins / name)
+        (plugins / name).chmod(0o755)
+    pending = [binary, *sorted(plugins.glob("*.dylib"))]
+    seen = set()
+    while pending:
+        target = pending.pop(0)
+        if target in seen:
+            continue
+        seen.add(target)
+        kind, rpaths, identity, dependencies = inspect_macho(target)
+        arguments = []
+        for dependency in dependencies:
+            if system_dependency(dependency):
+                continue
+            name, source = qt_dependency(dependency, prefix)
+            destination = frameworks / name
+            if not destination.exists():
+                shutil.copyfile(source, destination)
+                destination.chmod(0o755)
+                pending.append(destination)
+            if dependency != "@rpath/" + name:
+                arguments += ["-change", dependency, "@rpath/" + name]
+        if kind == 6 and identity != "@rpath/" + target.name:
+            arguments += ["-id", "@rpath/" + target.name]
+        relative = bundle_rpath(target, frameworks)
+        if rpaths != [relative]:
+            for old in rpaths:
+                if old != relative:
+                    arguments += ["-delete_rpath", old]
+            if relative not in rpaths:
+                arguments += ["-add_rpath", relative]
+        if arguments:
+            subprocess.run(["/usr/bin/install_name_tool", *arguments, str(target)], check=True, timeout=120)
+    # Sign each modified code object first, then the containing app. This
+    # is ad-hoc CI signing only, never Developer ID or notarization.
+    for target in list(app_executables(app))[1:]:
+        subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(target)],
+                       check=True, timeout=120)
+    subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none", str(app)],
+                   check=True, timeout=120)
+    verify_app_links(app)
+
+
+def verify_macos_gui(directory):
+    app = directory / "AustraByte Development.app"
+    gui = app / "Contents/MacOS/austrabyte-qt"
+    verify_app_links(app)
+    # No build-tree libraries or plugin overrides may be inherited.
+    env = {k: v for k, v in os.environ.items()
+           if not k.startswith(("DYLD_", "LD_", "QT_", "QML"))}
+    env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+    env["AUSTRABYTE_MINE_GENESIS"] = env["AUSTRABYTE_MINE_FIRST_BLOCK"] = "0"
+    daemon, cli = (directory / "bin" / name for name in ("austrabyted", "austrabyte-cli"))
+    assert "AustraByte private development Qt wallet" in run(gui, "-help", env=env).stdout
+    with tempfile.TemporaryDirectory(prefix="abyte-gui-", dir="/tmp") as temp:
+        root = pathlib.Path(temp).resolve()
+        for name in ("home", "tmp", "config", "data", "cache", "node", "foreign"):
+            (root / name).mkdir(mode=0o700)
+        env.update(HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
+                   XDG_CONFIG_HOME=str(root / "config"), XDG_DATA_HOME=str(root / "data"),
+                   XDG_CACHE_HOME=str(root / "cache"))
+        foreign = root / "foreign"
+        (foreign / "wallet.dat").write_bytes(b"disposable foreign sentinel")
+        for args in ((), ("-conf=legacy.conf",), ("-datadir=relative",), ("-datadir=" + str(foreign),)):
+            result = run(gui, *args, check=False, env=env)
+            if result.returncode != 1:
+                raise ValueError("Relocated GUI accepted invalid arguments or crashed: " + result.stderr)
+        assert list(foreign.iterdir()) == [foreign / "wallet.dat"]
+        assert (foreign / "wallet.dat").read_bytes() == b"disposable foreign sentinel"
+        data = root / "node"
+        argument = "-datadir=" + str(data)
+        initial = json.loads(run(daemon, argument, "-init", env=env).stdout)
+        assert initial["chain"] == "austrabyte-dev" and initial["genesis"] == GENESIS
+        password = "disposable package fixture only\n"
+        created = json.loads(subprocess.run([str(daemon), argument, "-walletcreate"], input=password * 2,
+                                           text=True, capture_output=True, env=env, check=True, timeout=60).stdout)
+        assert created["encrypted"] and created["key_count"] == 1
+        wallet = data / "abyte-wallet-v1.dat"
+        assert wallet.stat().st_mode & 0o077 == 0
+        before = wallet.read_bytes()
+        with (root / "node.log").open("w+") as node_log:
+            node = subprocess.Popen([str(daemon), argument, "-walletreadonly"], env=env, stdin=subprocess.PIPE,
+                                    stdout=node_log, stderr=subprocess.STDOUT, text=True, cwd=root)
+            try:
+                node.stdin.write(password)
+                node.stdin.close()
+                deadline = time.monotonic() + 30
+                while time.monotonic() < deadline:
+                    if node.poll() is not None:
+                        node_log.seek(0)
+                        raise ValueError("Relocated read-only node exited: " + node_log.read())
+                    result = run(cli, argument, "getdashboardinfo", check=False, env=env)
+                    if result.returncode == 0:
+                        snapshot = json.loads(result.stdout)
+                        break
+                    time.sleep(0.1)
+                else:
+                    raise ValueError("Relocated read-only control socket did not become ready")
+                chain, view = snapshot["chain"], snapshot["wallet"]
+                assert chain["genesis"] == chain["bestblockhash"] == GENESIS and chain["blocks"] == 0
+                assert chain["development_only"] and not chain["networkactive"] and not chain["mining_enabled"]
+                assert not chain["wallet_spending_enabled"] and view["watch_only"] and not view["private_keys_loaded"]
+                assert view["addresses"] == created["addresses"] and snapshot["pending"] == []
+                assert view["balances_abyte"]["available_confirmed"] == "0.00000000"
+                for platform_name, plugin_name in (("minimal:enable_fonts", "libqminimal.dylib"), ("cocoa", "libqcocoa.dylib")):
+                    with (root / (plugin_name + ".log")).open("w+") as log:
+                        window = subprocess.Popen([str(gui), argument], cwd=root, stdout=log, stderr=subprocess.STDOUT,
+                                                  env=dict(env, QT_QPA_PLATFORM=platform_name, QT_DEBUG_PLUGINS="1"))
+                        try:
+                            time.sleep(3.5)
+                            if window.poll() is not None:
+                                log.seek(0)
+                                raise ValueError("Relocated GUI exited: " + log.read())
+                        finally:
+                            if window.poll() is None:
+                                window.terminate()
+                                try:
+                                    window.wait(timeout=10)
+                                except subprocess.TimeoutExpired:
+                                    window.kill()
+                                    window.wait(timeout=5)
+                            log.seek(0)
+                            report = log.read()
+                            print(report, end="")
+                        expected_plugin = str(app / "Contents/PlugIns/platforms" / plugin_name)
+                        if not any(expected_plugin in line and "loaded library" in line for line in report.splitlines()):
+                            raise ValueError("Could not verify loaded bundled platform plugin: " + plugin_name)
+                        print("Verified extracted GUI launch:", platform_name)
+                run(cli, argument, "stop", env=env)
+                node.wait(timeout=15)
+                assert node.returncode == 0 and wallet.read_bytes() == before
+                assert not (data / "wallet.dat").exists() and not (data / "austrabyte.conf").exists()
+            finally:
+                if node.poll() is None:
+                    node.kill()
+                    node.wait(timeout=10)
+
+
+def package_mode(path):
+    if path.startswith("bin/") or "/Contents/MacOS/" in path or path.endswith(".dylib"):
+        return 0o755
+    return 0o644
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--revision", required=True)
@@ -160,10 +444,11 @@ def main():
     if not ((platform.system() == "Linux" and architecture in ("x86_64", "aarch64"))
             or (darwin and architecture == "x86_64")):
         raise ValueError("Require native Linux x86-64/ARM64 or Intel macOS 15")
-    if darwin and (platform.mac_ver()[0].split(".")[0] != "15" or args.with_qt):
-        raise ValueError("The Intel macOS 15 package gate is headless only")
+    if darwin and platform.mac_ver()[0].split(".")[0] != "15":
+        raise ValueError("Require native Intel macOS 15")
+    mac_gui = darwin and args.with_qt
     executable = macho if darwin else elf
-    profile = "private-macos15-intel-headless" if darwin else "private-linux-" + architecture
+    profile = ("private-macos15-intel-qt" if mac_gui else "private-macos15-intel-headless") if darwin else "private-linux-" + architecture
     if not re.fullmatch(r"[0-9a-f]{40}", args.revision) or args.epoch < 0:
         raise ValueError("Require a complete revision and nonnegative commit epoch")
     args.output.mkdir(parents=True, exist_ok=True)
@@ -173,7 +458,20 @@ def main():
     for path in ("secp256k1/COPYING", "univalue/COPYING", "leveldb/LICENSE", "crypto/ctaes/COPYING"):
         files["share/licenses/austrabyte-development/" + path] = (ROOT / "src" / path).read_bytes()
     if args.with_qt:
-        files["bin/austrabyte-qt"] = elf(ROOT / "src/qt/austrabyte-qt")
+        if mac_gui:
+            prefix = pathlib.Path(os.environ["QT_NATIVE_PREFIX"]).resolve(strict=True)
+            if (prefix / ".complete").read_text().strip() != "shared":
+                raise ValueError("Require verified pinned native shared Qt")
+            with tempfile.TemporaryDirectory(prefix="abyte-app-", dir="/tmp") as temp:
+                app = pathlib.Path(temp).resolve() / "AustraByte Development.app"
+                stage_macos_app(app, prefix, args.revision)
+                for entry in sorted(app.rglob("*")):
+                    if entry.is_symlink():
+                        raise ValueError("Unexpected symlink in private app: " + str(entry))
+                    if entry.is_file():
+                        files[entry.relative_to(app.parent).as_posix()] = entry.read_bytes()
+        else:
+            files["bin/austrabyte-qt"] = elf(ROOT / "src/qt/austrabyte-qt")
         files["share/austrabyte-development/icon.png"] = (ROOT / "src/qt/res/austrabyte/icon.png").read_bytes()
         if os.environ.get("QT_NATIVE_PREFIX"):
             licenses = pathlib.Path(os.environ["QT_NATIVE_PREFIX"]) / "share/licenses"
@@ -195,7 +493,15 @@ def main():
         "Qt builds require compatible system Qt 6.8+ libraries, platform plugins and fonts.\n"
         "This is a matching-build-OS development bundle, not a cross-distribution or public release installer.\n"
         "Preserve COPYING and the upstream source/provenance documents.\n").encode()
-    if darwin:
+    if mac_gui:
+        files["README.txt"] = (
+            "AustraByte Development - private Intel macOS 15 GUI bundle\n"
+            "Includes the daemon, CLI and read-only Qt app with pinned Qt libraries.\n"
+            "Run the app executable with an explicit initialized private datadir; it never starts a node.\n"
+            "Ad-hoc signed for development testing only; not Developer ID signed or notarized.\n"
+            "No public network, real-value funds, installation or migration. Not an approved release asset.\n"
+            "Preserve COPYING and all included Qt and upstream notices.\n").encode()
+    elif darwin:
         files["README.txt"] = (
             "AustraByte Development - private Intel macOS 15 headless bundle\n"
             "No public network or real-value funds. No automatic installation, services, ports or wallet migration.\n"
@@ -206,7 +512,7 @@ def main():
                 "profile": profile, "qt": args.with_qt,
                 "files": {path: hashlib.sha256(data).hexdigest() for path, data in sorted(files.items())}}
     files["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
-    target = "macos15-intel-headless" if darwin else "linux-" + architecture
+    target = ("macos15-intel" if mac_gui else "macos15-intel-headless") if darwin else "linux-" + architecture
     name = "austrabyte-development-" + target + "-" + args.revision[:12] + ("-qt" if args.with_qt else "")
     archive = args.output / (name + ".tar.gz")
     if archive.exists():
@@ -216,28 +522,32 @@ def main():
             for path, data in sorted(files.items()):
                 member = tarfile.TarInfo(name + "/" + path)
                 member.size = len(data)
-                member.mode = 0o755 if path.startswith("bin/") else 0o644
+                member.mode = package_mode(path)
                 member.mtime = args.epoch
                 package.addfile(member, io.BytesIO(data))
     with tempfile.TemporaryDirectory(prefix="abyte-bundle-", dir="/tmp") as temp:
-        root = pathlib.Path(temp)
+        root = pathlib.Path(temp).resolve()
         with tarfile.open(archive, "r:gz") as package:
             expected = {name + "/" + path for path in files}
             members = package.getmembers()
             assert len(members) == len(expected) and {item.name for item in members} == expected
             assert all(item.isfile() and item.uid == item.gid == 0 and item.mtime == args.epoch
-                       and item.mode == (0o755 if item.name.startswith(name + "/bin/") else 0o644)
+                       and item.mode == package_mode(item.name[len(name) + 1:])
                        for item in members)
             package.extractall(root, filter="data")
         for path, content in files.items():
             assert (root / name / path).read_bytes() == content
-        verify_relocation(root / name, args.with_qt)
+        verify_relocation(root / name, args.with_qt and not mac_gui)
+        if mac_gui:
+            verify_macos_gui(root / name)
     print("AUSTRABYTE_PRIVATE_PACKAGE=1 qt=" + str(args.with_qt).lower() + " files=" + str(len(files)))
     print(json.dumps(manifest, sort_keys=True))
     checksum = hashlib.sha256(archive.read_bytes()).hexdigest()
     with (args.output / (archive.name + ".sha256")).open("x", encoding="ascii") as receipt:
         receipt.write(checksum + "  " + archive.name + "\n")
-    if darwin:
+    if mac_gui:
+        print("AUSTRABYTE_MACOS_GUI_PACKAGE=1")
+    elif darwin:
         print("AUSTRABYTE_MACOS_HEADLESS_PACKAGE=1")
     print("SHA256 " + checksum + "  " + archive.name)
 
