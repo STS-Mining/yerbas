@@ -46,7 +46,8 @@ public:
             for (const int sig : signals) {
                 struct sigaction action{}, old{};
                 action.sa_handler = sig == SIGTSTP ? SIG_IGN : Interrupt;
-                ::sigemptyset(&action.sa_mask);
+                // Darwin exposes sigemptyset as a function-like macro.
+                (void)sigemptyset(&action.sa_mask);
                 if (::sigaction(sig, &action, &old) != 0)
                     throw L::SystemError("install wallet terminal signal handler");
                 previous.push_back(old);
