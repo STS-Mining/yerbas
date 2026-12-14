@@ -225,6 +225,7 @@ EXTRA_DIST += \
 EXTRA_DIST += README.md README.yerbas.md ci/test_austrabyte_posix.cpp ci/test_austrabyte_private_file.cpp ci/test_austrabyte_windows.cpp ci/test_austrabyte_windows_private_file.cpp ci/test_austrabyte_windows_secret_input.cpp
 EXTRA_DIST += doc/austrabyte-release-targets.json ci/tests/test_austrabyte_source_build.py ci/austrabyte-macos-build.sh
 EXTRA_DIST += build.properties ci/austrabyte_release_contract.py ci/tests/test_austrabyte_release_contract.py
+EXTRA_DIST += ci/austrabyte_release_evidence.py ci/tests/test_austrabyte_release_evidence.py
 EXTRA_DIST += ci/austrabyte-windows-build.sh ci/austrabyte_windows_fixtures.py ci/package_austrabyte_windows.py
 EXTRA_DIST += ci/package_austrabyte_development.py ci/verify_private_austrabyte_identity.py \
   ci/verify_austrabyte_source_build.py ci/verify_austrabyte_report.py \

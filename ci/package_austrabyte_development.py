@@ -18,6 +18,7 @@ import tempfile
 import time
 
 from austrabyte_release_contract import candidate_asset
+from austrabyte_release_evidence import emit_receipt
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
@@ -572,6 +573,12 @@ def main():
         print("AUSTRABYTE_MACOS_HEADLESS_PACKAGE=1")
     print("SHA256 " + checksum + "  " + archive.name)
     if candidate:
+        notices = {"COPYING": files["COPYING"],
+                   "UPSTREAM-README.md": (ROOT / "README.yerbas.md").read_bytes()}
+        notices.update({path: data for path, data in files.items() if path.startswith("share/licenses/")})
+        for recipe in sorted((ROOT / "depends/packages").glob("*.mk")):
+            notices["depends/recipes/" + recipe.name] = recipe.read_bytes()
+        emit_receipt(args.output, args.release_target, args.revision, archive, manifest, notices)
         print("AUSTRABYTE_RELEASE_CANDIDATE=1 target=" + args.release_target + " archive=" + archive.name)
 
 

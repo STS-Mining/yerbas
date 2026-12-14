@@ -19,6 +19,7 @@ import zipfile
 
 import austrabyte_windows_fixtures as fixtures
 from austrabyte_release_contract import candidate_asset
+from austrabyte_release_evidence import emit_receipt
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
@@ -228,6 +229,7 @@ def main():
         (args.output / "SHA256SUMS").write_text(
             "".join(f"{sha(path.read_bytes())}  {path.name}\n" for path in (binary, notice_zip, provenance_path)),
             encoding="ascii")
+        emit_receipt(args.output, "win64", args.revision, binary, manifest, notices)
         print("AUSTRABYTE_WINDOWS_PRIVATE_PACKAGE=1", flush=True)
         print("AUSTRABYTE_RELEASE_CANDIDATE=1 target=win64 archive=" + binary.name, flush=True)
 

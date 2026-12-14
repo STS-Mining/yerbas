@@ -54,6 +54,7 @@ DIST_FILES = (
     "ci/package_austrabyte_development.py", "ci/verify_private_austrabyte_identity.py",
     "doc/austrabyte-release-platforms.md", "doc/austrabyte-release-targets.json",
     "build.properties", "ci/austrabyte_release_contract.py", "ci/tests/test_austrabyte_release_contract.py",
+    "ci/austrabyte_release_evidence.py", "ci/tests/test_austrabyte_release_evidence.py",
     "doc/austrabyte-development-package.md", "doc/screenshots/austrabyte-private-wallet.png",
     "ci/verify_austrabyte_source_build.py",
     "ci/verify_austrabyte_report.py", "ci/verify_austrabyte_optional.py", "ci/test_austrabyte_local_runtime.py",

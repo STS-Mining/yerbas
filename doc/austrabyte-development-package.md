@@ -91,3 +91,17 @@ private runtime regression then exercises the newly rebuilt node and CLI.
 The Qt profile also reruns all eight suites from the extracted sources and
 checks their reports. Logs and XML are retained; temporary builds are removed.
 A successful layout/hash inspection alone does not establish this rebuild.
+
+## Combined native release evidence
+
+Each target-named package emits a standard receipt only after its existing
+extraction and runtime verification. A separate job waits for all eight native
+targets and independent source rebuilds. It rejects missing/duplicate targets,
+wrong names, versions or revisions, public-network flags, and mismatched notice
+archives or member hashes. Notices retain target-specific paths and upstream
+attribution. SHA256SUMS and BUILD-PROVENANCE.json record all eight package hashes.
+
+This stage retains receipts and licensing evidence only. Binary hashes are
+attested by native jobs; the aggregate does not download or rehash binaries.
+Source-hosted GitHub archives and private retention/reverification of the actual
+binary set remain separate milestones. No public release is created.

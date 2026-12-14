@@ -183,6 +183,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/austrabyte-qt-ccache
           key: austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload verified native release receipts and notices only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: austrabyte-release-debian13
+          path: |
+            ci-qt-evidence/run-*/release-receipt-*.json
+            ci-qt-evidence/run-*/BUILD-NOTICES-*.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload optional verification evidence only
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -352,6 +361,15 @@ jobs:
         with:
           path: qt-native
           key: austrabyte-native-qt-${{ steps.cache-scope.outputs.scope }}
+      - name: Upload verified native release receipts and notices only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: austrabyte-release-${{ matrix.target }}
+          path: |
+            ci-qt-evidence/run-*/release-receipt-*.json
+            ci-qt-evidence/run-*/BUILD-NOTICES-*.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload optional verification evidence only
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -659,6 +677,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/austrabyte-mingw-ccache
           key: ${{ steps.mingw-object-cache.outputs.cache-primary-key }}
+      - name: Upload verified native release receipts and notices only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: austrabyte-release-win64
+          path: |
+            windows-ci-logs/verified-package/release-receipt-*.json
+            windows-ci-logs/verified-package/BUILD-NOTICES-*.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload Windows diagnostic evidence only
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -847,6 +874,15 @@ jobs:
         with:
           path: ${{ runner.temp }}/austrabyte-macos-ccache
           key: austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload verified native release receipts and notices only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: austrabyte-release-macos15-intel
+          path: |
+            ci-macos-evidence/run-*/release-receipt-*.json
+            ci-macos-evidence/run-*/BUILD-NOTICES-*.zip
+          if-no-files-found: error
+          retention-days: 14
       - name: Upload native macOS verification evidence only
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -862,4 +898,28 @@ jobs:
             ci-macos-evidence/run-*/source-test-results/test-results/*.log
             ci-macos-evidence/run-*/source-test-results/test-results/*.png
             ci-macos-evidence/run-*/result.txt
+          retention-days: 14
+
+  combined-release-evidence:
+    name: Verify combined eight-target receipts and licensing
+    if: github.ref == 'refs/heads/new-coin'
+    needs: [debian13-qt, ubuntu-release-qt, windows-transport, macos-private-backend]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+      - name: Test release evidence rejection cases
+        run: python3 -m unittest discover -s ci/tests -p 'test_austrabyte_release_*.py' -v
+      - name: Download receipts and notices from this workflow run
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131
+        with:
+          pattern: austrabyte-release-*
+          path: release-inputs
+      - name: Verify all eight native receipts and combine metadata
+        run: python3 ci/austrabyte_release_evidence.py --inputs release-inputs --output combined-release-evidence --revision "${{ github.sha }}"
+      - name: Upload combined metadata and licensing evidence only
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: austrabyte-combined-release-evidence
+          path: combined-release-evidence/
+          if-no-files-found: error
           retention-days: 14
