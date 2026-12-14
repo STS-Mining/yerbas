@@ -1,10 +1,16 @@
-# Private Linux development packages
+# Private native development packages
 
-The checked development profile supports Linux x86-64. The headless profile
-uses Ubuntu 24.04; the optional Qt profile uses Debian 13 system Qt 6.8+.
-The private backend has not been ported to Windows or macOS. Inherited
-installers retain their inherited identity and are not AustraByte packages.
-Further platform scope is a separate decision, not an automatic relabeling.
+The checked Linux x86-64 profiles use Ubuntu 24.04 headless and Debian 13
+system Qt 6.8+. Windows native daemon, CLI, Qt and ZIP passed build #90;
+the Intel macOS 15 private backend and independent source rebuild passed #99.
+The next macOS gate builds and tests a headless development tar.gz with the
+native daemon and CLI, validates Intel Mach-O headers, rejects non-system
+dynamic-library references, verifies archive bytes and modes, exercises the
+extracted programs against a disposable private node, and records its SHA-256.
+It does not yet establish macOS GUI support or satisfy the complete macOS
+release target. Its development-only name is intentionally distinct from the
+release contract in austrabyte-release-targets.json. No binaries are uploaded.
+Inherited installers retain their identity and are not AustraByte packages.
 
 After the matching development build passes, create and verify its bundle:
 

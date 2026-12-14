@@ -67,4 +67,8 @@ run private-branding python3 ci/verify_private_austrabyte_identity.py
 run source-rebuild python3 ci/verify_austrabyte_source_build.py --archive "${archives[0]}" \
     --logs "$logs" --site "$site" --prefix "$root/depends/$host" --jobs "$jobs"
 grep -Fq 'AUSTRABYTE_SOURCE_REBUILD=1' "$logs/source-rebuild.log"
+# Verify the freshly extracted private headless package; never publish the archive.
+run development-package python3 ci/package_austrabyte_development.py \
+    --revision "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" --output "$logs"
+grep -Fq 'AUSTRABYTE_MACOS_HEADLESS_PACKAGE=1' "$logs/development-package.log"
 printf 'AUSTRABYTE_MACOS_PRIVATE_BACKEND=1\n' | tee "$logs/result.txt"
