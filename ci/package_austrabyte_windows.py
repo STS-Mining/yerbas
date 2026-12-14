@@ -6,6 +6,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import struct
@@ -17,6 +18,7 @@ import time
 import zipfile
 
 import austrabyte_windows_fixtures as fixtures
+from austrabyte_release_contract import candidate_asset
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
@@ -140,8 +142,9 @@ def main():
     assert os.name == "nt" and struct.calcsize("P") == 8
     assert re.fullmatch("[0-9a-f]{40}", args.revision)
     args.output.mkdir(parents=True, exist_ok=False)
-    version = re.search(r"^release-version=(.+)$", (ROOT / "build.properties").read_text(), re.M).group(1)
-    assert re.fullmatch(r"[0-9]+(?:\.[0-9]+)+", version)
+    if platform.machine().lower() not in ("amd64", "x86_64"):
+        raise ValueError("Require native Windows x64")
+    version, asset = candidate_asset(ROOT, "win64", "Windows 64-bit", "x86_64", ".zip")
     toolchain = pathlib.Path(sys.executable).resolve().parent.parent
     deploy = shutil.which("windeployqt6") or shutil.which("windeployqt")
     if not deploy:
@@ -183,10 +186,10 @@ def main():
             "See BUILD-NOTICES and BUILD-PROVENANCE for licence and source information.\n"
         ).encode()
         manifest = {"application": "AustraByte Development", "profile": "private-windows-x86_64",
-                    "revision": args.revision, "version": version, "public_network": False,
+                    "revision": args.revision, "version": version, "target": "win64", "public_network": False,
                     "files": {name: sha(data) for name, data in sorted(files.items())}}
         files["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
-        binary = args.output / f"austrabyte-win64-x86-release-{version}.zip"
+        binary = args.output / asset
         archive(binary, files)
         destination = pathlib.Path(temp) / "extracted"
         verify_zip(binary, files, destination)
@@ -226,6 +229,7 @@ def main():
             "".join(f"{sha(path.read_bytes())}  {path.name}\n" for path in (binary, notice_zip, provenance_path)),
             encoding="ascii")
         print("AUSTRABYTE_WINDOWS_PRIVATE_PACKAGE=1", flush=True)
+        print("AUSTRABYTE_RELEASE_CANDIDATE=1 target=win64 archive=" + binary.name, flush=True)
 
 if __name__ == "__main__":
     main()

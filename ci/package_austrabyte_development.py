@@ -17,6 +17,8 @@ import tarfile
 import tempfile
 import time
 
+from austrabyte_release_contract import candidate_asset
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 GENESIS = "d267b92f7d61790d89b75aae8b209ae26d24c249aa3f75cc0beda2c6567862e7"
 
@@ -438,6 +440,7 @@ def main():
     parser.add_argument("--epoch", required=True, type=int)
     parser.add_argument("--output", required=True, type=pathlib.Path)
     parser.add_argument("--with-qt", action="store_true")
+    parser.add_argument("--release-target", help="Exact native private candidate target from the release contract")
     args = parser.parse_args()
     darwin = platform.system() == "Darwin"
     architecture = platform.machine()
@@ -446,6 +449,19 @@ def main():
         raise ValueError("Require native Linux x86-64/ARM64 or Intel macOS 15")
     if darwin and platform.mac_ver()[0].split(".")[0] != "15":
         raise ValueError("Require native Intel macOS 15")
+    candidate = None
+    if args.release_target:
+        if not args.with_qt:
+            raise ValueError("Release candidates require the private Qt frontend")
+        if darwin:
+            native_os = "macOS " + platform.mac_ver()[0].split(".")[0]
+        else:
+            release = platform.freedesktop_os_release()
+            distro = {"debian": "Debian", "ubuntu": "Ubuntu"}.get(release.get("ID"))
+            if distro is None:
+                raise ValueError("Unsupported native release distribution")
+            native_os = distro + " " + release["VERSION_ID"]
+        candidate = candidate_asset(ROOT, args.release_target, native_os, architecture, ".tar.gz")
     mac_gui = darwin and args.with_qt
     executable = macho if darwin else elf
     profile = ("private-macos15-intel-qt" if mac_gui else "private-macos15-intel-headless") if darwin else "private-linux-" + architecture
@@ -511,9 +527,14 @@ def main():
     manifest = {"application": "AustraByte Development", "revision": args.revision,
                 "profile": profile, "qt": args.with_qt,
                 "files": {path: hashlib.sha256(data).hexdigest() for path, data in sorted(files.items())}}
+    if candidate:
+        version, asset = candidate
+        manifest.update(target=args.release_target, version=version, public_network=False)
     files["manifest.json"] = (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode()
     target = ("macos15-intel" if mac_gui else "macos15-intel-headless") if darwin else "linux-" + architecture
     name = "austrabyte-development-" + target + "-" + args.revision[:12] + ("-qt" if args.with_qt else "")
+    if candidate:
+        name = asset.removesuffix(".tar.gz")
     archive = args.output / (name + ".tar.gz")
     if archive.exists():
         raise ValueError("Refusing to overwrite an existing bundle")
@@ -550,6 +571,8 @@ def main():
     elif darwin:
         print("AUSTRABYTE_MACOS_HEADLESS_PACKAGE=1")
     print("SHA256 " + checksum + "  " + archive.name)
+    if candidate:
+        print("AUSTRABYTE_RELEASE_CANDIDATE=1 target=" + args.release_target + " archive=" + archive.name)
 
 
 if __name__ == "__main__":

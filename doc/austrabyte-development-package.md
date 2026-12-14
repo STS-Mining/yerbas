@@ -17,9 +17,16 @@ it rechecks code signatures and dependency paths, rejects foreign/default
 directories, and launches the extracted GUI with both platform plugins
 against a disposable authenticated read-only node. It checks that the wallet
 is unchanged and records the archive SHA-256. The app is not Developer ID
-signed or notarized, and does not imply public release approval. Development
-archive names remain distinct from the final release asset contract. Only
-verification evidence is uploaded.
+signed or notarized, and does not imply public release approval. Manual development and headless archive names remain distinct from the
+release asset contract. After build #104 passed all eight native gates,
+CI now selects the manifest-defined, versioned candidate archive name on
+each matching native Qt profile. The packagers verify the actual archive
+under that name and record its target, revision, version and checksums.
+The full existing native runtime, GUI relocation and independent source
+rebuild gates remain required. Only verification evidence is uploaded;
+candidate archives are not retained as public-repository artifacts.
+Combined release metadata and private integrated asset retention remain
+separate validation milestones.
 Inherited installers retain their identity and are not AustraByte packages.
 
 After the matching development build passes, create and verify its bundle:

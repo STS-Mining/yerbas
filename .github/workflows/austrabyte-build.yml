@@ -104,6 +104,7 @@ jobs:
       CCACHE_MAXSIZE: 1G
       CCACHE_COMPILERCHECK: content
       AUSTRA_QT_MODE: system
+      AUSTRA_RELEASE_TARGET: debian13
     steps:
       - name: Install native tools and Debian Qt 6 development packages
         run: |
@@ -240,6 +241,7 @@ jobs:
       CCACHE_MAXSIZE: 1G
       CCACHE_COMPILERCHECK: content
       AUSTRA_QT_MODE: system
+      AUSTRA_RELEASE_TARGET: ${{ matrix.target }}
       AUSTRA_EXPECT_HOST: ${{ matrix.host }}
       AUSTRA_BUILD_PINNED_QT: ${{ matrix.pinned }}
     steps:
@@ -694,6 +696,7 @@ jobs:
       CCACHE_MAXSIZE: 1G
       CCACHE_COMPILERCHECK: content
       AUSTRA_QT_MODE: system
+      AUSTRA_RELEASE_TARGET: macos15-intel
       CXXFLAGS: -O2 -g1 -Wno-enum-constexpr-conversion -D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09

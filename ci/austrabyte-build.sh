@@ -335,10 +335,17 @@ run private-product-branding python3 ci/verify_private_austrabyte_identity.py
 grep -Fq 'AUSTRABYTE_PRIVATE_PRODUCT_BRANDING=1' "$logs/private-product-branding.log"
 package_qt=()
 if [[ "$qt_mode" == system ]]; then package_qt+=(--with-qt); fi
+package_target=()
+if [[ -n ${AUSTRA_RELEASE_TARGET:-} ]]; then
+    package_target=(--release-target "$AUSTRA_RELEASE_TARGET")
+fi
 run development-package python3 ci/package_austrabyte_development.py \
     --revision "$(git rev-parse HEAD)" --epoch "$(git show -s --format=%ct HEAD)" \
-    --output "$logs" "${package_qt[@]}"
+    --output "$logs" "${package_qt[@]}" "${package_target[@]}"
 grep -Fq 'AUSTRABYTE_PRIVATE_PACKAGE=1' "$logs/development-package.log"
+if [[ -n ${AUSTRA_RELEASE_TARGET:-} ]]; then
+    grep -Fq "AUSTRABYTE_RELEASE_CANDIDATE=1 target=$AUSTRA_RELEASE_TARGET archive=" "$logs/development-package.log"
+fi
 run source-rebuild python3 ci/verify_austrabyte_source_build.py \
     --archive "${archives[0]}" --logs "$logs" --site "$site" \
     --prefix "$root/depends/$host" --jobs "$jobs" "${package_qt[@]}"
