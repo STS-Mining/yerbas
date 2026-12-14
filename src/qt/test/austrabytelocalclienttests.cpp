@@ -73,6 +73,22 @@ void privateFixtureDirectory(const QString&) {}
 }
 #endif
 
+QString AustraByteLocalClientTests::fixtureTemplate(const QString& name)
+{
+#if defined(_WIN32)
+    return QDir::tempPath() + QLatin1Char('/') + name;
+#else
+    // The permissioned QLocalServer creates an additional temporary socket
+    // before renaming it. Keep both socket paths below sockaddr_un limits,
+    // including in the independent source build with a longer TMPDIR.
+    // QTemporaryDir creates an exclusive, owner-only directory and removes it.
+    const QString root = QDir(QStringLiteral("/tmp")).canonicalPath();
+    if (root.isEmpty())
+        throw std::runtime_error("Cannot resolve the private Qt fixture temporary root");
+    return root + QLatin1Char('/') + name;
+#endif
+}
+
 QString AustraByteLocalClientTests::binary(const QString& name) const
 {
     QDir build(QCoreApplication::applicationDirPath());
@@ -149,7 +165,7 @@ void AustraByteLocalClientTests::livePrivateSnapshot()
 
 void AustraByteLocalClientTests::exactAmountRendering()
 {
-    QTemporaryDir fake(QDir::tempPath() + "/abyte-qt-amount-XXXXXX");
+    QTemporaryDir fake(fixtureTemplate(QStringLiteral("abyte-qt-amount-XXXXXX")));
     QVERIFY(fake.isValid());
     privateFixtureDirectory(fake.path());
     AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
@@ -168,7 +184,8 @@ void AustraByteLocalClientTests::exactAmountRendering()
 #else
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
-    QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+    QVERIFY2(server.listen(fake.path() + "/abyte-control.sock"),
+             qPrintable(fake.path() + QStringLiteral(": ") + server.errorString()));
     connect(&server, &QLocalServer::newConnection, &server, [&server, packet] {
         auto* socket = server.nextPendingConnection();
         QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, packet] {
@@ -227,7 +244,7 @@ void AustraByteLocalClientTests::privateWindowAndDisconnect()
 
 void AustraByteLocalClientTests::rejectForeignDirectories()
 {
-    QTemporaryDir foreign(QDir::tempPath() + "/abyte-qt-foreign-XXXXXX");
+    QTemporaryDir foreign(fixtureTemplate(QStringLiteral("abyte-qt-foreign-XXXXXX")));
     QVERIFY(foreign.isValid());
     privateFixtureDirectory(foreign.path());
     QFile sentinel(foreign.path() + "/wallet.dat");
@@ -294,7 +311,7 @@ void AustraByteLocalClientTests::rejectAmountsAndTipChanges()
 
 void AustraByteLocalClientTests::rejectedPacket(const QByteArray& packet)
 {
-    QTemporaryDir fake(QDir::tempPath() + "/abyte-qt-packet-XXXXXX");
+    QTemporaryDir fake(fixtureTemplate(QStringLiteral("abyte-qt-packet-XXXXXX")));
     QVERIFY(fake.isValid());
     privateFixtureDirectory(fake.path());
     AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
@@ -303,7 +320,8 @@ void AustraByteLocalClientTests::rejectedPacket(const QByteArray& packet)
 #else
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
-    QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+    QVERIFY2(server.listen(fake.path() + "/abyte-control.sock"),
+             qPrintable(fake.path() + QStringLiteral(": ") + server.errorString()));
     connect(&server, &QLocalServer::newConnection, &server, [&server, packet] {
         auto* socket = server.nextPendingConnection();
         QObject::connect(socket, &QLocalSocket::readyRead, socket, [socket, packet] {
@@ -333,7 +351,7 @@ void AustraByteLocalClientTests::rejectBrokenFrames()
 
 void AustraByteLocalClientTests::timeoutAndOverlap()
 {
-    QTemporaryDir fake(QDir::tempPath() + "/abyte-qt-slow-XXXXXX");
+    QTemporaryDir fake(fixtureTemplate(QStringLiteral("abyte-qt-slow-XXXXXX")));
     QVERIFY(fake.isValid());
     privateFixtureDirectory(fake.path());
     AustrabyteLocal::WriteIdentity(fs::path(fake.path().toStdString()));
@@ -342,7 +360,8 @@ void AustraByteLocalClientTests::timeoutAndOverlap()
 #else
     QLocalServer server;
     server.setSocketOptions(QLocalServer::UserAccessOption);
-    QVERIFY(server.listen(fake.path() + "/abyte-control.sock"));
+    QVERIFY2(server.listen(fake.path() + "/abyte-control.sock"),
+             qPrintable(fake.path() + QStringLiteral(": ") + server.errorString()));
 #endif
     AustraByteLocalClient client(fake.path());
     QSignalSpy errors(&client, &AustraByteLocalClient::unavailable);

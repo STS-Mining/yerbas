@@ -10,7 +10,8 @@
 class AustraByteLocalClientTests : public QObject
 {
     Q_OBJECT
-    QTemporaryDir directory{QDir::tempPath() + QStringLiteral("/abyte-qt-XXXXXX")};
+    static QString fixtureTemplate(const QString& name);
+    QTemporaryDir directory{fixtureTemplate(QStringLiteral("abyte-qt-XXXXXX"))};
     QProcess node;
     QJsonObject sample;
     QString binary(const QString& name) const;

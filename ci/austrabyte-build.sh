@@ -226,7 +226,33 @@ mkdir -p "$logs/test-home" "$logs/test-tmp" "$logs/test-config" "$logs/test-data
 export HOME="$logs/test-home" TMPDIR="$logs/test-tmp" XDG_CONFIG_HOME="$logs/test-config" \
     XDG_DATA_HOME="$logs/test-data" XDG_CACHE_HOME="$logs/test-cache" AUSTRABYTE_MINE_GENESIS=0 AUSTRABYTE_MINE_FIRST_BLOCK=0
 run report-selftest python3 -m unittest discover -s ci/tests -p 'test_austrabyte_*.py' -v
-run fund-python python3 -m unittest discover -s contrib/austrabyte -p test_development_fund.py -v
+# Ubuntu 22.04 uses OpenSSL 3.0, where RIPEMD-160 may require its legacy
+# provider. Enable that provider only in the disposable fund-vector test
+# process, alongside the default provider; never change system policy.
+fund_hash_probe='import hashlib; assert hashlib.new("ripemd160", b"").hexdigest() == "9c1185a5c5e9fc54612808977ee8f548b2258d31"'
+fund_env=()
+if ! run fund-hash-probe python3 -c "$fund_hash_probe"; then
+    if [[ $(. /etc/os-release; printf '%s:%s' "$ID" "$VERSION_ID") != ubuntu:22.04 ]]; then
+        echo 'RIPEMD-160 probe failed outside the known Ubuntu 22.04 profile' >&2
+        exit 1
+    fi
+    fund_openssl_conf="$logs/fund-openssl.cnf"
+    cat > "$fund_openssl_conf" <<'OPENSSL'
+openssl_conf = openssl_init
+[openssl_init]
+providers = providers
+[providers]
+default = default_sect
+legacy = legacy_sect
+[default_sect]
+activate = 1
+[legacy_sect]
+activate = 1
+OPENSSL
+    fund_env=(env "OPENSSL_CONF=$fund_openssl_conf")
+    run fund-hash-provider-probe "${fund_env[@]}" python3 -c "$fund_hash_probe"
+fi
+run fund-python "${fund_env[@]}" python3 -m unittest discover -s contrib/austrabyte -p test_development_fund.py -v
 run genesis-serialization python3 contrib/austrabyte/genesis_candidate.py
 # Explicitly execute each new suite first, then the full native unit suite.
 # A zero exit status alone is insufficient: require complete XML evidence.

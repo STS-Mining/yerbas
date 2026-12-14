@@ -41,6 +41,11 @@ if [[ "$qt_mode" == system ]]; then
     run native-qt-version env PKG_CONFIG_PATH="$QT_NATIVE_PREFIX/lib/pkgconfig" pkg-config \
         --atleast-version=6.8 Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Core5Compat Qt6Test
     if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'qt_verified=true\n' >> "$GITHUB_OUTPUT"; fi
+    # The pinned shared Qt libraries use @rpath install names. Link the
+    # checkout AND independent source build against this verified native
+    # prefix. This is build/test linkage, not final GUI app deployment.
+    test -f "$QT_NATIVE_PREFIX/lib/libQt6Test.6.dylib"
+    export LDFLAGS="${LDFLAGS:-} -Wl,-rpath,$QT_NATIVE_PREFIX/lib"
 fi
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
@@ -79,6 +84,14 @@ if [[ "$qt_mode" == system ]]; then
     test -x src/qt/test/test_austrabyte-qt
     test -x src/qt/austrabyte-qt
     test -x src/qt/test/test_austrabyte-local-qt
+    # Retain actual load commands if dyld reports another missing library.
+    qt_test_binary="$root/src/qt/test/test_austrabyte-qt"
+    if [[ -f "$root/src/qt/test/.libs/test_austrabyte-qt" ]]; then
+        qt_test_binary="$root/src/qt/test/.libs/test_austrabyte-qt"
+    fi
+    run qt-linked-libraries /usr/bin/otool -L "$qt_test_binary"
+    run qt-load-commands /usr/bin/otool -l "$qt_test_binary"
+    grep -Fq "path $QT_NATIVE_PREFIX/lib (offset " "$logs/qt-load-commands.log"
     # Exercise inherited Qt unit fixtures only, never the normal GUI/node.
     # HOME, TMPDIR and XDG paths are already disposable and private.
     (cd "$logs"; run qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-qt")
