@@ -583,9 +583,30 @@ jobs:
             test "$verified" = 1
             /usr/bin/tar -xf "$archive"
             cd sed-4.10
-            export PATH="/opt/local/bin:/opt/local/libexec/gnubin:$PATH"
-            CC="$(xcrun --find clang)" CFLAGS="-O2" ./configure --disable-nls --prefix="$sed_work/install"
-            /opt/local/bin/gmake -j2 sed/sed
+            # Build the pinned native tool with an isolated Apple compiler environment.
+            # Run 97 failed the Autoconf compiler check before config.log was retained.
+            tool_logs="$GITHUB_WORKSPACE/ci-macos-evidence/run-tools"
+            mkdir -p "$tool_logs" "$sed_work/home" "$sed_work/tmp"
+            trap 'rc=$?; if [[ -f config.log ]]; then cp config.log "$tool_logs/gnu-sed-config.log" || true; fi; exit "$rc"' EXIT
+            developer_dir="${DEVELOPER_DIR:-$(/usr/bin/xcode-select -p)}"
+            sdk=$(DEVELOPER_DIR="$developer_dir" /usr/bin/xcrun --sdk macosx --show-sdk-path)
+            test -d "$sdk"
+            # Use Xcode's driver and linker, not a tool selected by MacPorts or
+            # unrelated runner flags. Keep this environment local to GNU Sed.
+            sed_env=(/usr/bin/env -i
+              "PATH=$shim:/usr/bin:/bin:/usr/sbin:/sbin:/opt/local/bin:/opt/local/libexec/gnubin"
+              "HOME=$sed_work/home" "TMPDIR=$sed_work/tmp"
+              "DEVELOPER_DIR=$developer_dir" "SDKROOT=$sdk" "LC_ALL=C"
+              "CC=/usr/bin/clang" "CFLAGS=-O2 -arch x86_64"
+              "CPPFLAGS=-isysroot $sdk" "LDFLAGS=-arch x86_64 -isysroot $sdk"
+              "MAKE=/opt/local/bin/gmake" "CONFIG_SITE=/dev/null")
+            printf 'Developer directory: %s\nSDK: %s\n' "$developer_dir" "$sdk" | tee "$tool_logs/gnu-sed-toolchain.log"
+            printf 'int main(void) { return 0; }\n' > "$sed_work/compiler-probe.c"
+            "${sed_env[@]}" /usr/bin/clang -v -arch x86_64 -isysroot "$sdk" \
+              "$sed_work/compiler-probe.c" -o "$sed_work/compiler-probe" 2>&1 | tee -a "$tool_logs/gnu-sed-toolchain.log"
+            "${sed_env[@]}" "$sed_work/compiler-probe"
+            "${sed_env[@]}" ./configure --disable-nls --prefix="$sed_work/install" 2>&1 | tee "$tool_logs/gnu-sed-configure.log"
+            "${sed_env[@]}" /opt/local/bin/gmake -j2 sed/sed 2>&1 | tee "$tool_logs/gnu-sed-build.log"
             test "$(printf "austra-byte\n" | ./sed/sed -E "s/-//")" = austrabyte
             cp sed/sed "$shim/sed"
           )
