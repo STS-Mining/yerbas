@@ -100,12 +100,18 @@ if [[ "$qt_mode" == system ]]; then
         -o test-results/qt-AustraByteLocalClientTests.xml,junitxml)
     private_gui=src/qt/austrabyte-qt
     if [[ -f src/qt/.libs/austrabyte-qt ]]; then private_gui=src/qt/.libs/austrabyte-qt; fi
-    nm -C "$private_gui" > "$logs/private-qt-symbols.log"
-    if grep -E 'AppInitMain|BitcoinApplication|CWallet::|WalletModel::|qInitResources_yerbas' "$logs/private-qt-symbols.log"; then
+    run private-qt-symbols /usr/bin/nm -C "$private_gui"
+    if grep -E 'AppInitMain|BitcoinApplication|CWallet::|WalletModel::|qInitResources_yerbas|qrc_yerbas' "$logs/private-qt-symbols.log"; then
         echo 'Inherited runtime, wallet or artwork linked into private Qt frontend' >&2
         exit 1
     fi
-    grep -Fq 'qInitResources_austrabyte_development' "$logs/private-qt-symbols.log"
+    # Apple Clang can inline the generated qInitResources function into
+    # the translation unit's constructor. Require a defined text symbol
+    # for the exact private resource initializer in either representation.
+    if ! grep -Eq '^[[:xdigit:]]+[[:space:]]+[tT][[:space:]]+(qInitResources_austrabyte_development\(\)|__GLOBAL__sub_I_qrc_austrabyte_development\.cpp)$' "$logs/private-qt-symbols.log"; then
+        echo 'Missing defined AustraByte Qt resource initializer' >&2
+        exit 1
+    fi
     printf 'AUSTRABYTE_PRIVATE_QT_ISOLATION=1\n' | tee "$logs/private-qt-isolation.log"
     run qt-reports python3 ci/verify_austrabyte_optional.py --qt-reports "$logs/test-results"
     grep -Fq 'AUSTRABYTE_QT_REPORTS=1' "$logs/qt-reports.log"
