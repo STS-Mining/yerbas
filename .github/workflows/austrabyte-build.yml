@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   ubuntu24:
-    # Build #91 passed; defer Ubuntu while validating Debian 13.
+    # Headless #91 passed; covered by the Ubuntu Qt matrix below.
     if: ${{ false }}
     runs-on: ubuntu-24.04
     timeout-minutes: 240
@@ -89,8 +89,8 @@ jobs:
           retention-days: 14
 
   debian13-qt:
-    # Build #92 passed; defer Debian while validating macOS.
-    if: ${{ false }}
+    # Revalidate the Debian Qt candidate.
+    if: github.ref == 'refs/heads/new-coin'
     name: Debian 13 Qt build and isolated tests
     runs-on: ubuntu-24.04
     container: debian:13@sha256:9c6e381421d0f48d1b8133e573f33c185ee16cbf505eda9c4a8a4791b25ea8a6
@@ -201,6 +201,174 @@ jobs:
           if-no-files-found: warn
           retention-days: 14
 
+  ubuntu-release-qt:
+    # Run all Ubuntu release architectures natively.
+    if: github.ref == 'refs/heads/new-coin'
+    name: Ubuntu Qt development (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: ubuntu22
+            runner: ubuntu-22.04
+            host: x86_64-pc-linux-gnu
+            pinned: '1'
+          - target: ubuntu22-arm64
+            runner: ubuntu-22.04-arm
+            host: aarch64-linux-gnu
+            pinned: '1'
+          - target: ubuntu24
+            runner: ubuntu-24.04
+            host: x86_64-pc-linux-gnu
+            pinned: '1'
+          - target: ubuntu24-arm64
+            runner: ubuntu-24.04-arm
+            host: aarch64-linux-gnu
+            pinned: '1'
+          - target: ubuntu26
+            runner: ubuntu-26.04
+            host: x86_64-pc-linux-gnu
+            pinned: '0'
+    timeout-minutes: 240
+    defaults:
+      run:
+        shell: bash
+    env:
+      BUILD_JOBS: '2'
+      FALLBACK_DOWNLOAD_PATH: https://bitcoincore.org/depends-sources
+      CCACHE_MAXSIZE: 1G
+      CCACHE_COMPILERCHECK: content
+      AUSTRA_QT_MODE: system
+      AUSTRA_EXPECT_HOST: ${{ matrix.host }}
+      AUSTRA_BUILD_PINNED_QT: ${{ matrix.pinned }}
+    steps:
+      - name: Install native Ubuntu build tools and Qt prerequisites
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends git ca-certificates python3 python-is-python3 \
+            build-essential autoconf automake libtool autotools-dev pkg-config curl cmake zip \
+            python3-venv bsdextrautils file ccache fonts-dejavu-core
+          if [[ "$AUSTRA_BUILD_PINNED_QT" == 1 ]]; then
+            sudo apt-get install -y libfontconfig1-dev libssl-dev libx11-dev libx11-xcb-dev \
+              libxext-dev libxfixes-dev libxi-dev libxrender-dev libxcb1-dev libxcb-cursor-dev \
+              libxcb-glx0-dev libxcb-icccm4-dev libxcb-image0-dev libxcb-keysyms1-dev libxcb-util-dev \
+              libxcb-randr0-dev libxcb-render-util0-dev libxcb-shape0-dev libxcb-shm0-dev \
+              libxcb-sync-dev libxcb-xfixes0-dev libxcb-xinerama0-dev libxcb-xkb-dev \
+              libxkbcommon-dev libxkbcommon-x11-dev libbrotli-dev libgl-dev
+          else
+            sudo apt-get install -y qt6-base-dev qt6-base-dev-tools qt6-5compat-dev \
+              qt6-tools-dev qt6-tools-dev-tools qt6-qpa-plugins libgl-dev
+            pkg-config --atleast-version=6.8 Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Core5Compat Qt6Test
+          fi
+          case "$AUSTRA_EXPECT_HOST" in
+            aarch64-linux-gnu) test "$(uname -m)" = aarch64 ;;
+            x86_64-pc-linux-gnu) test "$(uname -m)" = x86_64 ;;
+            *) exit 2 ;;
+          esac
+          python3 -c 'import tarfile; assert hasattr(tarfile, "data_filter"), "Safe tar extraction support is required"'
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Identify native Ubuntu Qt cache scope
+        id: cache-scope
+        env:
+          DEPENDS_RECIPE_HASH: ${{ hashFiles('depends/**', 'ci/build-native-qt.py') }}
+          PLATFORM_ID: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          [[ "$DEPENDS_RECIPE_HASH" =~ ^[0-9a-f]{64}$ ]]
+          toolchain=$(
+            {
+              printf '%s\n' "$PLATFORM_ID" "$AUSTRA_EXPECT_HOST" "$AUSTRA_BUILD_PINNED_QT" "$GITHUB_WORKSPACE"
+              cat /etc/os-release
+              uname -m
+              gcc --version
+              g++ --version
+              ld --version
+              ar --version
+              dpkg-query -W -f='${binary:Package}=${Version}\n' | sort
+            } | sha256sum | cut -d' ' -f1
+          )
+          [[ "$toolchain" =~ ^[0-9a-f]{64}$ ]]
+          printf 'scope=%s-native-qt-v1-%s-%s\n' "$PLATFORM_ID" "$toolchain" "$DEPENDS_RECIPE_HASH" >> "$GITHUB_OUTPUT"
+          printf 'CCACHE_DIR=%s/austrabyte-qt-ccache\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Restore verified pinned native Qt
+        if: matrix.pinned == '1'
+        id: native-qt-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: qt-native
+          key: austrabyte-native-qt-${{ steps.cache-scope.outputs.scope }}
+      - name: Cache optional pinned dependencies
+        id: depends-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            depends/sources
+            depends/built
+          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}
+      - name: Cache optional compiler objects
+        id: compiler-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/austrabyte-qt-ccache
+          key: austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-
+      - name: Build Qt targets and run full native, private runtime and Qt tests
+        id: build-gate
+        env:
+          AUSTRA_BUILD_LOG_DIR: ci-qt-evidence
+          AUSTRA_REQUIRE_CCACHE: '1'
+          AUSTRA_FIRST_BLOCK_SMOKE: '1'
+        run: |
+          set -euo pipefail
+          # Trust only this checkout, also after the gate isolates HOME.
+          export GIT_CONFIG_COUNT=1
+          export GIT_CONFIG_KEY_0=safe.directory
+          export GIT_CONFIG_VALUE_0="$GITHUB_WORKSPACE"
+          bash ci/austrabyte-build.sh
+      - name: Save verified optional dependencies even if a later check fails
+        if: always() && steps.build-gate.outputs.depends_verified == 'true' && steps.depends-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            depends/sources
+            depends/built
+          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}
+      - name: Save valid compiler objects even if a later check fails
+        if: always() && steps.build-gate.outputs.depends_verified == 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: ${{ runner.temp }}/austrabyte-qt-ccache
+          key: austrabyte-ccache-${{ steps.cache-scope.outputs.scope }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save verified pinned native Qt
+        if: always() && matrix.pinned == '1' && steps.build-gate.outputs.qt_verified == 'true' && steps.native-qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: qt-native
+          key: austrabyte-native-qt-${{ steps.cache-scope.outputs.scope }}
+      - name: Upload optional verification evidence only
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: austrabyte-${{ matrix.target }}-qt-evidence
+          path: |
+            ci-qt-evidence/run-*/*.log
+            ci-qt-evidence/run-*/*.xml
+            ci-qt-evidence/run-*/test-results/*.xml
+            ci-qt-evidence/run-*/test-results/*.log
+            ci-qt-evidence/run-*/test-results/*.png
+            ci-qt-evidence/run-*/source-test-results/test-results/*.xml
+            ci-qt-evidence/run-*/source-test-results/test-results/*.log
+            ci-qt-evidence/run-*/source-test-results/test-results/*.png
+            ci-qt-evidence/run-*/environment.txt
+            ci-qt-evidence/run-*/result.txt
+          if-no-files-found: warn
+          retention-days: 14
+
   posix-transport:
     # Required prerequisite for the macOS private backend gate.
     if: github.ref == 'refs/heads/new-coin'
@@ -231,8 +399,8 @@ jobs:
           "$RUNNER_TEMP/austrabyte-file-test"
 
   windows-transport:
-    # Build #90 passed; defer Windows while validating Ubuntu 24.04.
-    if: ${{ false }}
+    # Revalidate the native Windows ZIP.
+    if: github.ref == 'refs/heads/new-coin'
     name: Private Windows transport and full build (windows-2022 x64)
     runs-on: windows-2022
     timeout-minutes: 240
@@ -514,7 +682,7 @@ jobs:
     # Build #65 was blocked by a missing MacPorts Intel xz archive.
     if: github.ref == 'refs/heads/new-coin'
     needs: posix-transport
-    name: macOS 15 actual private backend and source rebuild
+    name: macOS 15 Intel private backend, Qt tests and source rebuild
     runs-on: macos-15-intel
     timeout-minutes: 240
     defaults:
@@ -525,6 +693,7 @@ jobs:
       FALLBACK_DOWNLOAD_PATH: https://bitcoincore.org/depends-sources
       CCACHE_MAXSIZE: 1G
       CCACHE_COMPILERCHECK: content
+      AUSTRA_QT_MODE: system
       CXXFLAGS: -O2 -g1 -Wno-enum-constexpr-conversion -D_LIBCPP_ENABLE_CXX17_REMOVED_UNARY_BINARY_FUNCTION
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
@@ -636,7 +805,15 @@ jobs:
           path: |
             depends/sources
             depends/built
-          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}
+          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}-systemqt
+          restore-keys: |
+            austrabyte-depends-${{ steps.cache-scope.outputs.scope }}
+      - name: Restore pinned native macOS Qt
+        id: native-qt-cache
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: qt-native
+          key: austrabyte-native-qt-${{ steps.cache-scope.outputs.scope }}-${{ hashFiles('ci/build-native-qt.py') }}-shared-v1
       - name: Restore native macOS compiler objects
         uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25
         with:
@@ -654,7 +831,13 @@ jobs:
           path: |
             depends/sources
             depends/built
-          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}
+          key: austrabyte-depends-${{ steps.cache-scope.outputs.scope }}-systemqt
+      - name: Save verified native macOS Qt
+        if: always() && steps.build-gate.outputs.qt_verified == 'true' && steps.native-qt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
+        with:
+          path: qt-native
+          key: austrabyte-native-qt-${{ steps.cache-scope.outputs.scope }}-${{ hashFiles('ci/build-native-qt.py') }}-shared-v1
       - name: Save valid native macOS compiler objects
         if: always() && steps.build-gate.outputs.depends_verified == 'true'
         uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25
@@ -669,5 +852,11 @@ jobs:
           path: |
             ci-macos-evidence/run-*/*.log
             ci-macos-evidence/run-*/*.xml
+            ci-macos-evidence/run-*/test-results/*.xml
+            ci-macos-evidence/run-*/test-results/*.log
+            ci-macos-evidence/run-*/test-results/*.png
+            ci-macos-evidence/run-*/source-test-results/test-results/*.xml
+            ci-macos-evidence/run-*/source-test-results/test-results/*.log
+            ci-macos-evidence/run-*/source-test-results/test-results/*.png
             ci-macos-evidence/run-*/result.txt
           retention-days: 14

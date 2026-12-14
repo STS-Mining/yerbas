@@ -17,14 +17,34 @@ run() { local name=$1; shift; "$@" 2>&1 | tee "$logs/$name.log"; }
 trap 'rc=$?; printf "macOS private backend exit=%s logs=%s\n" "$rc" "$logs"' EXIT
 export PYTHONDONTWRITEBYTECODE=1
 host=x86_64-apple-darwin24
+qt_mode=${AUSTRA_QT_MODE:-no}
+depends_qt=(NO_QT=1 USE_SYSTEM_QT=)
+configure_qt=(--with-gui=no)
+case "$qt_mode" in
+    no) ;;
+    system) depends_qt=(NO_QT= USE_SYSTEM_QT=1); configure_qt=(--with-gui=qt6 --with-qtdbus=no) ;;
+    *) echo 'Invalid macOS Qt mode' >&2; exit 2 ;;
+esac
 run ccache-reset ccache --zero-stats
-run depends make -C depends -j"$jobs" HOST="$host" NO_QT=1 NO_UPNP=1 NO_WALLET= OSX_MIN_VERSION=11.0
+run depends make -C depends -j"$jobs" HOST="$host" "${depends_qt[@]}" NO_UPNP=1 NO_WALLET= OSX_MIN_VERSION=11.0
 site="$root/depends/$host/share/config.site"
 test -s "$site"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'depends_verified=true\n' >> "$GITHUB_OUTPUT"; fi
+if [[ "$qt_mode" == system ]]; then
+    export QT_NATIVE_PREFIX="$root/qt-native"
+    if [[ ! -f "$QT_NATIVE_PREFIX/.complete" ]]; then
+        run native-qt-build env CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            python3 ci/build-native-qt.py --prefix "$QT_NATIVE_PREFIX" \
+            --cmake "$root/depends/$host/native/bin/cmake" --jobs "$jobs"
+    fi
+    grep -Fxq shared "$QT_NATIVE_PREFIX/.complete"
+    run native-qt-version env PKG_CONFIG_PATH="$QT_NATIVE_PREFIX/lib/pkgconfig" pkg-config \
+        --atleast-version=6.8 Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Core5Compat Qt6Test
+    if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'qt_verified=true\n' >> "$GITHUB_OUTPUT"; fi
+fi
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
-    --with-gui=no --without-miniupnpc --enable-bench --enable-wallet --enable-tests --enable-ccache
+    "${configure_qt[@]}" --without-miniupnpc --enable-bench --enable-wallet --enable-tests --enable-ccache
 run build make -j"$jobs"
 run ccache-stats ccache --show-stats
 for binary in src/austrabyted src/austrabyte-cli src/test/test_austrabyte src/bench/bench_austrabyte; do test -x "$binary"; done
@@ -53,6 +73,31 @@ MARKERS
 while IFS= read -r marker; do
     grep -Fq "$marker" "$logs/runtime.log"
 done < "$logs/runtime-markers.txt"
+if [[ "$qt_mode" == system ]]; then
+    test -s src/qt/libaustrabyteqt.a
+    test -x src/qt/yerbas-qt
+    test -x src/qt/test/test_austrabyte-qt
+    test -x src/qt/austrabyte-qt
+    test -x src/qt/test/test_austrabyte-local-qt
+    # Exercise inherited Qt unit fixtures only, never the normal GUI/node.
+    # HOME, TMPDIR and XDG paths are already disposable and private.
+    (cd "$logs"; run qt-tests env QT_QPA_PLATFORM=minimal "$root/src/qt/test/test_austrabyte-qt")
+    (cd "$logs"; run private-qt-tests env QT_QPA_PLATFORM=minimal:enable_fonts "$root/src/qt/test/test_austrabyte-local-qt" \
+        -o -,txt -o test-results/qt-AustraByteLocalClientTests.log,txt \
+        -o test-results/qt-AustraByteLocalClientTests.xml,junitxml)
+    private_gui=src/qt/austrabyte-qt
+    if [[ -f src/qt/.libs/austrabyte-qt ]]; then private_gui=src/qt/.libs/austrabyte-qt; fi
+    nm -C "$private_gui" > "$logs/private-qt-symbols.log"
+    if grep -E 'AppInitMain|BitcoinApplication|CWallet::|WalletModel::|qInitResources_yerbas' "$logs/private-qt-symbols.log"; then
+        echo 'Inherited runtime, wallet or artwork linked into private Qt frontend' >&2
+        exit 1
+    fi
+    grep -Fq 'qInitResources_austrabyte_development' "$logs/private-qt-symbols.log"
+    printf 'AUSTRABYTE_PRIVATE_QT_ISOLATION=1\n' | tee "$logs/private-qt-isolation.log"
+    run qt-reports python3 ci/verify_austrabyte_optional.py --qt-reports "$logs/test-results"
+    grep -Fq 'AUSTRABYTE_QT_REPORTS=1' "$logs/qt-reports.log"
+    printf 'AUSTRABYTE_QT_BUILD=1\n' | tee "$logs/branding-qt.log"
+fi
 run first-block-smoke env AUSTRABYTE_MINE_FIRST_BLOCK=1 src/test/test_austrabyte \
     --run_test=austrabyte_native_connect_tests/first_real_ghostrider_block_smoke \
     --log_level=test_suite --report_format=XML --report_level=detailed --report_sink="$logs/first-block-smoke.xml"
@@ -64,8 +109,13 @@ archives=(austrabyte-development-*.tar.gz)
 [[ ${#archives[@]} == 1 && -f ${archives[0]} ]]
 run source-dist-verify python3 ci/verify_austrabyte_optional.py --archive "${archives[0]}"
 run private-branding python3 ci/verify_private_austrabyte_identity.py
-run source-rebuild python3 ci/verify_austrabyte_source_build.py --archive "${archives[0]}" \
-    --logs "$logs" --site "$site" --prefix "$root/depends/$host" --jobs "$jobs"
+if [[ "$qt_mode" == system ]]; then
+    run source-rebuild python3 ci/verify_austrabyte_source_build.py --archive "${archives[0]}" \
+        --logs "$logs" --site "$site" --prefix "$root/depends/$host" --jobs "$jobs" --with-qt
+else
+    run source-rebuild python3 ci/verify_austrabyte_source_build.py --archive "${archives[0]}" \
+        --logs "$logs" --site "$site" --prefix "$root/depends/$host" --jobs "$jobs"
+fi
 grep -Fq 'AUSTRABYTE_SOURCE_REBUILD=1' "$logs/source-rebuild.log"
 # Verify the freshly extracted private headless package; never publish the archive.
 run development-package python3 ci/package_austrabyte_development.py \

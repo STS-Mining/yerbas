@@ -540,3 +540,28 @@ remain required. No pre-existing source tree or test results are reused.
 The next native run must establish actual cache reuse and source test
 success. No dependency recipes, consensus settings, public-network
 restrictions, or other platform runner conditions change.
+
+## Parallel eight-target native validation
+
+Following the successful Intel backend and headless archive gates (#99 and
+#100), run all eight target candidates concurrently in the private
+development workflow. The five Ubuntu jobs use their matching native
+x86-64 or ARM64 runners. Ubuntu 22.04 and 24.04 build pinned native Qt
+from the existing checked source recipes; Ubuntu 26.04 and Debian 13
+use compatible system Qt. Windows retains its full native ZIP gate.
+The Intel macOS job now also builds the pinned native Qt stack, requires
+the standard and private Qt suites, checks frontend isolation, and
+independently rebuilds the source archive with Qt enabled. Its existing
+headless archive extraction gate remains mandatory.
+
+Scope caches by platform, native toolchain and dependency recipe. Preserve
+all private runtime tests, source rebuilds, checksum validation and
+licensing. The Linux development archive checks the native ELF architecture
+and records a SHA-256 receipt. The matrix does not cancel sibling jobs on
+failure. Only evidence is uploaded, not a public release.
+
+This is parallel candidate validation, not completed release publication.
+MacOS GUI deployment/relocated app verification and final target-named
+archives, aggregate notices, provenance, checksums and final integrated
+release verification still require completion. No public network
+activation is authorized.

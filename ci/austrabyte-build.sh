@@ -23,8 +23,17 @@ case "$qt_mode" in
         ;;
     *) echo 'AUSTRA_QT_MODE must be no or system' >&2; exit 2 ;;
 esac
-if [[ $(uname -s) != Linux || $(uname -m) != x86_64 ]]; then
-    echo 'This build gate currently supports native Linux x86_64 only' >&2
+if [[ $(uname -s) != Linux ]]; then
+    echo 'Require native Linux' >&2
+    exit 2
+fi
+case "$(uname -m)" in
+    x86_64) native_host=x86_64-pc-linux-gnu ;;
+    aarch64) native_host=aarch64-linux-gnu ;;
+    *) echo 'Require native Linux x86_64 or aarch64' >&2; exit 2 ;;
+esac
+if [[ -n ${AUSTRA_EXPECT_HOST:-} && "$native_host" != "$AUSTRA_EXPECT_HOST" ]]; then
+    echo "Unexpected native host: $native_host" >&2
     exit 2
 fi
 tracked_status=$(git status --porcelain --untracked-files=no)
@@ -110,12 +119,24 @@ if [[ ${AUSTRA_REQUIRE_CCACHE:-0} == 1 ]]; then
     ccache_args+=(--enable-ccache)
 fi
 # The existing dependency build pins its library versions, including BDB.
-host=x86_64-pc-linux-gnu
+host=$native_host
 run depends make -C depends -j"$jobs" HOST="$host" "${depends_qt[@]}" NO_UPNP=1 NO_WALLET=
 site="$root/depends/$host/share/config.site"
 test -f "$site"
 if [[ -n ${GITHUB_OUTPUT:-} ]]; then
     printf 'depends_verified=true\n' >> "$GITHUB_OUTPUT"
+fi
+if [[ "$qt_mode" == system && ${AUSTRA_BUILD_PINNED_QT:-0} == 1 ]]; then
+    export QT_NATIVE_PREFIX="$root/qt-native"
+    if [[ ! -f "$QT_NATIVE_PREFIX/.complete" ]]; then
+        run native-qt-build env CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache \
+            python3 ci/build-native-qt.py --prefix "$QT_NATIVE_PREFIX" --static-linux \
+            --cmake "$root/depends/$host/native/bin/cmake" --jobs "$jobs"
+    fi
+    grep -Fxq static-linux "$QT_NATIVE_PREFIX/.complete"
+    run native-qt-version env PKG_CONFIG_PATH="$QT_NATIVE_PREFIX/lib/pkgconfig" pkg-config \
+        --atleast-version=6.8 Qt6Core Qt6Gui Qt6Widgets Qt6Network Qt6Core5Compat Qt6Test
+    if [[ -n ${GITHUB_OUTPUT:-} ]]; then printf 'qt_verified=true\n' >> "$GITHUB_OUTPUT"; fi
 fi
 run autogen bash ./autogen.sh
 run configure env CONFIG_SITE="$site" ./configure --prefix="$root/depends/$host" \
